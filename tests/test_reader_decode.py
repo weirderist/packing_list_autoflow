@@ -1,0 +1,163 @@
+"""From probability tables to a page that obeys the rules. All values are made up."""
+import itertools
+import math
+
+import numpy as np
+import pytest
+
+from packflow.checks import check
+from packflow.reader import decode as D
+from packflow.reader.join import join
+from packflow.reader.parse import Written
+from packflow.reader.recognise import ALPHABET, decode
+
+HEADER = ["STYLE NO:T10S10-ABC-DEMO-100", "ORDER NO:990000001", "AR.NO:100200"]
+ROWS = ["1-4-36/38-4x30-120-9.400 8.400", "5-\"-1x10-10-3.500 2.800", "6-7-40/42-2x29-58-9.600 8.600", "8-\"-1x15-15-5.150 4.450".replace("50", "00"),
+        "9-44/46-1x28-28-9.800 8.800", "10-48/50-1x27-27-10.000 9.000"]
+TOTAL = 120 + 10 + 58 + 15 + 28 + 27
+
+
+def table(text, other=None):
+    """A sure reading of the text. `other`: position -> {sign: probability}; the sign that is written keeps the rest."""
+    p = np.full((2 * len(text) + 1, len(ALPHABET) + 1), 1e-7)
+    p[::2, 0] = 1
+    for i, sign in enumerate(text):
+        chances = dict((other or {}).get(i, {}))
+        chances.setdefault(sign, 1 - sum(chances.values()))
+        for c, q in chances.items():
+            p[2 * i + 1, ALPHABET.index(c) + 1] = q
+    return p / p.sum(1, keepdims=True)
+
+
+def read(rows=ROWS, total=str(TOTAL), other=None, header=HEADER, after=(), limits=D.LIMITS):
+    """`other`: line of the page (the total is "total") -> what table() takes."""
+    other = other or {}
+    lines = [("header", t, None) for t in header] + [("carton", t, other.get(i)) for i, t in enumerate(rows)]
+    lines += [("total", total, other.get("total"))] + [("total", t, None) for t in after]
+    tables = [table(t, o) for _, t, o in lines]
+    best = [decode(p) for p in tables]
+    return D.decode_page([Written(kind, b.text, tuple(b.confidence)) for (kind, _, _), b in zip(lines, best)], tables, limits)
+
+
+def fields(row):
+    return row.first, row.last, row.size, row.cartons, row.pieces, row.total, row.gross, row.net
+
+
+def at(text, part, k=0):
+    """Position of the k-th sign of the first place where `part` stands."""
+    return text.index(part) + k
+
+
+def test_texts_have_their_true_probability():
+    """The search against counting every path of a small table."""
+    rng = np.random.default_rng(1)
+    small = rng.dirichlet(np.ones(4) * 0.6, 6)
+    p = np.zeros((6, len(D.SIGNS)))
+    use = [0, 1, 2, 3]
+    p[:, use] = small
+    want = {}
+    for path in itertools.product(use, repeat=6):
+        text = "".join(D.SIGNS[c] for t, c in enumerate(path) if c and (t == 0 or c != path[t - 1]))
+        want[text] = want.get(text, 0) + math.prod(small[t, c] for t, c in enumerate(path))
+    found, whole = D.texts(p, depth=60, width=10 ** 6)
+    assert whole == 60 and set(found) == set(want)
+    low = -math.log(max(want.values()))
+    total = -math.log(sum(want.values()))
+    shift = found[max(want, key=want.get)] - low
+    assert abs(total) < 1e-9 and all(abs(found[t] + math.log(q) - shift) < 1e-6 for t, q in want.items())
+
+
+def test_a_clear_page():
+    got = read()
+    sheet = join([got, got])
+    assert check(sheet) == [] and sheet.order == "990000001" and sheet.total == TOTAL and got.sources == [3, 4, 5, 6, 7, 8]
+    assert fields(sheet.rows[0]) == (1, 4, "36/38", 4, 30, 120, 9400, 8400)
+    assert [r.size for r in sheet.rows] == ["36/38", "36/38", "40/42", "40/42", "44/46", "48/50"]
+
+
+@pytest.mark.parametrize("line, part, k, wrong", [(0, "30-", 0, "8"), (0, "120", 1, "7"), (0, "1-4", 2, "9"), (2, "2x29", 0, "7"), ("total", str(TOTAL), 0, "7"),
+                                                  (4, "9-44", 0, "4")])
+def test_the_sums_decide_a_digit_that_two_shapes_fit(line, part, k, wrong):
+    text = str(TOTAL) if line == "total" else ROWS[line]
+    got = read(other={line: {at(text, part, k): {wrong: 0.55}}})        # the best text alone is wrong
+    assert check(got.sheet) == [] and got.sheet.rows == read().sheet.rows
+
+
+@pytest.mark.parametrize("line, part, k, wrong", [(0, "30-", 0, "8"), (0, "120", 1, "7"), ("total", str(TOTAL), 0, "7")])
+def test_what_the_ink_hardly_shows_is_never_chosen(line, part, k, wrong):
+    text = str(TOTAL) if line == "total" else ROWS[line]
+    assert check(read(other={line: {at(text, part, k): {wrong: 0.98}}}).sheet)
+
+
+@pytest.mark.parametrize("line, new, code", [(0, "1-4-36/38-4x30-130-9.400 8.400", "product"), (0, "1-4-36/38-4x30-120-9.400 8.900", "weights"),
+                                             (4, "8-44/46-1x28-28-9.800 8.800", "carton_order"), (4, "9-44/46-1x23-23-9.800 8.800", "total"),
+                                             (0, "1-5-36/38-4x30-120-9.400 8.400", "carton_count")])
+def test_a_slip_of_the_writer_is_refused_and_named(line, new, code):
+    rows = [new if i == line else t for i, t in enumerate(ROWS)]
+    sheet = read(rows).sheet
+    assert code in {p.code for p in check(sheet)}
+    assert sheet.total == TOTAL                                         # as written, nothing repaired
+
+
+def test_a_wrong_page_total_is_refused():
+    assert "total" in {p.code for p in check(read(total=str(TOTAL + 10)).sheet)}
+
+
+def test_two_pages_that_both_fit():
+    """4x30=120 or 4x20=80: every digit may be either, and so may the page total. The rules fit both, so neither counts."""
+    a, b = ROWS[0], str(TOTAL)
+    other = {0: {at(a, "30-"): {"2": 0.4}, at(a, "120"): {" ": 0.4}, at(a, "120", 1): {"8": 0.4}}, "total": {0: {"2": 0.4}, 1: {"1": 0.4}}}
+    assert TOTAL - 40 == 218 and str(TOTAL) == "258"
+    got = read(other=other)
+    names = {d for r in got.sheet.rows for d in r.doubts} | {*got.sheet.doubts}
+    assert {"pieces", "line total", "page total"} <= names and got.sheet.rows[0].doubts and not got.sheet.rows[1].doubts, (a, b)
+
+
+def test_both_weights_misread_alike():
+    """9.400 8.400 or 9.700 8.700: the box fits both ways."""
+    a = ROWS[0]
+    got = read(other={0: {at(a, "9.400", 2): {"7": 0.3}, at(a, "8.400", 2): {"7": 0.3}}})
+    assert got.sheet.rows[0].doubts == ["gross weight", "net weight"]
+
+
+def test_a_small_box_that_is_too_heavy():
+    """8.400 read as 8.700 beside 9.400 would be a small box, but nobody packs 30 pieces and 8.7 kg into it."""
+    assert "net weight" in read([ROWS[0].replace("8.400", "8.700"), *ROWS[1:]]).sheet.rows[0].doubts
+
+
+def test_a_size_needs_the_ink_itself():
+    got = read(other={5: {at(ROWS[5], "48/50", 1): {"6": 0.1}}})
+    assert got.sheet.rows[5].doubts == ["size"]
+
+
+def test_a_size_that_breaks_the_even_steps_and_a_weight_that_does_not_follow_from_the_pieces():
+    rows = [*ROWS[:4], ROWS[4].replace("44/46", "46/48"), ROWS[5]]
+    assert "size" in read(rows).sheet.rows[4].doubts
+    rows = [*ROWS[:4], ROWS[4].replace("9.800 8.800", "7.800 6.800"), ROWS[5]]
+    assert "net weight" in read(rows).sheet.rows[4].doubts
+
+
+def test_lines_that_are_missing_or_not_carton_lines():
+    assert check(read(ROWS[:2] + ROWS[3:]).sheet) and check(read(ROWS[:-1]).sheet) and check(read([*ROWS[:2], "NOTHING", *ROWS[2:]]).sheet)
+    assert check(read([]).sheet) and check(read(total="").sheet)
+
+
+def test_corrections_are_left_to_the_parser():
+    rows = [ROWS[0].replace("4x30-120", "4x31-124"), *ROWS[1:]]
+    got = read(rows, after=["CORRECTIONS", ROWS[0]])
+    assert got.sheet.rows[0].pieces == 30 and got.sources[0] == 3 + len(ROWS) + 2 or check(got.sheet)
+
+
+def test_the_order_number():
+    line = HEADER[1]
+    for chance, sure in ((0.001, True), (0.2, False)):
+        lines = [("header", t) for t in HEADER] + [("carton", t) for t in ROWS] + [("total", str(TOTAL))]
+        tables = [table(t, {len(line) - 1: {"7": chance}} if t == line else None) for _, t in lines]
+        got = D.decode_page([Written(k, t, (1.0,) * len(t)) for k, t in lines], tables)
+        assert got.sheet.order == "990000001" and ("order number" in got.sheet.doubts) != sure
+
+
+def test_a_refused_page_never_looks_clean():
+    """Even when the best texts alone would pass, a page the search does not accept carries a doubt."""
+    strict = D.Limits(line=-1.0)
+    assert check(read(limits=strict).sheet)
