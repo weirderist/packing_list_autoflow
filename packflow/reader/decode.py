@@ -166,7 +166,7 @@ def _size_count(text: str) -> tuple:
 @lru_cache(4096)
 def _pieces_total(text: str, count: int) -> tuple:
     t = _plain(text).rstrip(" -") + "-9.000-8.000"
-    return tuple({(v["pieces"], v["total"]) for v, _, fits, _ in _after(t, 0, count) if fits and (v["gross"], v["net"]) == (9000, 8000)})
+    return tuple({(v["pieces"], v["total"]) for v, _, fits, _, special in _after(t, 0, count) if fits and special != "alone" and (v["gross"], v["net"]) == (9000, 8000)})
 
 
 @lru_cache(8192)

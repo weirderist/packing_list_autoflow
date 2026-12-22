@@ -3,8 +3,8 @@ import cv2
 import numpy as np
 import pytest
 
-from packflow.reader import prepare
-from packflow.reader.lines import find_lines
+from packflow.reader import lines, prepare
+from packflow.reader.lines import find_all, find_lines
 from packflow.reader.prepare import PITCH, PhotoError, judge, load, straighten
 
 ROWS = ["1-3 - 36 - 3x40 = 120 = 9.200 - 8.200", "4 - 38 - 1x12 = 12 = 3.200 - 2.500", "5-6 - 40 - 2x35 = 70 = 8.800 - 7.800",
@@ -125,3 +125,27 @@ def test_load(tmp_path):
     path.write_bytes(b"not a photo")
     with pytest.raises(PhotoError):
         load(path)
+
+
+def test_a_line_written_again_below_the_total_is_found_whole():
+    img = page()
+    y = 414 + 70 * (len(ROWS) + 2)
+    for text in ("CORRECTIONS", "4 - 38 - 1x12 = 12 = 3.300 - 2.600"):
+        cv2.putText(img, text, (110, y), cv2.FONT_HERSHEY_SIMPLEX, 1.35, PEN, 4, cv2.LINE_AA)
+        y += 70
+    found = find_all(straighten(img))
+    assert [line.kind for line in found][-3:] == ["total", "note", "carton"] and [line.kind for line in found].count("carton") == len(ROWS) + 1
+    assert abs(found[-1].box[2] - found[4].box[2]) < 0.5 * PITCH         # as wide as the line it replaces
+
+
+def test_scraps_of_the_margin_line_are_no_digit_but_a_one_on_it_is(monkeypatch):
+    img = page([r if r[0] != "1" else "1" + r[1:] for r in ROWS], left=130)
+    for i in range(len(ROWS)):
+        cv2.line(img, (75, 385 + 70 * i), (75, 408 + 70 * i), (75, 60, 125), 4)              # dark red, as print fades in a photo
+    cv2.line(img, (76, 384), (76, 412), PEN, 5)                                              # a real 1 on the margin line of the first row
+    lefts = lambda: [line.box[0] for line in find_lines(straighten(img)) if line.kind == "carton"]
+    cleaned = lefts()
+    monkeypatch.setattr(lines, "_margin_scraps", lambda *_: [])
+    before = lefts()
+    assert min(cleaned[1:]) - max(before[1:]) > 0.3 * PITCH              # the scraps were in front of the numbers
+    assert abs(cleaned[0] - before[0]) < 0.1 * PITCH                     # the pen stroke stays

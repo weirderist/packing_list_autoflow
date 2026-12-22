@@ -103,6 +103,36 @@ def _strokes(ink: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.nd
     return labels, stats, middle, good
 
 
+def _margin_scraps(page: Page, labels: np.ndarray, stats: np.ndarray, good: np.ndarray) -> list[int]:
+    """What is left of the red margin line looks like a 1 before the carton number. A real 1 has the colour of the pen,
+    so only narrow upright strokes on the line that are clearly redder than the pen of this page are named."""
+    red = page.image[:, :, 2].astype(np.int16) - page.image[:, :, 0]
+    paper = cv2.medianBlur(np.clip(red + 128, 0, 255).astype(np.uint8), 41).astype(np.int16) - 128
+    red = (red - paper).astype(np.float32)
+    top, (h, w) = page.red_y + PITCH // 4, red.shape
+    ys, xs = np.nonzero(cv2.blur(red, (3, 9))[top:, :int(0.45 * w)] > 8)
+    if len(ys) < PITCH:
+        return []
+    best = (0, 0, 0.0)
+    for slope in np.arange(-0.1, 0.101, 0.005):
+        count = np.bincount(np.maximum(xs - slope * (ys + top) + 200, 0).astype(int))
+        best = max(best, (int(count.max()), int(count.argmax()) - 200, float(slope)))
+    _, x0, slope = best
+
+    def colour(i: int) -> float:
+        x, y, a, b = stats[i, :4]
+        return float(red[y:y + b, x:x + a][labels[y:y + b, x:x + a] == i].mean())
+
+    x, y, a, b = stats[:, :4].T
+    writing = np.flatnonzero(good & (y > page.red_y) & (b > 0.3 * PITCH) & (a > 0.2 * PITCH))
+    if len(writing) < 10:
+        return []
+    pen = float(np.median([colour(i) for i in writing[::max(1, len(writing) // 60)]]))
+    on_line = np.abs(x + a / 2 - x0 - slope * (y + b / 2)) < 0.35 * PITCH
+    upright = good & on_line & (y > page.red_y) & (a < 0.16 * PITCH) & (b > 0.12 * PITCH) & (b > 2 * a)
+    return [i for i in np.flatnonzero(upright) if colour(i) > min(5.0, pen / 2 + 2)]
+
+
 def _is_bar(labels: np.ndarray, stats: np.ndarray, i: int) -> bool:
     """A long stroke, as drawn over and under the page total: at nearly every x it is only a pen's width high."""
     x, y, w, h, area = stats[i]
@@ -155,9 +185,10 @@ def find_lines(page: Page) -> list[Line]:
 
 
 def find_all(page: Page) -> list[Line]:
-    """The same and then the notes: words below the table on the left. Only a ship mode counts there."""
+    """The same with the notes: words below the table on the left, such as a ship mode or CORRECTIONS. All below the table is in reading order."""
     ink = clean_ink(page)
     labels, stats, centre, good = _strokes(ink)
+    good[_margin_scraps(page, labels, stats, good)] = False
     lower = _bands(page)
     upper = np.concatenate([[page.red_y + 0.05 * PITCH], lower[:-1]])
     ids = np.flatnonzero(good)
@@ -174,14 +205,17 @@ def find_all(page: Page) -> list[Line]:
         return _header(ink, labels, stats, good, page.image.shape[0])
     left, right = np.percentile(stats[big, 0], 2), np.percentile(stats[big, 0] + stats[big, 2], 98)
     texts = [[i for i in ids if row[i] == k and not bar[i]] for k in range(len(lower))]
-    cartons = _longest_run([_full_width(t, stats, left, right) for t in texts], [_nearly_empty(t, stats) for t in texts])
+    full = [_full_width(t, stats, left, right) for t in texts]
+    cartons = _longest_run(full, [_nearly_empty(t, stats) for t in texts])
     if not cartons:
         return _header(ink, labels, stats, good, page.image.shape[0])
 
     first, last = cartons[0], cartons[-1]
+    later = [k for k in range(last + 1, len(full)) if full[k]]          # lines written again under CORRECTIONS
     out = _header(ink, labels, stats, good & (row < first), int(upper[first]))
+    below: list[Line] = []
     tall = [i for i in ids if stats[i, 3] > 1.15 * PITCH and not bar[i]]
-    for k in cartons:
+    for k in cartons + later:
         y0, y1 = max(0, int(upper[k] - 0.6 * PITCH)), min(ink.shape[0], int(lower[k] + 0.5 * PITCH))
         part = labels[y0:y1]
         mask = ((row == k) & ~bar)[part]
@@ -195,8 +229,9 @@ def find_all(page: Page) -> list[Line]:
             mask[part == i] = False
         got = _crop(ink, mask, 0, y0)
         if got:
-            out.append(Line("carton", *got))
-    return out + _totals(ink, labels, stats, ids, row, bar, last)
+            (out if k <= last else below).append(Line("carton", *got))
+    below += _totals(ink, labels, stats, ids, row, bar, last, later)
+    return out + sorted(below, key=lambda line: line.box[1] + line.box[3] / 2)
 
 
 def _settle_borderline(row: np.ndarray, ids: np.ndarray, stats: np.ndarray, centre: np.ndarray, lower: np.ndarray) -> None:
@@ -291,9 +326,9 @@ def _header(ink: np.ndarray, labels: np.ndarray, stats: np.ndarray, use: np.ndar
     return out
 
 
-def _totals(ink: np.ndarray, labels: np.ndarray, stats: np.ndarray, ids: np.ndarray, row: np.ndarray, bar: np.ndarray, last: int) -> list[Line]:
+def _totals(ink: np.ndarray, labels: np.ndarray, stats: np.ndarray, ids: np.ndarray, row: np.ndarray, bar: np.ndarray, last: int, later: list[int]) -> list[Line]:
     """The page total below the last carton line, turned level by the slope of the bars drawn around it."""
-    below = [i for i in ids if row[i] > last and not bar[i] and stats[i, 3] > 0.15 * PITCH]
+    below = [i for i in ids if row[i] > last and row[i] not in later and not bar[i] and stats[i, 3] > 0.15 * PITCH]
     if not below:
         return []
     mask = np.isin(labels, below)
@@ -314,4 +349,4 @@ def _totals(ink: np.ndarray, labels: np.ndarray, stats: np.ndarray, ids: np.ndar
         got = _crop(ink, mask & (group == k), 0, 0, angle)
         if got:
             out.append(Line("note" if box[k, 0] + box[k, 2] / 2 < 0.3 * ink.shape[1] else "total", *got))
-    return sorted(out, key=lambda line: line.kind == "note")
+    return out

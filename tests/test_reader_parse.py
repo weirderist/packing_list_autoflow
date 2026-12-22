@@ -290,3 +290,32 @@ def test_slips_in_the_labels_and_a_date_do_not_stop_a_sheet():
 @pytest.mark.parametrize("line", ["PAGE 2", "BY TRAIN", "12345678", "40-30-40"])
 def test_a_line_at_the_top_that_could_matter_still_asks(line):
     assert page(["1-4 - 36/38 - 4x30 = 120 = 9.400 - 8.400"], "120", header=[*FREE.values(), "COLOUR : BLUE", line]).doubts == ["heading"]
+
+
+def test_single_cartons_without_their_total_are_the_habit_of_one_writer():
+    lines = ["1-44/46-1x22-7.500 6.500", "2-48/50-1x11-4.000 3.300", "3 TO 4-52/54-2x41-82-10.600 9.600", "5-\"-1x9-2900 2.200", "6-56/58-1x43-10.900 9.900"]
+    sheet = page(lines, "167")
+    assert check(sheet) == [] and [(r.pieces, r.total) for r in sheet.rows] == [(22, 22), (11, 11), (41, 82), (9, 9), (43, 43)] and not any(r.doubts for r in sheet.rows)
+    assert [p.code for p in check(page(lines, "147"))] == ["total"]          # the page total proves the pieces
+
+
+def test_a_missing_total_between_lines_that_have_one_is_a_doubt():
+    sheet = page(["1-44/46-1x22-22-7.500 6.500", "2-48/50-1x11-11-4.000 3.300", "3-52/54-1x33-7.500 6.500"], "66")
+    assert [r.doubts for r in sheet.rows] == [[], [], ["pieces", "line total"]]
+
+
+def test_one_number_cut_in_two_is_never_sure():
+    sheet = page(["1-44/46-1x2222-7.500 6.500", "2-48/50-1x11-11-4.000 3.300"], "33")
+    assert {"pieces", "line total"} <= {*sheet.rows[0].doubts}
+
+
+def test_a_carton_written_again_below_the_total_without_the_word_asks():
+    texts = [("header", t) for t in HEADER] + [("carton", t) for t in CARTONS] + [("total", "130"), ("carton", CARTONS[1])]
+    sheet = parse([Written(kind, t, (0.9,) * len(t)) for kind, t in texts]).sheet
+    assert "corrections" in sheet.doubts and len(sheet.rows) == len(CARTONS)
+
+
+def test_the_word_corrections_counts_on_the_left_below_the_table_too():
+    texts = [("header", t) for t in HEADER] + [("carton", t) for t in CARTONS] + [("total", "130"), ("note", "CORRECTIONS"), ("carton", CARTONS[0])]
+    out = parse([Written(kind, t, (0.9,) * len(t)) for kind, t in texts])
+    assert out.sheet.doubts == [] and check(out.sheet) == [] and out.sources[0] == len(texts) - 1

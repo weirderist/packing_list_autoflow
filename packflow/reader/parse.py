@@ -45,6 +45,7 @@ class _Way:
     literal: bool                           # every sign stands where it belongs, nothing was filled in
     placed: bool                            # the same without looking at the weights
     spans: dict[str, Span] = field(compare=False, hash=False)
+    special: str = ""                       # see _after
 
 
 FIELDS = ("first", "last", "size", "cartons", "pieces", "total", "gross", "net")
@@ -181,8 +182,9 @@ def _weights(t: str, a: int) -> tuple[int, int, bool, Span, Span] | None:
     return *values, False, *spans
 
 
-def _after(t: str, x: int, count: int) -> Iterator[tuple[dict, bool, bool, dict[str, Span]]]:
-    """Yields the values, whether pieces and total stand apart, whether count x pieces = total, and the places."""
+def _after(t: str, x: int, count: int) -> Iterator[tuple[dict, bool, bool, dict[str, Span], str]]:
+    """Yields the values, whether pieces and total stand apart, whether count x pieces = total, the places, and what is
+    special: "glued" when pieces and total were cut out of one number, "alone" when a single carton has no total."""
     start = re.compile(r"[ .\-]*").match(t, x).end()
     number = re.compile(r"\d(?:[ .]?\d)*")
     whole = number.match(t, start)
@@ -210,7 +212,11 @@ def _after(t: str, x: int, count: int) -> Iterator[tuple[dict, bool, bool, dict[
                     spans |= {"gross": w[3], "net": w[4]} if w[0] >= w[1] else {"gross": w[4], "net": w[3]}
                 values["clear"] = bool(w) and w[2]
                 values["gross_first"] = None if not w or w[0] == w[1] else w[0] > w[1]
-                yield values, literal, fits, spans
+                yield values, literal, fits, spans, "glued" if c == b else ""
+    if count == 1 and (m := re.compile(r"[ .\-]*(\d{1,3})(?=[ \-=])").match(t, x)) and (w := _weights(t, m.end(1))) and int(m[1]):
+        gross, net = (3, 4) if w[0] >= w[1] else (4, 3)
+        yield (dict(pieces=int(m[1]), total=int(m[1]), gross=max(w[:2]), net=min(w[:2]), clear=w[2], gross_first=None if w[0] == w[1] else w[0] > w[1]),
+               True, True, {"pieces": m.span(1), "total": m.span(1), "gross": w[gross], "net": w[net]}, "alone")
 
 
 def _ways(text: str, above: str) -> tuple[list[_Way], list[_Way]]:
@@ -227,10 +233,10 @@ def _ways(text: str, above: str) -> tuple[list[_Way], list[_Way]]:
             count_fits = left["last"] - left["first"] + 1 == left["cartons"]
             if not count_fits and not plain:
                 continue
-            for right, placed, product_fits, more in _after(t, right_start, left["cartons"]):
+            for right, placed, product_fits, more, special in _after(t, right_start, left["cartons"]):
                 values = left | right
                 placed &= plain
-                way = _Way(tuple(values[f] for f in FIELDS), right["gross_first"], placed and right["clear"], placed, spans | more)
+                way = _Way(tuple(values[f] for f in FIELDS), right["gross_first"], placed and right["clear"], placed, spans | more, special)
                 if count_fits and product_fits:
                     if way not in good:
                         good[way] = way
@@ -243,6 +249,9 @@ def parse_line(text: str, above: str = "", expected: int = 1) -> tuple[Row, _Way
     """One carton line. `above` is the size a ditto mark stands for, `expected` the carton number to name when none is read."""
     good, off = _ways(text, above)
     ways = good or off
+    if any(w.special == "alone" for w in ways):         # "1x22-7.500": 22 pieces, not 2 and 2; but "1x22-22-7.500" has its total
+        kept = "" if any(not w.special and w.placed for w in ways) else "alone"
+        ways = [w for w in ways if w.special == kept]
     whole = [w for w in ways if w.values[-1]]
     placed = [w for w in ways if w.placed]
     if whole and all(w in whole for w in placed):
@@ -262,6 +271,9 @@ def parse_line(text: str, above: str = "", expected: int = 1) -> tuple[Row, _Way
         _doubt(row.doubts, NAMES["net"])
     if not row.size:
         _doubt(row.doubts, NAMES["size"])
+    if first.special == "glued":
+        _doubt(row.doubts, NAMES["pieces"])
+        _doubt(row.doubts, NAMES["total"])
     return row, first
 
 
@@ -397,6 +409,8 @@ def parse(lines: list[Written]) -> Parsed:
     lines = [replace(w, kind="header") if w.kind == "carton" and re.search(r"\d ?[X×*] ?\d+ ?[X×*] ?\d", w.text.upper()) else w for w in lines]
     _header([(i, w) for i, w in enumerate(lines) if w.kind == "header"], sheet, out.head)
     gross_first: list[bool | None] = []
+    alone: list[bool] = []                              # single cartons: without their total?
+    without: list[Row] = []
     totals: list[tuple[int | None, float]] = []
     corrected: dict[int, int] = {}                      # row -> line that replaced it
     correcting = False
@@ -407,10 +421,10 @@ def parse(lines: list[Written]) -> Parsed:
         if mode := _mode(line.text):                    # written below the table
             below.append((mode, _sure(line, (0, len(line.text)))))
             continue
-        if line.kind == "note":
-            continue
         if _is_corrections(line.text):
             correcting = True
+            continue
+        if line.kind == "note":
             continue
         if line.kind == "total" and (m := re.search(r"(?<=\d)[ .,:\-=/]+([A-Z0-9][A-Z0-9 .:]*)$", line.text.upper())) and _mode(m[1]):
             below.append((_mode(m[1]), _sure(line, m.span(1))))                         # "130 SEA" in one line
@@ -424,6 +438,12 @@ def parse(lines: list[Written]) -> Parsed:
         if way and not correcting and sheet.rows and way.spans and _is_ditto(line.text, way.spans["size"]):
             if NAMES["size"] in sheet.rows[-1].doubts or LINE in sheet.rows[-1].doubts:
                 _doubt(row.doubts, NAMES["size"])
+        if totals and not correcting and way and any((r.first, r.last) == (row.first, row.last) for r in sheet.rows):
+            _doubt(sheet.doubts, CORRECTIONS)           # a carton written again below the total, without the word
+            continue
+        if way and row.cartons == 1:
+            alone.append(way.special == "alone")
+            without += [row] if alone[-1] else []
         if not correcting:
             sheet.rows.append(row)
             out.sources.append(i)
@@ -451,6 +471,12 @@ def parse(lines: list[Written]) -> Parsed:
             _doubt(sheet.doubts, HEAD["ship"])          # the page says both
         out.head["ship"] = min([s for _, s in below] + ([out.head["ship"]] if sheet.ship else []))
         sheet.ship = below[-1][0]
+
+    # Some writers leave the total of a single carton out; the page total still proves the pieces. On other pages a digit was lost.
+    if 2 * sum(alone) <= len(alone) or len(alone) < 3:
+        for row in without:
+            _doubt(row.doubts, NAMES["pieces"])
+            _doubt(row.doubts, NAMES["total"])
 
     # One writer keeps one order of the weights: a line the other way round has a wrong digit somewhere.
     known = [g for g in gross_first if g is not None]
