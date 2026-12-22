@@ -126,7 +126,7 @@ def test_a_small_box_that_is_too_heavy():
 
 
 def test_a_size_needs_the_ink_itself():
-    got = read(other={5: {at(ROWS[5], "48/50", 1): {"6": 0.1}}})
+    got = read(other={5: {at(ROWS[5], "48/50", 1): {"6": 0.2}}})
     assert got.sheet.rows[5].doubts == ["size"]
 
 
@@ -281,6 +281,11 @@ def test_a_weight_is_compared_with_all_other_lines():
         found = D.against_the_others(rows_of([*WEIGHTS[:2], (29, 8600 + shift), *WEIGHTS[3:]]))
         assert found[2] == max(found) > D.ODD
     assert D.against_the_others(rows_of(WEIGHTS[:2])) == [0, 0] and D.against_the_others([]) == []
+
+
+def test_ink_can_only_be_so_clear():
+    """What is written as clearly as possible is not asked again for being strange: the checks name it."""
+    assert D._need("net", D.LIMITS, strange=2.9, box=5.5) == D.CLEAR < D.DEPTH
 
 
 def test_the_carton_must_suit_its_weight():

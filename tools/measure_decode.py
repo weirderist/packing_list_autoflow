@@ -468,7 +468,7 @@ def _numbers(p, truth: Sheet) -> dict | None:
     low = lambda *names: min(m[f] for m in p.margins for f in names)
     strange, box = D.against_the_others(p.rows), D.against_its_box(p.rows)  # as decode._need() has it
     return dict(line=max(p.costs), page=sum(p.costs), margin=min(p.total_margin, low("first", "last", "cartons", "pieces", "total")), bare=len(p.bare),
-                weight=min(min(m["gross"], m["net"]) - t ** 2 / 2 - b for m, t, b in zip(p.margins, strange, box)), size=low("size"), odd=D.uneven(p.rows), checked=not check(Sheet(order="990000001", total=p.total, rows=p.rows)),
+                weight=min(9.0 if (ink := min(m["gross"], m["net"])) >= D.CLEAR else ink - t ** 2 / 2 - b for m, t, b in zip(p.margins, strange, box)), size=low("size"), odd=D.uneven(p.rows), checked=not check(Sheet(order="990000001", total=p.total, rows=p.rows)),
                 right=same(Sheet(order=truth.order, article=truth.article, total=p.total, rows=p.rows), truth))
 
 

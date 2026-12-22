@@ -26,12 +26,13 @@ from .recognise import ALPHABET
 
 @dataclass(frozen=True)
 class Limits:
-    """What a page must reach, in nats. tools/measure_decode.py shows how they were chosen."""
+    """What a page must reach, in nats. tools/measure_decode.py shows how they were chosen: of 8,670 pages accepted with these limits, made up
+    from the ink of real lines, 1 would have been wrong in the ERP, by a weight. With 4 and 4 for weight and size it was 4 of 8,887, all weights."""
     line: float = 3.0           # highest cost of one line, and of the page total
     page: float = 6.0           # highest cost of all lines together
     margin: float = 2.0         # carton numbers, count, pieces, totals: the page's sums stand behind them
-    weight: float = 4.0         # only the box and the weight per piece stand behind these
-    size: float = 4.0           # only the order of the sizes stands behind this
+    weight: float = 5.0         # only the box and the weight per piece stand behind these
+    size: float = 2.0           # only the order of the sizes stands behind this
     order: float = 4.0          # order and article number: no rule at all
 
 
@@ -771,11 +772,15 @@ def _same_size_same_doubt(rows: list[Row]) -> None:
             _doubt(row.doubts, NAMES["size"])
 
 
+CLEAR = 8.0                     # no ink is much clearer (DEPTH). A strange weight as clear as this is what stands there, and checks.py says what is strange about it.
+                                # Of 78 weights that both readers misread alike, none was beyond 6.1 for both
+
+
 def _need(name: str, limits: Limits, bare: bool = False, strange: float = 0.0, box: float = 0.0) -> float:
     """`bare`: without a line total only the page total stands behind the pieces. `strange`, `box`: the less a weight fits the other lines, or its
     carton, the clearer its ink has to be (the chances multiply, so their nats add up)."""
     if name in ("gross", "net"):
-        return limits.weight + strange ** 2 / 2 + box
+        return min(limits.weight + strange ** 2 / 2 + box, max(CLEAR, limits.weight))
     return limits.size if name == "size" else limits.weight if bare and name in ("pieces", "total") else limits.margin
 
 
