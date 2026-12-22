@@ -28,5 +28,7 @@ id("save").onclick = async () => { const b = id("save"); if (id("ship").selected
   if (answer.message) alert(answer.message); if (!answer.message || answer.message.startsWith("Data Saved")) location = "/JobPackingListMain/JobPackingListMainIndex"; else { b.textContent = "SAVE"; b.disabled = false } };
 (async () => { await wait(DELAY); const all = await (await fetch("/api/orders")).json(), saved = await (await fetch("/api/saved")).json(); order = all.find(o => o.job === new URLSearchParams(location.search).get("JobNo")); select2(id("ship"));
   id("qty").value = order.lines.reduce((a, l) => a + l.qty, 0); id("supplier").value = order.supplier; id("job").value = order.job; id("order").value = order.order; id("style").value = order.style; id("packno").value = "DEMO-IPL-" + String(saved.length + 1).padStart(5, "0");
+  const old = saved.find(s => s.no === new URLSearchParams(location.search).get("JobPackID"));
+  if (old) { id("packno").value = old.no; id("save").remove(); body.append(...old.rows.map(r => line(order.lines.find(l => l.size === r.size), {...r, ttl: r.total, code: "", size: r.box}))); return }
   body.append(...order.lines.map((l, i) => line(l, {from: i + 1, to: i + 1, pcs: l.qty, no: 1, code: "", size: ""}))); sums() })();
 </script>

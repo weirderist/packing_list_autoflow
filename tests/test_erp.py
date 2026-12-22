@@ -69,10 +69,11 @@ def test_sheets_that_do_not_fit_the_order_are_skipped_and_the_next_one_goes_in(e
     other_style = copy.replace(sheet(), style="X99Y11-QQQ-WWWWW-111")
     no_ship = copy.replace(sheet(), ship="")
     colours = copy.replace(sheet(), order="123456900", style="T30S15-ABC-IRIS-553")
+    two_styles = copy.replace(sheet(), order="123457000", style="T40S15-ABC-NERO1-51")
     short = copy.deepcopy(sheet()); short.rows = short.rows[:3]; short.total = 228
-    got = run(settings, unknown, other_style, no_ship, colours, short, sheet())
-    assert [g.state for g in got] == ["skipped"] * 5 + ["entered"], got
-    for outcome, words in zip(got, ["was not found", "style on the sheet", "by sea or by air", "several colours", "Size 40: 0 packed, 190 ordered"]):
+    got = run(settings, unknown, other_style, no_ship, colours, two_styles, short, sheet())
+    assert [g.state for g in got] == ["skipped"] * 6 + ["entered"], got
+    for outcome, words in zip(got, ["was not found", "style on the sheet", "by sea or by air", "several colours", "2 different entries", "Size 40: 0 packed, 190 ordered"]):
         assert words in outcome.reason
     assert erp.save_requests == 1
 
@@ -102,7 +103,7 @@ def test_a_sheet_with_a_problem_never_reaches_the_erp(erp, settings):
 
 
 def test_rules_without_a_browser():
-    assert same_style("T105I4-ABC-ROSE", "T10S14-ABC-ROSE(154)") and not same_style("T10S14-ABC-ROSE", "X99Y77-QQQ-LILY")
+    assert same_style("T105I4-ABC-ROSE", "T10S14-ABC-ROSE(154)(XY)") and not same_style("T10S14-ABC-ROSE", "X99Y77-QQQ-LILY")
     assert quantity_problems(sheet(), {(36,): 75, (38,): 145, (40,): 190}, 10) == []
     assert quantity_problems(sheet(), {(36,): 75, (38,): 100}, 10) == ["Size 38: 150 packed, 100 ordered", "Size 40 is not in this order"]
     assert [str(v) for v in totals_for(sheet()).values()] == ["426", "116.7", "135.1", "19"]

@@ -20,7 +20,7 @@ def size_key(text: str) -> tuple[int, ...]:
 def same_style(sheet_style: str, erp_style: str) -> bool:
     """Handwriting mixes up S and 5, O and 0. The order number has already matched, so this only confirms it."""
     def plain(s: str) -> str:
-        s = re.sub(r"\(\d+\)\s*$", "", s.upper().strip())
+        s = re.sub(r"(\s*\([^)]*\))+\s*$", "", s.upper().strip())      # "(155)(CMIA)" at the end is the ERP's own note
         return re.sub(r"[^A-Z0-9]", "", s).translate(_LOOKALIKE)
     a, b = plain(sheet_style), plain(erp_style)
     return bool(a and b) and SequenceMatcher(None, a, b, autojunk=False).ratio() >= 0.7

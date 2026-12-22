@@ -23,6 +23,7 @@ TOOLS = (Path(__file__).with_name("page_tools.js")).read_text(encoding="utf-8")
 LIST_PATH = "/JobPackingListMain/JobPackingListMainIndex"
 LIST = ["JobPackNo", "RefNo", "Quantity"]
 FOUND = ["Ref No", "Job No", "Balance"]
+VIEWPORT = {"width": 1500, "height": 850}
 GRID = ["CTN From", "CTN To", "Size", "PCS/CTN", "NO CTN"]
 SAVED = re.compile(r"data\s+saved\s+success", re.I)
 
@@ -50,7 +51,7 @@ class StopBatch(Exception):
     """Something only a person can put right. The batch stops until then."""
 
 
-class _Skip(Exception):
+class SkipSheet(Exception):
     """This sheet cannot be entered. Nothing was saved."""
 
 
@@ -76,7 +77,7 @@ class Session:
         self._pw = sync_playwright().start()
         try:
             self._ctx = self._pw.chromium.launch_persistent_context(
-                str(self.s.profile_dir), channel=self.s.browser, headless=self.headless, viewport={"width": 1500, "height": 850},
+                str(self.s.profile_dir), channel=self.s.browser, headless=self.headless, viewport=VIEWPORT,
                 args=["--disable-extensions", "--disable-background-networking"])
         except BrowserError as e:
             self._pw.stop()
@@ -110,7 +111,7 @@ class Session:
             if got:
                 return got
             if time.monotonic() > end:
-                raise _Skip(f"The ERP did not show {what}")
+                raise SkipSheet(f"The ERP did not show {what}")
             self.page.wait_for_timeout(100)
 
     def _js(self, call: str, *args):
@@ -136,7 +137,7 @@ class Session:
                 self.page.wait_for_timeout(400)
                 hits = [(i, t.strip()) for i, t in enumerate(options.all_inner_texts()) if fits(t.strip())]
             if len(hits) > 1:
-                raise _Skip(f"The ERP has {len(hits)} entries for {search}")
+                raise SkipSheet(f"The ERP has {len(hits)} different entries for {search}. Enter this one by hand")
             if hits:
                 options.nth(hits[0][0]).click()
                 self._wait(lambda: self._value(label) == hits[0][1], f"{hits[0][1]} in the field {label}")
@@ -144,7 +145,7 @@ class Session:
             if box:
                 self._find("control", label).click()      # closes the list
             if time.monotonic() > end:
-                raise _Skip(missing)
+                raise SkipSheet(missing)
             self.page.wait_for_timeout(500)
 
     def _open_choices(self, label: str):
@@ -187,19 +188,21 @@ class Session:
             scope.locator("input:visible:not([type=password]):not([type=checkbox]):not([type=radio]):not([type=submit]):not([type=button])").last.fill(self.s.user)
             self._password_box().fill(self.s.password)
             self._press("Login")
-        except (BrowserError, _Skip) as e:
+        except (BrowserError, SkipSheet) as e:
             raise StopBatch("The ERP login page looks different from what the program knows") from e
         try:
             self._wait(lambda: "/login" not in self.page.url.lower() and not self._password_box().count(), "the start page")
-        except _Skip:
+        except SkipSheet:
             raise StopBatch("The ERP did not accept the user name or password. Check them in Settings") from None
 
     def _open_list(self) -> None:
         for _ in range(2):
             self._open(self.origin + LIST_PATH)
-            state = self._wait(lambda: "list" if self._find("button", "ADD NEW") else "login" if self._password_box().count() else None, "the packing list page")
-            if state == "list":
-                return
+            try:
+                if self._wait(lambda: "list" if self._find("button", "ADD NEW") else "login" if self._password_box().count() else None, "the list") == "list":
+                    return
+            except SkipSheet:
+                pass                               # signed out in a way we do not know: sign in again
             self._login()
         raise StopBatch("The packing list page did not open after signing in")
 
@@ -244,11 +247,11 @@ class Session:
             self._order_info(sheet)
             self._fill(sheet)
             if self.messages:
-                raise _Skip(f'The ERP said: "{self.messages[0]}"')
+                raise SkipSheet(f'The ERP said: "{self.messages[0]}"')
             if self.practice:
                 self._open(self.origin + LIST_PATH)
                 return Outcome("practised", "Everything fitted. Practice mode is on, so nothing was saved")
-        except _Skip as e:
+        except SkipSheet as e:
             said = f'. The ERP said: "{self.messages[0]}"' if self.messages and self.messages[0] not in str(e) else ""
             return Outcome("skipped", str(e) + said)
         except BrowserError as e:
@@ -267,16 +270,16 @@ class Session:
         table = self._wait(lambda: (t := self._js("read", FOUND)) and t["rows"] and t, "the order after LIST")
         rows = [dict(zip(table["head"], r)) for r in table["rows"]]
         if len(rows) != 1 or not re.match(rf"{sheet.order}(?!\d)", rows[0]["refno"]):
-            raise _Skip(f"The ERP shows {len(rows)} lines for order {sheet.order}, one was expected")
+            raise SkipSheet(f"The ERP shows {len(rows)} lines for order {sheet.order}, one was expected")
         if not same_style(sheet.style, rows[0]["style"]):
-            raise _Skip(f"The style on the sheet ({sheet.style}) is not the style of this order in the ERP ({rows[0]['style']})")
+            raise SkipSheet(f"The style on the sheet ({sheet.style}) is not the style of this order in the ERP ({rows[0]['style']})")
         self._find("cell", FOUND, 0, "Action", "button, a, input, img, i").click()
         self._wait(lambda: self._value("Style") and self._value("PackingNo"), "the order details")
 
     def _order_info(self, sheet: Sheet) -> None:
         ship = sheet.ship or self.s.ship_default
         if ship not in ("SEA", "AIR"):
-            raise _Skip("The sheet does not say if it goes by sea or by air")
+            raise SkipSheet("The sheet does not say if it goes by sea or by air")
         self._choose("Ship Mode", ship, lambda t: t.upper() == ship, f"The ERP does not offer the ship mode {ship}")
         self._press("Packing Details")
         self._wait(lambda: self._grid(), "the carton lines")
@@ -288,14 +291,14 @@ class Session:
     def _fill(self, sheet: Sheet) -> None:
         grid = self._grid()
         if len({r["color"] for r in grid}) != 1:
-            raise _Skip("This order has several colours in the ERP. Enter it by hand")
+            raise SkipSheet("This order has several colours in the ERP. Enter it by hand")
         ordered: dict[tuple[int, ...], int] = {}
         for r in grid:
             if size_key(r["size"]) in ordered:
-                raise _Skip(f"The ERP lists size {r['size']} twice. Enter it by hand")
+                raise SkipSheet(f"The ERP lists size {r['size']} twice. Enter it by hand")
             ordered[size_key(r["size"])] = int(_number(r["qty"]) or 0)
         if wrong := quantity_problems(sheet, ordered, self.s.difference_percent):
-            raise _Skip("; ".join(wrong))
+            raise SkipSheet("; ".join(wrong))
 
         want = [line_for(r) for r in sheet.rows]
         self._match_lines([w.size for w in want])
@@ -308,11 +311,11 @@ class Session:
                 self._type(row, heading, value, slowly=attempt > 0)
         if wrong := self._differences(want, places):
             row, heading, value = wrong[0]
-            raise _Skip(f"{cartons_of(sheet.rows[places.index(row)])}: the ERP does not keep the value {value} in {heading.upper()}")
+            raise SkipSheet(f"{cartons_of(sheet.rows[places.index(row)])}: the ERP does not keep the value {value} in {heading.upper()}")
         for label, value in totals_for(sheet).items():
             shown = _number(self._value(label))
             if shown != value:
-                raise _Skip(f"The ERP calculates {label} {shown}, the sheet gives {value}")
+                raise SkipSheet(f"The ERP calculates {label} {shown}, the sheet gives {value}")
 
     def _match_lines(self, sizes: list[tuple[int, ...]]) -> None:
         """As many grid lines of each size as the sheet has, using the ERP's own + and - buttons."""
@@ -326,7 +329,7 @@ class Session:
             row = len(have) - 1 - have[::-1].index(size)
             self._find("cell", GRID, row, sign, "button, a, input, img, i").click()
             self._wait(lambda: len(self._grid()) != len(have), "the new carton line")
-        raise _Skip("The carton lines in the ERP could not be prepared")
+        raise SkipSheet("The carton lines in the ERP could not be prepared")
 
     def _places(self, sizes: list[tuple[int, ...]]) -> list[int]:
         """For every sheet line, the grid line it goes to."""
@@ -368,7 +371,7 @@ class Session:
                 return Outcome("skipped", "The SAVE button was not found. Nothing was saved")
             button.click(no_wait_after=True)
             self._wait(lambda: self.messages or LIST_PATH.lower() in self.page.url.lower(), "an answer after SAVE", 60)
-        except (_Skip, BrowserError):
+        except (SkipSheet, BrowserError):
             pass
         said = self.messages[-1] if self.messages else ""
         pieces = sum(r.total for r in sheet.rows)
@@ -376,7 +379,7 @@ class Session:
             self.page.wait_for_timeout(500)
             self._open_list()
             rows = self._saved_rows(sheet.order)
-        except (_Skip, StopBatch, BrowserError):
+        except (SkipSheet, StopBatch, BrowserError):
             return Outcome("unsure", "SAVE was pressed, but the ERP list could not be read afterwards. Look in the ERP")
         match = [r for r in rows if _number(r["quantity"]) == pieces]
         if match:

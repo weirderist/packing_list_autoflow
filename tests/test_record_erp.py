@@ -1,5 +1,6 @@
 """The recorder, with the practice ERP and a made-up owner. Needs Chrome."""
 from practice_erp.server import PracticeErp
+from test_erp import sheet
 from tools.record_erp import record
 
 
@@ -27,4 +28,22 @@ def test_screens_are_recorded_without_the_password_and_save_is_blocked(tmp_path)
     assert erp.login_tries == 1 and erp.save_requests == 0
     assert "blocked  BUTTON id='save'" in steps and "Go to Supplier Login" in steps
     assert list(tmp_path.glob("*.png")) and "CTN From" in "".join(f.read_text(encoding="utf-8") for f in tmp_path.glob("*.json"))
+    assert not [f.name for f in tmp_path.iterdir() if b"s3cret-pw" in f.read_bytes()]
+
+
+def test_the_tour_looks_and_tries_but_never_saves(tmp_path):
+    erp = PracticeErp(password="s3cret-pw", delay_ms=30).start()
+    erp.saved = [{"no": "DEMO-IPL-00001", "job": "DEMO-JOB-00002", "ref": "123456800-DEMO", "style": "X", "order": "X", "supplier": "X", "quantity": 60,
+                  "rows": [{"size": "44/46", "from": 1, "to": 2, "pcs": 30, "no": 2, "total": 60, "nw": 5, "gw": 6, "box": "40X30X40"}]}]
+
+    def owner(page):
+        page.fill("[name=user]", "maker")
+        page.fill("[name=password]", "s3cret-pw")
+        page.click("[type=submit]")
+
+    record(erp.address, tmp_path, headless=True, drive=owner, look=["123456800", "888888888"], sheet=sheet())
+    erp.shutdown()
+    steps = (tmp_path / "steps.txt").read_text(encoding="utf-8")
+    assert "Order 888888888 is not in the list" in steps and "filled in. Every value fits" in steps and steps.count("FAILED") == 1, steps
+    assert erp.save_requests == 0 and len(erp.saved) == 1
     assert not [f.name for f in tmp_path.iterdir() if b"s3cret-pw" in f.read_bytes()]

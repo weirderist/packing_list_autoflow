@@ -20,6 +20,8 @@ def demo_orders() -> dict[str, dict]:
         order(1, "123456700-DEMO-T10S54-ABC-ROSE-551", "T10S54-ABC-ROSE-551", ["BLUE"], [("36", 75), ("38", 145), ("40", 190)]),
         order(2, "123456800-DEMO-T20S15-ABC-LILY-552(154)", "T20S15-ABC-LILY-552(154)", ["RED-BLACK"], [("44/46", 60), ("48/50", 30)]),
         order(3, "123456900-DEMO-T30S15-ABC-IRIS-553", "T30S15-ABC-IRIS-553", ["RED", "GREEN"], [("36", 20), ("38", 20)]),
+        order(4, "123457000-DEMO-T40S15-ABC-NERO1-51", "T40S15-ABC-NERO1-51(155)", ["BLUE"], [("36", 75)]),
+        order(5, "123457000-DEMO-T40S15-ABC-NERO2-51", "T40S15-ABC-NERO2-51(155)(XY)", ["BLUE"], [("36", 75)]),
     ]
     return {o["job"]: o for o in items}
 
@@ -70,7 +72,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def page(self, name: str):
         shell = (PAGES / "shell.html").read_text(encoding="utf-8")
-        self.send(shell.replace("{{BODY}}", (PAGES / name).read_text(encoding="utf-8")).replace("{{DELAY}}", str(self.server.delay_ms))
+        self.send(shell.replace("{{BODY}}", (PAGES / name).read_text(encoding="utf-8")).replace("{{PASSWORD}}", self.server.password)
+                  .replace("{{DELAY}}", str(self.server.delay_ms))
                   .replace("{{LATE}}", "1000" if self.server.mode == "late_list" else "0"))
 
     def do_GET(self):
