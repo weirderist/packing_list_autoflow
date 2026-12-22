@@ -69,7 +69,7 @@ class World:
             def __exit__(self, *exc):
                 assert threading.get_ident() == world.sessions[-1]
 
-            def enter(self, sheet, saving=None, confirmed=()):
+            def enter(self, sheet, saving=None, confirmed=(), known=None):
                 world._at("type", sheet.order)
                 if sheet.order == "100000666":
                     raise RuntimeError(f"broke before the save, typed {chosen.password}")

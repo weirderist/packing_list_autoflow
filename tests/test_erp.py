@@ -6,7 +6,7 @@ import pytest
 
 from packflow.checks import too_heavy
 from packflow.erp import ErpSettings, Session, StopBatch
-from packflow.erp.plan import quantity_problems, same_style, totals_for
+from packflow.erp.plan import colour_questions, our_colour, quantity_problems, same_style, totals_for
 from packflow.sheet import Row, Sheet
 from practice_erp.server import PracticeErp
 
@@ -89,7 +89,7 @@ def test_sheets_that_do_not_fit_the_order_are_skipped_and_the_next_one_goes_in(e
     short = copy.deepcopy(sheet()); short.rows = short.rows[:3]; short.total = 228
     got = run(settings, unknown, other_style, no_ship, colours, two_styles, short, sheet())
     assert [g.state for g in got] == ["skipped"] * 6 + ["entered"], got
-    for outcome, words in zip(got, ["was not found", "style on the sheet", "by sea or by air", "several colours", "2 different entries", "Size 40: 0 packed, 190 ordered"]):
+    for outcome, words in zip(got, ["was not found", "style on the sheet", "by sea or by air", "colours RED, GREEN in the ERP. The sheet says BLUE", "2 different entries", "Size 40: 0 packed, 190 ordered"]):
         assert words in outcome.reason
     assert erp.save_requests == 1
 
@@ -107,6 +107,48 @@ def test_a_save_that_does_not_say_what_the_sheet_says_is_held_back(erp, settings
     got = run(settings, sheet(), sheet())
     assert [g.state for g in got] == ["skipped"] * 2 and "Held back" in got[0].reason and "OfferedQty is 61 instead of 60" in got[0].reason
     assert erp.save_requests == 0
+
+
+def test_a_save_with_another_size_than_shown_is_held_back(erp, settings):
+    erp.mode = "wrong_size"
+    got = run(settings, sheet())
+    assert got.state == "skipped" and "Held back" in got.reason and "the colour or the size" in got.reason and erp.save_requests == 0
+
+
+def of_colour(colour: str, first: int = 20, second: int = 20) -> Sheet:
+    rows = [Row(1, 1, "36", 1, first, first, 6000, 5000), Row(2, 2, "38", 1, second, second, 6200, 5200)]
+    return Sheet("T30S15-ABC-IRIS-553", "123456900", "", colour, "SEA", first + second, rows)
+
+
+def test_every_colour_of_an_order_is_a_packing_list_of_its_own(erp, settings):
+    erp.mode = "embed"
+    red = run(settings, of_colour("RED"))
+    assert (red.state, red.erp_no) == ("entered", "DEMO-IPL-00001"), red
+    assert [(r["colour"], r["size"], r["from"], r["pcs"]) for r in erp.saved[0]["rows"]] == [("RED", "36", 1, 20), ("RED", "38", 2, 20)]
+    known = {red.erp_no: "Red"}
+    again = run(settings, of_colour("RED"), known=known)
+    assert again.state == "skipped" and "already in the ERP: DEMO-IPL-00001" in again.reason and again.questions == ()
+    green = run(settings, of_colour("GREEN", 21, 19), known=known)                    # the number of the new entry, not of the first one
+    assert (green.state, green.erp_no) == ("entered", "DEMO-IPL-00002"), green
+    assert [(r["colour"], r["pcs"]) for r in erp.saved[1]["rows"]] == [("GREEN", 21), ("GREEN", 19)] and erp.save_requests == 2
+
+
+def test_an_entry_of_unknown_colour_is_a_question(erp, settings):
+    erp.saved = [{"no": "DEMO-IPL-00077", "job": "DEMO-JOB-00003", "ref": "123456900-DEMO-X", "style": "X", "order": "X", "supplier": "X", "quantity": 40, "rows": []}]
+    asked = run(settings, of_colour("GREEN", 20, 30))
+    assert asked.state == "skipped" and erp.save_requests == 0
+    assert asked.questions == ("Order 123456900 is already in the ERP: DEMO-IPL-00077, 40 pieces. Is that another colour than GREEN?", "Size 38: 30 packed, 20 ordered")
+    assert run(settings, of_colour("RED", 20, 30), confirmed=asked.questions).state == "skipped"                # the answer was about GREEN
+    assert run(settings, of_colour("", 20, 20)).questions == ()                                                 # no colour on the sheet: nobody can say
+    assert run(settings, of_colour("GREEN", 20, 30), confirmed=asked.questions).erp_no == "DEMO-IPL-00002"
+
+
+def test_colours_that_look_alike_are_a_question():
+    colours = ["NAVY-1", "NAVY-2", "RED"]
+    assert our_colour(of_colour("Navy 1"), colours) == ("NAVY-1", "")
+    assert colour_questions(of_colour("NAVY 1"), colours, []) == ["Order 123456900 also has the colour NAVY-2 in the ERP. Is it really NAVY 1?"]
+    assert colour_questions(of_colour("RED"), colours, []) == []
+    assert "The sheet does not say a colour" in our_colour(of_colour(""), colours)[1] and our_colour(of_colour("NAVY"), colours)[0] == ""
 
 
 def test_sizes_in_another_order_in_the_erp(erp, settings):

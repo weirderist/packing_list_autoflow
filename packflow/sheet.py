@@ -34,3 +34,8 @@ class Problem:
     code: str
     text: str             # shown to the maker: what is wrong and where
     row: int | None = None   # position in Sheet.rows
+
+
+def colour_key(text: str) -> str:
+    """Two spellings of one colour are the same: "Red - Navy" is "RED NAVY"."""
+    return "".join(c for c in text.upper() if c.isalnum())

@@ -502,7 +502,7 @@ class Engine:
 
         good, state, text, erp_no, asks = True, "", "", "", ()
         try:
-            outcome = session.enter(to_sheet(record), saving, record["confirmed"])
+            outcome = session.enter(to_sheet(record), saving, record["confirmed"], self.store.entries(record["order_no"]))
             if outcome.state not in RESULTS:
                 raise ValueError("unknown outcome")
             state, text, erp_no, asks = outcome.state, outcome.reason, outcome.erp_no, outcome.questions
@@ -523,7 +523,7 @@ class Engine:
                 state, text = ("waiting", "") if self.store.batch_state(record["batch"]) == "cancelled" else ("skipped", "Skipped by you")
             problems = [reason(chosen.scrub(text))] if text and state in ("skipped", "unsure") else []
             if asks and state == "skipped" and not self.cancelled:
-                problems = [{"code": "quantity", "text": t, "row": None} for t in asks]
+                problems = [{"code": "quantity" if t.startswith("Size ") else "colour", "text": t, "row": None} for t in asks]
             self.store.move(sheet, ["entering", "saving"], state or "waiting", problems=problems, erp_no=erp_no or "")
             self.typing = None
             self.changed.notify_all()

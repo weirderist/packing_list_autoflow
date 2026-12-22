@@ -21,6 +21,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from packflow.engine import PHONE
 from packflow import relay_client as rc
 
 RELAY = Path(__file__).resolve().parent.parent / "relay"
@@ -413,6 +414,8 @@ def test_phone_to_pc(fake, pc, phone):
     phone.set_input_files("#gallery", [file(paper(exif=6)), file(paper((1200, 900)))])
     title(phone, "All 2 photos sent")
     got = pc.poll()
+    marks = [PHONE.fullmatch(p.name).groups()[:3] for p in got.saved]
+    assert len({group for group, _, _ in marks}) == 1 and {total for _, total, _ in marks} == {"02"} and len({place for _, _, place in marks}) == 2     # one batch
     turned, small = (cv2.imread(str(p)) for p in got.saved)
     assert turned.shape[:2] == (2400, 1600) and small.shape[:2] == (900, 1200)
     red = turned[60, 1540]                                         # turned a quarter to the right: the corner is now top right

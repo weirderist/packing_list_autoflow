@@ -76,12 +76,15 @@ def boxes(record: dict, form: dict) -> list:
 
 
 def _asked_by_erp(record: dict, sheet: Sheet) -> list[Problem]:
-    """The ERP part found other pieces ordered than packed. That stays a question until it is answered or the pieces of that size change."""
+    """What the ERP part found: other pieces ordered than packed, or an entry that may be another colour. It stays a question until it is
+    answered or the numbers that it is about change. An answer given before stays too, or the ERP part would ask it again."""
     out = []
-    for p in record["problems"]:
-        found = p["code"] == "quantity" and re.match(r"Size (\S+): (\d+) packed", p["text"])
-        if found and sum(r.total for r in sheet.rows if checks.size_numbers(r.size) == checks.size_numbers(found[1])) == int(found[2]):
-            out.append(Problem("quantity", p["text"]))
+    for text in dict.fromkeys([*record["confirmed"], *(p["text"] for p in record["problems"] if p["code"] in ("quantity", "colour"))]):
+        if found := re.match(r"Size (\S+): (\d+) packed", text):
+            if sum(r.total for r in sheet.rows if checks.size_numbers(r.size) == checks.size_numbers(found[1])) == int(found[2]):
+                out.append(Problem("quantity", text))
+        elif text.startswith(f"Order {sheet.order} ") and text.endswith(f" {sheet.colour}?"):
+            out.append(Problem("colour", text))
     return out
 
 

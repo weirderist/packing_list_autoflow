@@ -9,7 +9,7 @@ from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
-from .sheet import Row, Sheet
+from .sheet import Row, Sheet, colour_key
 
 # waiting -> reading -> ready -> entering -> saving -> entered, or practised (practice mode, nothing saved),
 # skipped, retake (new photo needed), unsure (a person must look in the ERP), removed (from the list)
@@ -148,15 +148,27 @@ class Store:
         return self._twin("hash", value, record, IN_WORK, practice)
 
     def same_order(self, record: dict, practice: bool) -> dict | None:
-        return self._twin("order_no", record["order_no"], record, ("entering", "saving"), practice)
+        """Another sheet of this order in the same colour. Every colour is a packing list of its own."""
+        colour = lambda r: colour_key(r["sheet"]["colour"]) if r["sheet"] else ""
+        mine = colour(record)
+        return next((t for t in self._twins("order_no", record["order_no"], record, ("entering", "saving"), practice)
+                     if not mine or colour(t) in ("", mine)), None)
 
-    def _twin(self, column: str, value: str, record: dict, states: tuple[str, ...], practice: bool) -> dict | None:
+    def entries(self, order: str) -> dict[str, str]:
+        """The ERP's numbers of the packing lists of this order that were entered here, and their colours."""
+        return {r["erp_no"]: json.loads(r["sheet"])["colour"] for r in self._all(
+            "select erp_no, sheet from sheets where order_no = ? and state = 'entered' and erp_no != '' and sheet != ''", [order])}
+
+    def _twin(self, *args) -> dict | None:
+        return next(iter(self._twins(*args)), None)
+
+    def _twins(self, column: str, value: str, record: dict, states: tuple[str, ...], practice: bool) -> list[dict]:
         """A practised sheet was not saved, so it counts only while practising the same batch."""
         states += ("entered", "unsure")
         found = self._all(f"select * from sheets where {column} = ? and id != ? and (state in ({_marks(states)}) "
-                          "or (? and state = 'practised' and batch = ?)) order by state limit 1",
+                          "or (? and state = 'practised' and batch = ?)) order by state",
                           [value, record["id"], *states, int(practice), record["batch"]])
-        return _unpacked(found[0]) if found else None
+        return [_unpacked(f) for f in found]
 
     def tidy(self, batch: int | None = None) -> None:
         """Nothing is being read or typed any more. An unfinished save is unsure; everything before a save waits again."""

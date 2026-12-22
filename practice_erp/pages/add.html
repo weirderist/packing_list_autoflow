@@ -11,7 +11,7 @@ document.querySelectorAll(".tab").forEach(t => t.onclick = () => document.queryS
 let order;
 const leave = () => parent === window ? location = "/JobPackingListMain/JobPackingListMainIndex" : parent.closeEntry();
 function line(l, v) { const cell = (k, ro) => el("td", {}, Object.assign(el("input", {type: ro || k === "code" ? "text" : "number", step: "any", readOnly: !!ro, value: v[k] ?? "0"}), {onchange: () => changed(tr, k)}));
-  const tr = el("tr"); tr.line = l; const parts = {from: cell("from"), to: cell("to"), pcs: cell("pcs"), no: cell("no"), ttl: cell("ttl", 1), nw: cell("nw"), gw: cell("gw"), l: cell("l"), w: cell("w"), h: cell("h"), code: cell("code"), size: cell("size", 1)};
+  const tr = el("tr"); tr.line = l; tr.dataset.comboid = 71 + [...new Set(order.lines.map(x => x.colour))].indexOf(l.colour); tr.dataset.sizeid = 1 + order.lines.indexOf(l); const parts = {from: cell("from"), to: cell("to"), pcs: cell("pcs"), no: cell("no"), ttl: cell("ttl", 1), nw: cell("nw"), gw: cell("gw"), l: cell("l"), w: cell("w"), h: cell("h"), code: cell("code"), size: cell("size", 1)};
   for (const k in parts) parts[k].firstChild.dataset.k = k;
   tr.append(el("td"), parts.from, parts.to, el("td", {textContent: l.colour}), el("td", {textContent: l.size}), el("td", {textContent: l.qty}), parts.pcs, parts.no, parts.ttl, parts.nw, parts.gw, parts.l, parts.w, parts.h, parts.code, parts.size,
     el("td", {}, el("button", {className: "btn green round", textContent: "+", onclick: async () => { await wait(60); tr.after(line(l, {from: num(tr, "from"), to: num(tr, "to"), pcs: num(tr, "pcs"), no: 1, code: "", size: ""})); sums() }})),
@@ -30,7 +30,7 @@ function sums() { const all = [...body.rows], sizes = [...new Map(order.lines.ma
 id("save").onclick = async () => { const b = id("save"), rows = [...body.rows];
   if (rows.some(t => !num(t, "pcs") || !num(t, "no"))) return say("Please fill PCS/CTN and NO CTN (0 is not allowed) or delete the row.");
   b.textContent = "Saving..."; b.disabled = true; await wait(DELAY);
-  const JobPackDet = rows.map(t => ({ComboID: 1, SizeID: order.lines.indexOf(t.line), CtnFrom: num(t, "from"), CtnTo: num(t, "to"), PcsPerCtn: num(t, "pcs"), NoofCtn: num(t, "no"), NetWt: num(t, "nw"), GrossWt: num(t, "gw"),
+  const JobPackDet = rows.map(t => ({ComboID: Number(t.dataset.comboid), SizeID: Number(t.dataset.sizeid) + {{WRONGSIZE}}, CtnFrom: num(t, "from"), CtnTo: num(t, "to"), PcsPerCtn: num(t, "pcs"), NoofCtn: num(t, "no"), NetWt: num(t, "nw"), GrossWt: num(t, "gw"),
     CtnLength: num(t, "l"), CtnWidth: num(t, "w"), CtnHeight: num(t, "h"), OrderQty: t.line.qty, OfferedQty: num(t, "ttl") + {{SPOIL}}, CardonsCode: "", Ctnsize: t.querySelector("[data-k=size]").value}));
   const again = text => { say(text); b.textContent = "SAVE"; b.disabled = false };
   try { const answer = await (await fetch("/JobPackingListAdd/SaveJobPackingList", {method: "POST", body: JSON.stringify({JobPackID: 0, Job_ord_No: order.job, JobPackNo: id("packno").value, Mode_Of_ShipmentID: id("ship").selectedIndex, JobPackDet})})).json();

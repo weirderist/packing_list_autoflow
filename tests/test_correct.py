@@ -231,3 +231,17 @@ def test_a_database_from_before_the_correction_page_still_opens(tmp_path):
         new = Store(tmp_path / "a.db")
         assert new.sheets(batch)[0]["confirmed"] == [] and new.sheets(batch)[0]["by_hand"] == ""
         new.close()
+
+
+def test_an_answer_about_the_colour_is_not_asked_again_after_the_next_question():
+    sheet = odd_carton(); sheet.rows[1].pieces = sheet.rows[1].total = 8; sheet.total = 178
+    asked = f"Order {A} is already in the ERP: X-1, 40 pieces. Is that another colour than BLUE?"
+    rec = record(sheet, [{"code": "colour", "text": asked, "row": None}])
+    form = correct.as_form(rec)
+    assert texts(correct.judge(rec, form)[1]) == [asked]
+    done, answer = correct.judge(rec, form | {"confirmed": [asked]})
+    assert done and answer["confirmed"] == [asked]
+    later = record(sheet, [{"code": "quantity", "text": "Size 40/42: 60 packed, 80 ordered", "row": None}], confirmed=[asked], by_hand="1")
+    answer = correct.judge(later, correct.as_form(later))[1]
+    assert texts(answer) == ["Size 40/42: 60 packed, 80 ordered"] and answer["confirmed"] == [asked]
+    assert asked not in texts(correct.judge(later, correct.as_form(later) | {"colour": "GREEN"})[1], only_open=False)      # it was about BLUE

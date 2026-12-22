@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -18,8 +18,8 @@ from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import sync_playwright
 
 from ..checks import cartons_of, check, too_heavy, unanswered
-from ..sheet import Sheet
-from .plan import NOT_ORDERED, TYPED, line_for, quantity_problems, same_style, size_key, totals_for, wrong_in_request
+from ..sheet import Sheet, colour_key
+from .plan import NOT_ORDERED, TYPED, colour_questions, line_for, our_colour, quantity_problems, same_style, size_key, totals_for, wrong_in_request
 
 TOOLS = (Path(__file__).with_name("page_tools.js")).read_text(encoding="utf-8")
 LIST_PATH = "/JobPackingListMain/JobPackingListMainIndex"
@@ -81,6 +81,9 @@ class Session:
         self.messages: list[str] = []
         self.logins = 0
         self._confirmed: set[str] = set()        # what a person has answered for in this sheet
+        self._before: dict[str, str] = {}        # entries of this order that were in the ERP before: number -> number and pieces
+        self._unknown: list[str] = []            # those of them whose colour we do not know
+        self._ids: dict[tuple[int, ...], list[str]] = {}       # size -> the ERP's own numbers of our colour and that size
         self._in_use = False                     # the ERP says that this login is open somewhere else
         self._inside = False                     # we are signed in, so we must sign out
         self._sheet: Sheet | None = None
@@ -132,7 +135,7 @@ class Session:
         if self._may_save and "savejobpackinglist" in route.request.url.lower():
             self._may_save = False
             try:
-                wrong = wrong_in_request(self._sheet, self._job, json.loads(route.request.post_data))
+                wrong = wrong_in_request(self._sheet, self._job, self._ids, json.loads(route.request.post_data))
             except (ValueError, KeyError, TypeError, AttributeError, ArithmeticError):
                 wrong = "the ERP page has changed"
             if not wrong:
@@ -312,8 +315,9 @@ class Session:
             self.page.wait_for_timeout(150)
 
     # --- one sheet --------------------------------------------------------------------------------------------------
-    def enter(self, sheet: Sheet, saving: Callable[[], None] | None = None, confirmed: Sequence[str] = ()) -> Outcome:
-        """`confirmed`: the exact texts of unusual things that a person has looked at and found right."""
+    def enter(self, sheet: Sheet, saving: Callable[[], None] | None = None, confirmed: Sequence[str] = (), known: Mapping[str, str] | None = None) -> Outcome:
+        """`confirmed`: the exact texts of unusual things that a person has looked at and found right.
+        `known`: entries of this order that this program made, and their colours."""
         self._confirmed = set(confirmed)
         problems = [p.text for p in unanswered(check(sheet), confirmed) or too_heavy(sheet)]
         if problems:
@@ -321,8 +325,12 @@ class Session:
         self.messages.clear()
         try:
             self._open_list()
-            if rows := self._saved_rows(sheet.order):
-                return Outcome("skipped", f"Order {sheet.order} is already in the ERP: {rows[0]['jobpackno']}, {_number(rows[0]['quantity']):.0f} pieces")
+            rows = {r["jobpackno"]: f"{r['jobpackno']}, {_number(r['quantity']):.0f} pieces" for r in self._saved_rows(sheet.order)}
+            known = {no: colour_key(colour) for no, colour in (known or {}).items() if colour_key(colour)}
+            for no, entry in rows.items():
+                if not colour_key(sheet.colour) or known.get(no) == colour_key(sheet.colour):
+                    return Outcome("skipped", f"Order {sheet.order} is already in the ERP: {entry}")
+            self._before, self._unknown = rows, [entry for no, entry in rows.items() if no not in known]
             self._open_order(sheet)
             self._order_info(sheet)
             self._fill(sheet)
@@ -382,17 +390,29 @@ class Session:
 
     def _fill(self, sheet: Sheet) -> None:
         grid = self._grid()
-        if len({r["color"] for r in grid}) != 1:
-            raise SkipSheet("This order has several colours in the ERP. Enter it by hand")
+        colours, asks = list(dict.fromkeys(r["color"] for r in grid)), []
+        if len(colours) == 1:
+            if self._before:
+                raise SkipSheet(f"Order {sheet.order} is already in the ERP: {next(iter(self._before.values()))}")
+        else:
+            mine, wrong = our_colour(sheet, colours)
+            if wrong:
+                raise SkipSheet(wrong)
+            asks = [q for q in colour_questions(sheet, colours, self._unknown) if q not in self._confirmed]
+            grid = [r for r in grid if r["color"] == mine]
         ordered: dict[tuple[int, ...], int] = {}
         for r in grid:
             if size_key(r["size"]) in ordered:
                 raise SkipSheet(f"The ERP lists size {r['size']} twice. Enter it by hand")
             ordered[size_key(r["size"])] = int(_number(r["qty"]) or 0)
-        if wrong := quantity_problems(sheet, ordered, self.s.difference_percent):
-            left = [w for w in wrong if w not in self._confirmed or w.endswith(NOT_ORDERED)]
-            if left:
-                raise SkipSheet("; ".join(left), () if any(w.endswith(NOT_ORDERED) for w in left) else left)
+        wrong = quantity_problems(sheet, ordered, self.s.difference_percent)
+        if left := asks + [w for w in wrong if w not in self._confirmed or w.endswith(NOT_ORDERED)]:
+            raise SkipSheet("; ".join(left), () if any(w.endswith(NOT_ORDERED) for w in left) else left)
+        if len(colours) > 1:
+            self._only_colour(mine)
+        self._ids = {size_key(r["size"]): ids for r, ids in zip(self._grid(), self._js("ids", GRID), strict=True)}
+        if len({colour for colour, _ in self._ids.values()}) != 1 or not all(all(ids) for ids in self._ids.values()):
+            raise SkipSheet("The carton lines in the ERP look different from what the program knows")
 
         want = [line_for(r) for r in sheet.rows]
         self._match_lines([w.size for w in want])
@@ -413,6 +433,16 @@ class Session:
             shown = _number(self._value(label))
             if shown != value:
                 raise SkipSheet(f"The ERP calculates {label} {shown}, the sheet gives {value}")
+
+    def _only_colour(self, mine: str) -> None:
+        """Takes the lines of the other colours out of this packing list, with the ERP's own - button."""
+        while True:
+            colours = [r["color"] for r in self._grid()]
+            others = [i for i, c in enumerate(colours) if c != mine]
+            if not others:
+                return
+            self._wait(lambda: self._click(self._find("cell", GRID, others[-1], "-", "button, a, input, img, i")), "the - button")
+            self._wait(lambda: len(self._grid()) != len(colours), "the lines of our colour")
 
     def _match_lines(self, sizes: list[tuple[int, ...]]) -> None:
         """As many grid lines of each size as the sheet has, using the ERP's own + and - buttons."""
@@ -483,7 +513,7 @@ class Session:
         pieces = sum(r.total for r in sheet.rows)
         try:
             self._open_list()
-            rows = self._saved_rows(sheet.order)
+            rows = [r for r in self._saved_rows(sheet.order) if r["jobpackno"] not in self._before]
         except (SkipSheet, StopBatch, BrowserError):
             return Outcome("unsure", "SAVE was pressed, but the ERP list could not be read afterwards. Look in the ERP")
         if match := [r for r in rows if _number(r["quantity"]) == pieces]:

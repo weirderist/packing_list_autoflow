@@ -388,7 +388,7 @@ function correctScreen(s, title) {
       p.confirm && el("label", { class: "tick" }, el("input", { type: "checkbox", checked: p.confirmed, onchange(e) {
         form.confirmed = e.target.checked ? [...form.confirmed, p.text] : form.confirmed.filter(t => t !== p.text);
         look();
-      } }), "This is right. We counted again."))));
+      } }), p.code === "colour" ? "Yes. I looked in the ERP." : "This is right. We counted again."))));
     if (!open.length) list.append(el("li", { class: "good" }, "Everything fits."));
     list.classList.toggle("fits", !open.length);
     [...body.rows].forEach((row, i) => { row.classList.toggle("wrong", wrong.has(i)); row.querySelector(".product").textContent = answer.lines[i] || ""; });

@@ -8,7 +8,7 @@ from decimal import Decimal
 from difflib import SequenceMatcher
 
 from ..checks import box_of
-from ..sheet import Row, Sheet
+from ..sheet import Row, Sheet, colour_key
 
 _LOOKALIKE = str.maketrans("SOIZBG", "501286")
 
@@ -44,6 +44,23 @@ def quantity_problems(sheet: Sheet, ordered: dict[tuple[int, ...], int], percent
     return sorted(out)
 
 
+def our_colour(sheet: Sheet, colours: list[str]) -> tuple[str, str]:
+    """An order may have several colours; a packing list has one. Returns the ERP's name for it and "", or "" and what is wrong."""
+    mine = [c for c in colours if colour_key(c) == colour_key(sheet.colour)]
+    if len(mine) == 1:
+        return mine[0], ""
+    says = f"The sheet says {sheet.colour}" if sheet.colour else "The sheet does not say a colour"
+    return "", f"This order has the colours {', '.join(colours)} in the ERP. {says}. Write the colour as the ERP has it"
+
+
+def colour_questions(sheet: Sheet, colours: list[str], entries: list[str]) -> list[str]:
+    """What only a person can answer when an order has several colours. `entries`: packing lists in the ERP whose colour we do not know."""
+    mine = colour_key(sheet.colour)
+    near = [c for c in colours if colour_key(c) != mine and SequenceMatcher(None, colour_key(c), mine, autojunk=False).ratio() >= 0.75]
+    out = [f"Order {sheet.order} also has the colour {c} in the ERP. Is it really {sheet.colour}?" for c in near]
+    return out + [f"Order {sheet.order} is already in the ERP: {e}. Is that another colour than {sheet.colour}?" for e in entries]
+
+
 @dataclass(frozen=True)
 class Line:
     """One grid line, by column heading (spaces removed, lower case)."""
@@ -67,15 +84,18 @@ SENT = {"CtnFrom": "ctnfrom", "CtnTo": "ctnto", "PcsPerCtn": "pcs/ctn", "NoofCtn
         "CtnLength": "length", "CtnWidth": "width", "CtnHeight": "height", "OfferedQty": "ttlpcs"}
 
 
-def wrong_in_request(sheet: Sheet, job: str, sent: dict) -> str:
-    """The last look before the ERP gets it: "" when the request says exactly what the sheet says."""
+def wrong_in_request(sheet: Sheet, job: str, ids: dict[tuple[int, ...], list[str]], sent: dict) -> str:
+    """The last look before the ERP gets it: "" when the request says exactly what the sheet says.
+    `ids`: the ERP's own numbers of our colour and of each size."""
     if sent["JobPackID"] != 0 or sent["Job_ord_No"].strip() != job or not sent["Mode_Of_ShipmentID"]:
         return "the order or the ship mode is not the right one"
     want = [line_for(r).cells for r in sheet.rows]
     have = sorted(sent["JobPackDet"], key=lambda d: d["CtnFrom"])
     if len(have) != len(want):
         return f"{len(have)} carton lines instead of {len(want)}"
-    for w, h in zip(want, have):
+    for row, w, h in zip(sheet.rows, want, have):
+        if [str(h["ComboID"]), str(h["SizeID"])] != ids[size_key(row.size)]:
+            return f"carton {w['ctnfrom']}: the colour or the size is not the right one"
         for theirs, ours in SENT.items():
             if Decimal(str(h[theirs])) != w[ours]:
                 return f"carton {w['ctnfrom']}: {theirs} is {h[theirs]} instead of {w[ours]}"

@@ -36,7 +36,7 @@ class PracticeErp(ThreadingHTTPServer):
     "late_list" (the list stays empty for a second), "embed" (an entry opens in a frame
     that covers the list, as in the real one). Several can be combined: "embed lost_save".
     "bad_line": the list page fails five times before it opens. `in_use`: somebody is signed in with
-    this login. "spoil": the page sends other numbers than it shows."""
+    this login. "spoil": the page sends other numbers than it shows; "wrong_size": another size than it shows."""
     daemon_threads = True
 
     def __init__(self, port: int = 0, password: str = "demo", mode: str = "", delay_ms: int = 150):
@@ -85,7 +85,7 @@ class Handler(BaseHTTPRequestHandler):
         shell = (PAGES / "shell.html").read_text(encoding="utf-8")
         self.send(shell.replace("{{BODY}}", (PAGES / name).read_text(encoding="utf-8")).replace("{{PASSWORD}}", self.server.password)
                   .replace("{{DELAY}}", str(self.server.delay_ms))
-                  .replace("{{SPOIL}}", "1" if "spoil" in self.server.mode else "0")
+                  .replace("{{SPOIL}}", "1" if "spoil" in self.server.mode else "0").replace("{{WRONGSIZE}}", "1" if "wrong_size" in self.server.mode else "0")
                   .replace("{{EMBED}}", "true" if "embed" in self.server.mode else "false")
                   .replace("{{LATE}}", "1000" if "late_list" in self.server.mode else "0"))
 
@@ -145,7 +145,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(json.dumps({"Status": "FAIL", "Message": "Quantity exceeds the allowed limit"}), "application/json")
             if "lost_save" not in self.server.mode:
                 order = self.server.orders[data["Job_ord_No"]]
-                rows = [{"size": order["lines"][r["SizeID"]]["size"], "from": r["CtnFrom"], "to": r["CtnTo"], "pcs": r["PcsPerCtn"], "no": r["NoofCtn"], "total": r["OfferedQty"],
+                rows = [{"colour": order["lines"][r["SizeID"] - 1]["colour"], "size": order["lines"][r["SizeID"] - 1]["size"], "from": r["CtnFrom"], "to": r["CtnTo"], "pcs": r["PcsPerCtn"], "no": r["NoofCtn"], "total": r["OfferedQty"],
                          "nw": r["NetWt"], "gw": r["GrossWt"], "box": r["Ctnsize"]} for r in data["JobPackDet"]]
                 self.server.saved.append({"no": f"DEMO-IPL-{len(self.server.saved) + 1:05}", "job": order["job"], "ref": order["ref"], "style": order["style"],
                                           "order": order["order"], "supplier": order["supplier"], "ship": data["Mode_Of_ShipmentID"], "rows": rows,

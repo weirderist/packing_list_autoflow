@@ -46,6 +46,11 @@
     return {head: t.head, rows: [...t.body.tBodies].flatMap(b => [...b.rows]).filter(r => r.cells.length === t.head.length)
       .map(r => [...r.cells].map(c => { const i = c.querySelector("input:not([type=hidden]), select"); return (i ? i.value : c.textContent).trim() }))};
   }
+  // The ERP's own numbers of the colour and the size of every line. They are sent when it saves, the names are not.
+  function ids(names) {
+    const t = table(names); if (!t) return null;
+    return [...t.body.tBodies].flatMap(b => [...b.rows]).filter(r => r.cells.length === t.head.length).map(r => [r.dataset.comboid || "", r.dataset.sizeid || ""]);
+  }
   function cell(names, row, heading, inside) {
     const t = table(names); if (!t) return null;
     const r = [...t.body.tBodies].flatMap(b => [...b.rows]).filter(r => r.cells.length === t.head.length)[row];
@@ -68,5 +73,5 @@
     const labels = [...w.querySelectorAll("[id^=Alertlabel]")].filter(seen).map(e => e.innerText.trim()).filter(Boolean);
     return labels.join(" ") || w.innerText.trim();
   }
-  window.__pf = {control, button, read, cell, scope, popup};
+  window.__pf = {control, button, read, ids, cell, scope, popup};
 })()

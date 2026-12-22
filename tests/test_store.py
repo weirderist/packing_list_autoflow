@@ -56,6 +56,23 @@ def test_twins(store):
     assert store.same_order(new, True)["id"] == old and store.same_photo(new, "h", False)["id"] == old
 
 
+def test_another_colour_of_the_same_order_is_no_twin(store):
+    of = lambda colour: Sheet("T10", "123456789", "", colour, "SEA", 10, [Row(1, 1, "36", 1, 10, 10, 3200, 2500)])
+    batch = store.new_batch()
+    red = add(store, batch, "reading")
+    store.move(red, ["reading"], "entered", sheet=of("RED NAVY"), erp_no="X-1")
+    new = lambda colour: store.sheet(_with(store, batch, of(colour)))
+    assert store.same_order(new("Red - Navy"), False)["id"] == red and store.same_order(new(""), False)["id"] == red
+    assert store.same_order(new("GREEN"), False) is None
+    assert store.entries("123456789") == {"X-1": "RED NAVY"} and store.entries("123456780") == {}
+
+
+def _with(store, batch, sheet):
+    number = add(store, batch, "reading")
+    store.move(number, ["reading"], "ready", sheet=sheet)
+    return number
+
+
 def test_removed_sheets_are_not_counted(store):
     batch = store.new_batch()
     add(store, batch, "removed")
