@@ -149,3 +149,10 @@ def test_scraps_of_the_margin_line_are_no_digit_but_a_one_on_it_is(monkeypatch):
     before = lefts()
     assert min(cleaned[1:]) - max(before[1:]) > 0.3 * PITCH              # the scraps were in front of the numbers
     assert abs(cleaned[0] - before[0]) < 0.1 * PITCH                     # the pen stroke stays
+
+
+def test_a_page_that_is_soft_on_the_right_is_not_cut():
+    img = page()
+    soft = cv2.addWeighted(cv2.GaussianBlur(img, (0, 0), 4), 0.55, np.full_like(img, 225), 0.45, 0)
+    img[:, 700:] = soft[:, 700:]
+    assert straighten(img).image.shape[1] > 0.95 * straighten(page()).image.shape[1]

@@ -195,14 +195,29 @@ def _fill_gaps(rows: list[int], pitch: float) -> list[int]:
 
 def _page_sides(lines: np.ndarray, rows: list[int], pitch: float) -> tuple[int, int]:
     """Left and right end of the ruled lines: cuts off the table and the neighbouring page."""
-    near = max(4, int(pitch * 0.09))
-    hit = np.array([lines[max(0, y - near):y + near + 1].max(0) > 12 for y in rows], np.float32).mean(0)
-    hit = cv2.blur(hit.reshape(1, -1), (int(pitch * 0.6) | 1, 1)).ravel()
-    on = np.flatnonzero(hit > 0.3)
+    near, wide, w = max(4, int(pitch * 0.09)), int(pitch * 0.6) | 1, lines.shape[1]
+
+    def share(at: list[int], dark: int) -> np.ndarray:
+        """For every x, how many of these rows have a line there."""
+        hit = np.array([lines[max(0, y - near):y + near + 1].max(0) > dark for y in at], np.float32).mean(0)
+        return cv2.blur(hit.reshape(1, -1), (wide, 1)).ravel()
+
+    on = np.flatnonzero(share(rows, 12) > 0.3)
     if len(on) == 0:
-        return 0, lines.shape[1]
+        return 0, w
+    # Where the photo is soft the lines are fainter: go on from there while they are still stronger than the space between them.
+    faint = share(rows, 8)
+    more = (faint > 0.3) & (faint > share([int(y + pitch / 2) for y in rows[:-1]], 8) + 0.2)
+
+    def further(x: int, step: int) -> int:
+        end = x
+        while 0 <= x < w and abs(x - end) < pitch:
+            end = x if more[x] else end
+            x += step
+        return end
+
     pad = int(pitch * 0.35)
-    return max(0, on[0] - pad), min(lines.shape[1], on[-1] + pad)
+    return max(0, further(int(on[0]), -1) - pad), min(w, further(int(on[-1]), 1) + pad)
 
 
 def _red_lines(red: np.ndarray, rules: list[int]) -> tuple[int, int]:

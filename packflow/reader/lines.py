@@ -129,7 +129,9 @@ def _margin_scraps(page: Page, labels: np.ndarray, stats: np.ndarray, good: np.n
         return []
     pen = float(np.median([colour(i) for i in writing[::max(1, len(writing) // 60)]]))
     on_line = np.abs(x + a / 2 - x0 - slope * (y + b / 2)) < 0.35 * PITCH
-    upright = good & on_line & (y > page.red_y) & (a < 0.16 * PITCH) & (b > 0.12 * PITCH) & (b > 2 * a)
+    short = (a < 0.16 * PITCH) & (b > 0.12 * PITCH) & (b > 2 * a)
+    long = (b > 1.2 * PITCH) & (a < 0.15 * b + 0.16 * PITCH)              # a piece through several rows may lean
+    upright = good & on_line & (y > page.red_y) & (short | long)
     return [i for i in np.flatnonzero(upright) if colour(i) > min(5.0, pen / 2 + 2)]
 
 
