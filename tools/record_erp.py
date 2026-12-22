@@ -16,6 +16,7 @@ import re
 import time
 from collections.abc import Callable
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import Page, sync_playwright
@@ -70,6 +71,7 @@ class Recorder:
         self.out, self.number, self.due = out, 0, 0.0
         self.page: Page | None = None
         self.messages: list[str] = []
+        self.scripts = []                  # answers of the server that are page scripts, kept later
         out.mkdir(parents=True, exist_ok=True)
 
     def note(self, line: str) -> None:
@@ -91,7 +93,25 @@ class Recorder:
         self.messages.append(box.message)
         box.accept() if box.type in ("alert", "beforeunload") else box.dismiss()
 
+    def answer(self, response) -> None:
+        if "/AxonScripts/" in response.url and response.url.split("?")[0].endswith(".js"):
+            self.scripts.append(response)
+
+    def keep_scripts(self) -> None:
+        """The scripts of the ERP pages tell what a button really does."""
+        while self.scripts:
+            response = self.scripts.pop()
+            path = self.out / "scripts" / re.sub(r"[^\w.]+", "_", urlsplit(response.url).path.split("/AxonScripts/")[1])
+            try:
+                if not path.exists():
+                    data = response.body()
+                    path.parent.mkdir(exist_ok=True)
+                    path.write_bytes(data)
+            except BrowserError:
+                pass                               # the browser no longer has it; another page may load it again
+
     def take(self) -> None:
+        self.keep_scripts()
         page, self.due = self.page, 0.0
         if page is None or page.is_closed():
             return
@@ -122,8 +142,8 @@ class Recorder:
 
 def tour(rec: Recorder, page: Page, address: str, look: list[str], sheet: Sheet | None) -> None:
     """The clicking, with the same code that later enters real sheets. Nothing is saved."""
-    session = Session(ErpSettings(address, "supplier", "", ""), practice=True)
-    session.page, session.messages = page, rec.messages
+    session = Session(ErpSettings(address, "supplier", "", "", difference_percent=100), practice=True)
+    session.page, session.frame, session.messages = page, page.main_frame, rec.messages
     page.set_default_timeout(20_000)
     end = time.monotonic() + 600
     while "login" in page.url.lower() or page.locator("input[type=password]:visible").count():
@@ -153,7 +173,7 @@ def _look(rec: Recorder, session: Session, order: str) -> None:
     table = session._js("read", LIST)
     row = next(i for i, r in enumerate(table["rows"]) if r[table["head"].index("refno")].startswith(order))
     session._find("cell", LIST, row, "Action", "[title=View]").click()
-    session._wait(lambda: session._value("PackingNo"), "the entry")
+    session._to_entry()
     rec.picture(session.page, "Order Info")
     session._press("Packing Details")
     session._wait(session._grid, "the carton lines")
@@ -188,6 +208,7 @@ def record(address: str, out: Path, allow_save: bool = False, headless: bool = F
             page.on("dialog", rec.message)
             page.on("load", lambda: rec.soon(page))
         ctx.on("page", watch)
+        ctx.on("response", rec.answer)
         page = ctx.new_page()
         try:
             page.goto(address, wait_until="domcontentloaded", timeout=30_000)

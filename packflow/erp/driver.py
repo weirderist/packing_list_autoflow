@@ -21,6 +21,7 @@ from .plan import TYPED, line_for, quantity_problems, same_style, size_key, tota
 
 TOOLS = (Path(__file__).with_name("page_tools.js")).read_text(encoding="utf-8")
 LIST_PATH = "/JobPackingListMain/JobPackingListMainIndex"
+ADD_PATH = "/JobPackingListAdd/"
 LIST = ["JobPackNo", "RefNo", "Quantity"]
 FOUND = ["Ref No", "Job No", "Balance"]
 VIEWPORT = {"width": 1500, "height": 850}
@@ -71,6 +72,7 @@ class Session:
         self.origin, self.start_url = f"{parts.scheme}://{parts.netloc}", parts.geturl()
         self.messages: list[str] = []
         self.logins = 0
+        self.frame = None        # where we work: the page itself, or the frame inside it that shows one entry
 
     # --- opening and closing -------------------------------------------------------------------------------------
     def __enter__(self) -> "Session":
@@ -115,13 +117,25 @@ class Session:
             self.page.wait_for_timeout(100)
 
     def _js(self, call: str, *args):
-        return self.page.evaluate(f"a => __pf.{call}(...a)", list(args))
+        return self.frame.evaluate(f"a => __pf.{call}(...a)", list(args))
 
     def _find(self, call: str, *args):
-        return self.page.evaluate_handle(f"a => __pf.{call}(...a)", list(args)).as_element()
+        return self.frame.evaluate_handle(f"a => __pf.{call}(...a)", list(args)).as_element()
 
     def _press(self, text: str) -> None:
-        self._wait(lambda: self._find("button", text), f'the button "{text}"').click()
+        """Never used for SAVE: a click that did not land is tried again."""
+        self._wait(lambda: self._click(self._find("button", text)), f'the button "{text}"')
+
+    @staticmethod
+    def _click(element) -> bool:
+        """False when the page was still moving or being built, so that the click did not land."""
+        if element is None:
+            return False
+        try:
+            element.click(timeout=3000)
+            return True
+        except BrowserError:
+            return False
 
     def _value(self, label: str) -> str:
         el = self._find("control", label)
@@ -131,7 +145,7 @@ class Session:
         """Picks from a searchable drop-down. The choices may still be loading, so it looks again until time is up."""
         end = time.monotonic() + self.patience
         while True:
-            hits, options = [], self.page.locator("li.select2-results__option:visible")
+            hits, options = [], self.frame.locator("li.select2-results__option:visible")
             if box := self._open_choices(label):
                 box.fill(search)
                 self.page.wait_for_timeout(400)
@@ -143,7 +157,7 @@ class Session:
                 self._wait(lambda: self._value(label) == hits[0][1], f"{hits[0][1]} in the field {label}")
                 return hits[0][1]
             if box:
-                self._find("control", label).click()      # closes the list
+                self._click(self._find("control", label))      # closes the list
             if time.monotonic() > end:
                 raise SkipSheet(missing)
             self.page.wait_for_timeout(500)
@@ -151,10 +165,12 @@ class Session:
     def _open_choices(self, label: str):
         """The search box of a drop-down, or None if the page has not finished building the drop-down yet."""
         control = self._wait(lambda: self._find("control", label), f'the field "{label}"')
-        if not control.evaluate("e => e.classList.contains('select2-selection')"):
+        try:
+            if not control.evaluate("e => e.classList.contains('select2-selection')") or not self._click(control):
+                return None
+        except BrowserError:                       # the drop-down was built anew at this moment
             return None
-        control.click()
-        box = self.page.locator("input.select2-search__field:visible").last
+        box = self.frame.locator("input.select2-search__field:visible").last
         try:
             box.wait_for(timeout=1500)
         except BrowserError:
@@ -163,6 +179,7 @@ class Session:
 
     # --- login and the list ---------------------------------------------------------------------------------------
     def _open(self, url: str) -> None:
+        self.frame = self.page.main_frame
         try:
             self.page.goto(url, wait_until="domcontentloaded")
         except BrowserError as e:
@@ -209,13 +226,9 @@ class Session:
     def _saved_rows(self, order: str) -> list[dict[str, str]]:
         """Lines of the ERP's list whose reference starts with the order number.
 
-        The list fills some time after the page. Looking too early would miss an order that is already entered, so an
-        empty list only counts after it has stayed empty for a while.
+        The list fills some time after the page. Looking too early would miss an order that is already entered, so a list
+        without any entry only counts after it has stayed empty for as long as we wait for anything.
         """
-        try:
-            self.page.wait_for_load_state("networkidle")
-        except BrowserError:
-            pass
         self._settled_rows()
         if search := self._find("control", "Search"):           # the list may have several pages
             search.fill(order)
@@ -229,7 +242,7 @@ class Session:
             table = self._js("read", LIST) or {"head": [], "rows": []}
             if table["rows"] != seen:
                 seen, since = table["rows"], time.monotonic()
-            if time.monotonic() - since > (0.7 if seen or empty_is_fine else self.patience / 4):
+            if time.monotonic() - since > (0.7 if seen or empty_is_fine else self.patience):
                 return [dict(zip(table["head"], r)) for r in seen]
             self.page.wait_for_timeout(150)
 
@@ -273,8 +286,16 @@ class Session:
             raise SkipSheet(f"The ERP shows {len(rows)} lines for order {sheet.order}, one was expected")
         if not same_style(sheet.style, rows[0]["style"]):
             raise SkipSheet(f"The style on the sheet ({sheet.style}) is not the style of this order in the ERP ({rows[0]['style']})")
-        self._find("cell", FOUND, 0, "Action", "button, a, input, img, i").click()
+        self._wait(lambda: self._click(self._find("cell", FOUND, 0, "Action", "button, a, input, img, i")), "the + button of the order")
+        self._to_entry()
+
+    def _to_entry(self) -> None:
+        """An entry opens as a page of its own or in a frame that covers the list."""
+        self.frame = self._wait(lambda: next((f for f in self.page.frames if ADD_PATH.lower() in f.url.lower()), None), "the entry page")
         self._wait(lambda: self._value("Style") and self._value("PackingNo"), "the order details")
+
+    def _entry_closed(self) -> bool:
+        return self.frame.is_detached() or ADD_PATH.lower() not in self.frame.url.lower()
 
     def _order_info(self, sheet: Sheet) -> None:
         ship = sheet.ship or self.s.ship_default
@@ -327,7 +348,7 @@ class Session:
                 return
             size, sign = (short, "+") if short is not None else (extra, "-")
             row = len(have) - 1 - have[::-1].index(size)
-            self._find("cell", GRID, row, sign, "button, a, input, img, i").click()
+            self._wait(lambda: self._click(self._find("cell", GRID, row, sign, "button, a, input, img, i")), f"the {sign} button")
             self._wait(lambda: len(self._grid()) != len(have), "the new carton line")
         raise SkipSheet("The carton lines in the ERP could not be prepared")
 
@@ -370,7 +391,7 @@ class Session:
             if button is None:
                 return Outcome("skipped", "The SAVE button was not found. Nothing was saved")
             button.click(no_wait_after=True)
-            self._wait(lambda: self.messages or LIST_PATH.lower() in self.page.url.lower(), "an answer after SAVE", 60)
+            self._wait(lambda: self.messages or self._entry_closed(), "an answer after SAVE", 60)
         except (SkipSheet, BrowserError):
             pass
         said = self.messages[-1] if self.messages else ""

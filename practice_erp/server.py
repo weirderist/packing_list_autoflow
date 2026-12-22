@@ -12,6 +12,10 @@ from urllib.parse import parse_qs, urlparse
 PAGES = Path(__file__).parent / "pages"
 
 
+OLD = {"no": "DEMO-IPL-00000", "job": "DEMO-JOB-00000", "ref": "100000100-DEMO-OLD", "style": "OLD", "order": "DEMO-ION-00000", "supplier": "DEMO GARMENTS",
+       "quantity": 12, "rows": []}
+
+
 def demo_orders() -> dict[str, dict]:
     def order(n, ref, style, colours, sizes):
         return {"job": f"DEMO-JOB-{n:05}", "order": f"DEMO-ION-{n:05}", "ref": ref, "style": style, "supplier": "DEMO GARMENTS",
@@ -28,7 +32,8 @@ def demo_orders() -> dict[str, dict]:
 
 class PracticeErp(ThreadingHTTPServer):
     """`mode` changes how it misbehaves: "", "silent_save" (no message), "refuse_save", "lost_save" (says saved, keeps nothing),
-    "late_list" (the list stays empty for a second)."""
+    "late_list" (the list stays empty for a second), "embed" (an entry opens in a frame
+    that covers the list, as in the real one). Several can be combined: "embed lost_save"."""
     daemon_threads = True
 
     def __init__(self, port: int = 0, password: str = "demo", mode: str = "", delay_ms: int = 150):
@@ -74,7 +79,8 @@ class Handler(BaseHTTPRequestHandler):
         shell = (PAGES / "shell.html").read_text(encoding="utf-8")
         self.send(shell.replace("{{BODY}}", (PAGES / name).read_text(encoding="utf-8")).replace("{{PASSWORD}}", self.server.password)
                   .replace("{{DELAY}}", str(self.server.delay_ms))
-                  .replace("{{LATE}}", "1000" if self.server.mode == "late_list" else "0"))
+                  .replace("{{EMBED}}", "true" if "embed" in self.server.mode else "false")
+                  .replace("{{LATE}}", "1000" if "late_list" in self.server.mode else "0"))
 
     def do_GET(self):
         path = urlparse(self.path).path
@@ -93,7 +99,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/orders":
             return self.send(json.dumps(list(self.server.orders.values())), "application/json")
         if path == "/api/saved":
-            return self.send(json.dumps(self.server.saved), "application/json")
+            return self.send(json.dumps([OLD, *self.server.saved]), "application/json")
+        if path == "/AxonScripts/practice.js":
+            return self.send("// a script of the practice ERP\n", "text/javascript")
         self.send("not found", status=HTTPStatus.NOT_FOUND)
 
     def do_POST(self):
@@ -111,13 +119,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/save" and self.signed_in():
             self.server.save_requests += 1
             data = json.loads(raw)
-            if self.server.mode == "refuse_save":
+            if "refuse_save" in self.server.mode:
                 return self.send(json.dumps({"message": "Quantity exceeds the allowed limit"}), "application/json")
-            if self.server.mode != "lost_save":
+            if "lost_save" not in self.server.mode:
                 order = self.server.orders[data["job"]]
                 self.server.saved.append({"no": f"DEMO-IPL-{len(self.server.saved) + 1:05}", "job": data["job"], "ref": order["ref"], "style": order["style"],
                                           "order": order["order"], "supplier": order["supplier"], "ship": data["ship"], "rows": data["rows"],
                                           "quantity": sum(r["total"] for r in data["rows"])})
-            message = "" if self.server.mode == "silent_save" else "Data Saved Successfully..."
+            message = "" if "silent_save" in self.server.mode else "Data Saved Successfully..."
             return self.send(json.dumps({"message": message}), "application/json")
         self.send("not found", status=HTTPStatus.NOT_FOUND)

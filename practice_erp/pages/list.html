@@ -8,13 +8,16 @@
 <p><button class="btn red" onclick="modal.classList.remove('show')">CLOSE</button></p></div></div>
 <script>
 let saved = [], orders = [];
+function openEntry(url) { if (!{{EMBED}}) return location = url;
+  document.body.append(el("div", {id: "embed", style: "position:fixed;inset:0;z-index:99999;background:#fff"}, el("iframe", {src: url + "&embed=1", style: "border:0;width:100%;height:100%"}))) }
+window.closeEntry = () => { document.getElementById("embed").remove(); document.getElementById("modal").classList.remove("show"); load() };
 const row = (...cells) => el("tr", {}, ...cells.map(c => el("td", {}, c)));
 function draw() { const q = document.getElementById("q").value.toLowerCase();      // shows ten at a time, like a page of the real list
-  document.querySelector("#saved tbody").replaceChildren(...saved.filter(s => JSON.stringify(s).toLowerCase().includes(q)).slice(0, 10).map(s => row(s.no, "01-01-2026", s.job, s.style, s.order, s.ref, s.supplier, s.quantity.toFixed(3), el("button", {className: "round", title: "View", textContent: "o", onclick: () => location = `/JobPackingListAdd/JobPackingListAddIndex?JobNo=${s.job}&JobPackID=${s.no}&Mode=View`})))) }
+  document.querySelector("#saved tbody").replaceChildren(...saved.filter(s => JSON.stringify(s).toLowerCase().includes(q)).slice(0, 10).map(s => row(s.no, "01-01-2026", s.job, s.style, s.order, s.ref, s.supplier, s.quantity.toFixed(3), el("button", {className: "round", title: "View", textContent: "o", onclick: () => openEntry(`/JobPackingListAdd/JobPackingListAddIndex?JobNo=${s.job}&JobPackID=${s.no}&Mode=View`)})))) }
 async function load() { await wait(DELAY + {{LATE}}); saved = await (await fetch("/api/saved")).json(); draw() }
 async function openAdd() { modal.classList.add("show"); await wait(DELAY); orders = await (await fetch("/api/orders")).json(); const ref = document.getElementById("ref");
-  if (ref.options.length < 2) { ref.append(...orders.map(o => el("option", {value: o.job, textContent: o.ref}))); select2(ref) } }
+  if (ref.options.length < 2) { ref.append(...orders.map(o => el("option", {value: o.job, textContent: o.ref}))); select2(ref); await wait(250); ref.nextElementSibling.remove(); select2(ref) } }
 async function listOrders() { await wait(DELAY); const o = orders.find(o => o.job === document.getElementById("ref").value), t = document.getElementById("found"); t.hidden = false;
-  t.tBodies[0].replaceChildren(...(o ? [row(o.supplier, o.order, o.ref, o.job, o.style, String(o.lines.reduce((a, l) => a + l.qty, 0)), el("button", {className: "btn green round", textContent: "+", title: "Add", onclick: () => location = `/JobPackingListAdd/JobPackingListAddIndex?JobNo=${o.job}&JobPackID=0&Mode=Add`}))] : [])) }
+  t.tBodies[0].replaceChildren(...(o ? [row(o.supplier, o.order, o.ref, o.job, o.style, String(o.lines.reduce((a, l) => a + l.qty, 0)), el("button", {className: "btn green round", textContent: "+", title: "Add", onclick: () => openEntry(`/JobPackingListAdd/JobPackingListAddIndex?JobNo=${o.job}&JobPackID=0&Mode=Add`)}))] : [])) }
 const modal = document.getElementById("modal"); load();
 </script>

@@ -4,11 +4,12 @@
 <div class="pane" id="details"><div class="scroll"><table id="grid"><thead><tr><th>S.No</th><th>CTN From</th><th>CTN To</th><th>Color</th><th>Size</th><th>Qty</th><th>PCS /CTN</th><th>NO CTN</th><th>TTL PCS</th><th>NW KGS / CTN</th><th>GW KGS / CTN</th><th>Length</th><th>Width</th><th>Height</th><th>Cardons Code</th><th>Ctn Size</th><th>+</th><th>-</th></tr></thead><tbody></tbody></table></div>
 <p><button class="btn">SHORT /EXCESS QTY</button></p><table id="sum"></table><p><button class="btn">APPLY CTN NOS</button> <button class="btn">APPLYCTNSIZES</button></p>
 <div class="f"><label>TTL Pcs</label><input id="tp" readonly><label>Nt Wt</label><input id="tn" readonly><label>G Wt</label><input id="tg" readonly><label>TTL Ctn</label><input id="tc" readonly></div></div>
-<p><button class="btn green" id="save">SAVE</button> <button class="btn red" onclick="location='/JobPackingListMain/JobPackingListMainIndex'">CLOSE</button></p>
+<p><button class="btn green" id="save">SAVE</button> <button class="btn red" onclick="leave()">CLOSE</button></p>
 <script>
 const id = x => document.getElementById(x), num = (tr, k) => Number(tr.querySelector(`[data-k=${k}]`).value), put = (tr, k, v) => tr.querySelector(`[data-k=${k}]`).value = v, body = document.querySelector("#grid tbody");
 document.querySelectorAll(".tab").forEach(t => t.onclick = () => document.querySelectorAll(".tab,.pane").forEach(e => e.classList.toggle("active", e === t || e.id === t.dataset.pane)));
 let order;
+const leave = () => parent === window ? location = "/JobPackingListMain/JobPackingListMainIndex" : parent.closeEntry();
 function line(l, v) { const cell = (k, ro) => el("td", {}, Object.assign(el("input", {type: ro || k === "code" ? "text" : "number", step: "any", readOnly: !!ro, value: v[k] ?? "0"}), {onchange: () => changed(tr, k)}));
   const tr = el("tr"); tr.line = l; const parts = {from: cell("from"), to: cell("to"), pcs: cell("pcs"), no: cell("no"), ttl: cell("ttl", 1), nw: cell("nw"), gw: cell("gw"), l: cell("l"), w: cell("w"), h: cell("h"), code: cell("code"), size: cell("size", 1)};
   for (const k in parts) parts[k].firstChild.dataset.k = k;
@@ -25,7 +26,7 @@ function sums() { const all = [...body.rows], sizes = [...new Map(order.lines.ma
 id("save").onclick = async () => { const b = id("save"); if (id("ship").selectedIndex === 0) return alert("Select Ship Mode"); b.textContent = "SAVING..."; b.disabled = true; await wait(DELAY);
   const rows = [...body.rows].map(t => ({colour: t.line.colour, size: t.line.size, from: num(t, "from"), to: num(t, "to"), pcs: num(t, "pcs"), no: num(t, "no"), total: num(t, "ttl"), nw: num(t, "nw"), gw: num(t, "gw"), box: t.querySelector("[data-k=size]").value}));
   const answer = await (await fetch("/api/save", {method: "POST", body: JSON.stringify({job: order.job, ship: id("ship").value, rows})})).json();
-  if (answer.message) alert(answer.message); if (!answer.message || answer.message.startsWith("Data Saved")) location = "/JobPackingListMain/JobPackingListMainIndex"; else { b.textContent = "SAVE"; b.disabled = false } };
+  if (answer.message) alert(answer.message); if (!answer.message || answer.message.startsWith("Data Saved")) leave(); else { b.textContent = "SAVE"; b.disabled = false } };
 (async () => { await wait(DELAY); const all = await (await fetch("/api/orders")).json(), saved = await (await fetch("/api/saved")).json(); order = all.find(o => o.job === new URLSearchParams(location.search).get("JobNo")); select2(id("ship"));
   id("qty").value = order.lines.reduce((a, l) => a + l.qty, 0); id("supplier").value = order.supplier; id("job").value = order.job; id("order").value = order.order; id("style").value = order.style; id("packno").value = "DEMO-IPL-" + String(saved.length + 1).padStart(5, "0");
   const old = saved.find(s => s.no === new URLSearchParams(location.search).get("JobPackID"));

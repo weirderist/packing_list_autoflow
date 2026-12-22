@@ -34,8 +34,9 @@ def run(settings, *sheets, practice=False, **kw):
     return got if len(got) > 1 else got[0]
 
 
-@pytest.mark.parametrize("login", ["supplier", "master"])
-def test_a_sheet_is_entered_exactly(erp, settings, login):
+@pytest.mark.parametrize("login, mode", [("supplier", "embed"), ("master", "")])
+def test_a_sheet_is_entered_exactly(erp, settings, login, mode):
+    erp.mode = mode
     calls = []
     got = run(replace(settings, login=login), sheet(), saving=lambda: calls.append(erp.save_requests))
     assert (got.state, got.erp_no) == ("entered", "DEMO-IPL-00001"), got
@@ -79,8 +80,9 @@ def test_sheets_that_do_not_fit_the_order_are_skipped_and_the_next_one_goes_in(e
 
 
 @pytest.mark.parametrize("mode, state, words", [("silent_save", "entered", ""), ("refuse_save", "skipped", "exceeds the allowed limit"), ("lost_save", "unsure", "not in the ERP list")])
-def test_save_is_pressed_once_whatever_the_erp_answers(erp, settings, mode, state, words):
-    erp.mode = mode
+@pytest.mark.parametrize("place", ["page", "embed"])
+def test_save_is_pressed_once_whatever_the_erp_answers(erp, settings, place, mode, state, words):
+    erp.mode = f"{place} {mode}"
     got = run(settings, sheet())
     assert got.state == state and words in got.reason and erp.save_requests == 1
 

@@ -9,7 +9,9 @@ select.select2-hidden-accessible{position:absolute;width:1px;height:1px;clip:rec
 .select2-selection{display:block;border:1px solid #aaa;padding:4px;cursor:pointer}.select2-dropdown{position:absolute;background:#fff;border:1px solid #555;width:320px;z-index:9;padding:4px}
 .select2-results__options{list-style:none;margin:0;padding:0;max-height:180px;overflow:auto}.select2-results__option{padding:4px;cursor:pointer}.select2-results__option--highlighted{background:#2a7ab8;color:#fff}
 .scroll{max-height:260px;overflow:auto}.tab{display:inline-block;padding:8px 14px;border:1px solid #ccc;cursor:pointer}.tab.active{font-weight:bold;border-bottom:0}.pane{display:none}.pane.active{display:block}
+.embedded nav{display:none}
 </style>
+<script src="/AxonScripts/practice.js"></script>
 <script>
 const wait = ms => new Promise(r => setTimeout(r, ms)), DELAY = {{DELAY}};
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e };
@@ -32,6 +34,6 @@ function select2(sel) {
   };
 }
 </script></head>
-<body><nav><div>Master</div><div class="menu" onclick="this.classList.toggle('open')">Sales Management<div class="sub"><div>Marketing</div><div class="menu" onclick="event.stopPropagation();this.classList.toggle('open')">Post Sales<div class="sub"><a>Work Order</a><a href="/JobPackingListMain/JobPackingListMainIndex">JobPackingList</a></div></div></div></div><div>Planning</div></nav>
+<body><script>if (parent !== window) document.body.className = "embedded"</script><nav><div>Master</div><div class="menu" onclick="this.classList.toggle('open')">Sales Management<div class="sub"><div>Marketing</div><div class="menu" onclick="event.stopPropagation();this.classList.toggle('open')">Post Sales<div class="sub"><a>Work Order</a><a href="/JobPackingListMain/JobPackingListMainIndex">JobPackingList</a></div></div></div></div><div>Planning</div></nav>
 <input type="hidden" id="hdnuserpassword" data-value="{{PASSWORD}}">
 <main>{{BODY}}</main></body></html>
