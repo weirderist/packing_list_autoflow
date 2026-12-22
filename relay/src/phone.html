@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="format-detection" content="telephone=no">
+<meta name="theme-color" content="#ffffff">
+<title>Packing list photos</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%231f4e79' d='M2 2h28v28H2z'/%3E%3Cpath fill='none' stroke='%23fff' stroke-width='2.5' d='M8 10h16M8 16h16M8 22h10'/%3E%3C/svg%3E">
+<style>
+:root { --ink: #1b1f24; --soft: #4d5661; --line: #b9c0c8; --back: #f5f6f7; --accent: #1f4e79; --bad: #a11616; --good: #1c6334; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; font: 19px/1.4 system-ui, -apple-system, Roboto, Arial, sans-serif; color: var(--ink); background: var(--back); }
+h1, h2, p, ul { margin: 0; padding: 0; }
+header { background: #fff; border-bottom: 1px solid var(--line); padding: calc(14px + env(safe-area-inset-top)) 20px 14px; }
+h1 { font-size: 20px; font-weight: 600; }
+main { max-width: 640px; margin: 0 auto; padding: 24px 20px calc(32px + env(safe-area-inset-bottom)); }
+h2 { font-size: 27px; line-height: 1.22; font-weight: 600; }
+h2 + p, p + p { margin-top: 10px; }
+.soft { color: var(--soft); }
+button { font: inherit; font-weight: 600; min-height: 56px; padding: 10px 18px; border: 1px solid #7d8791; border-radius: 4px; background: #fff; color: var(--ink); touch-action: manipulation; }
+button:active { background: #e4e9ee; }
+button.main { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.main:active { background: #173c5e; }
+:focus-visible { outline: 3px solid #e0a100; outline-offset: 2px; }
+.add { display: grid; gap: 12px; margin-top: 24px; }
+.add button { width: 100%; min-height: 64px; font-size: 21px; }
+.state { background: #fff; border: 1px solid var(--line); border-left: 6px solid var(--accent); padding: 14px 16px; }
+.state.good { border-left-color: var(--good); }
+.state.bad { border-left-color: var(--bad); }
+.state p { color: var(--soft); margin-top: 4px; }
+.steps { padding-left: 26px; margin: 18px 0 0; }
+.steps li { padding: 5px 0 5px 4px; }
+.photos { list-style: none; margin-top: 20px; background: #fff; border: 1px solid var(--line); }
+.photos li { display: grid; grid-template-columns: 64px 1fr; gap: 4px 14px; padding: 12px; align-items: center; }
+.photos li + li { border-top: 1px solid #dfe3e7; }
+.photos img { width: 64px; height: 64px; object-fit: cover; background: #e4e9ee; display: block; }
+.photos b { font-weight: 600; }
+.photos .text { color: var(--soft); }
+.photos .good .text { color: var(--good); font-weight: 600; }
+.photos .bad .text { color: var(--bad); font-weight: 600; }
+.photos .bad { box-shadow: inset 6px 0 var(--bad); padding-left: 18px; }
+.photos .choice { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
+.photos .ask { grid-template-columns: 1fr; }
+.photos .ask img { width: 100%; height: 220px; }
+progress { display: block; width: 100%; height: 10px; margin-top: 8px; appearance: none; -webkit-appearance: none; border: 1px solid var(--line); background: var(--back); }
+progress::-webkit-progress-bar { background: var(--back); }
+progress::-webkit-progress-value { background: var(--accent); }
+progress::-moz-progress-bar { background: var(--accent); }
+</style>
+</head>
+<body>
+<header><h1>Packing list photos</h1></header>
+<main>
+  <section id="unlinked" hidden>
+    <h2 id="unlinked-title">This phone is not linked to an office PC</h2>
+    <ol class="steps">
+      <li>On the office PC, open the program and show the phone code.</li>
+      <li>Open the camera on this phone and point it at the code.</li>
+      <li>Open the link that appears.</li>
+    </ol>
+  </section>
+  <section id="linked" hidden>
+    <div id="intro">
+      <h2>Add photos</h2>
+      <p class="soft">One sheet in each photo. Lay the sheet flat, in good light, and go close.</p>
+    </div>
+    <div id="state" class="state" role="status" hidden><h2 id="state-title"></h2><p id="state-text"></p></div>
+    <ul id="photos" class="photos" hidden></ul>
+    <div id="add" class="add">
+      <button id="take" class="main">Take a photo</button>
+      <button id="choose">Choose from gallery</button>
+    </div>
+    <input id="camera" type="file" accept="image/*" capture="environment" hidden>
+    <input id="gallery" type="file" accept="image/*" multiple hidden>
+  </section>
+  <noscript><p>This page needs JavaScript. Open it in Chrome or Safari.</p></noscript>
+</main>
+<script>
+"use strict";
+const LONG_SIDE = 2400, QUALITY = 0.88, MAX_SENT = 4 * 1024 * 1024, STALLED = 60000;
+const SHARP_ENOUGH = 0.2, BRIGHT_ENOUGH = 90;    // measured on real sheets, sharp and blurred on purpose
+const $ = (id) => document.getElementById(id);
+
+let link = null;          // {channel, key}
+let photos = [];          // {number, state, text, blob, thumb, id, body, part, row}
+let sending = false;
+let replaces = null;      // the photo that is being taken again
+let wake = () => {};      // ends the wait before the next try
+
+// --- The link from the QR code. It stays in the address too, so that a bookmark or Home Screen icon keeps it. ---
+
+const LINK = /^#?([\w-]{43})\.([\w-]{43})$/;
+const store = {
+  get(name) { try { return localStorage.getItem(name) || ""; } catch { return ""; } },
+  set(name, value) { try { value ? localStorage.setItem(name, value) : localStorage.removeItem(name); } catch { } },
+};
+
+function readLink() {
+  const found = location.hash.match(LINK) || store.get("link").match(LINK);
+  if (!found) return null;
+  const text = `${found[1]}.${found[2]}`;
+  store.set("link", text);
+  if (location.hash !== "#" + text) history.replaceState(null, "", "#" + text);
+  return { channel: found[1], key: Uint8Array.from(atob(found[2].replace(/-/g, "+").replace(/_/g, "/") + "="), (c) => c.charCodeAt(0)) };
+}
+
+function unlink(title) {
+  store.set("link", "");
+  store.set("unsent", "");
+  history.replaceState(null, "", location.pathname);
+  link = null;
+  photos = [];
+  $("unlinked-title").textContent = title;
+  show();
+}
+
+// --- Preparing a photo ---
+
+async function prepare(file) {
+  const address = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.src = address;
+    await image.decode();                          // the browser turns it upright, as the camera recorded it
+    const scale = Math.min(1, LONG_SIDE / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = draw(image, Math.round(image.naturalWidth * scale), Math.round(image.naturalHeight * scale));
+    let blob;
+    for (const quality of [QUALITY, 0.75, 0.6]) {
+      blob = await new Promise((done) => canvas.toBlob(done, "image/jpeg", quality));
+      if (blob && blob.size < MAX_SENT - 100) break;
+    }
+    if (!blob || blob.size >= MAX_SENT - 100) throw new Error("too large");
+    const { sharpness, brightness } = judge(canvas);
+    canvas.width = canvas.height = 0;              // iPhones give canvas memory back only this way
+    const doubt = brightness < BRIGHT_ENOUGH ? "This photo is too dark. Take it again in better light."
+      : sharpness < SHARP_ENOUGH ? "This photo is blurred. Hold the phone still and take it again." : "";
+    return { blob, doubt };
+  } finally {
+    URL.revokeObjectURL(address);
+  }
+}
+
+function draw(source, width, height) {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const pen = canvas.getContext("2d", { willReadFrequently: true });
+  pen.fillStyle = "#fff";
+  pen.fillRect(0, 0, width, height);
+  pen.imageSmoothingQuality = "high";
+  pen.drawImage(source, 0, 0, width, height);
+  return canvas;
+}
+
+/** Sharpness: how steep the steepest edges are, compared with the contrast of the photo.
+    Both directions count, because a moving hand blurs only one. Brightness: that of the paper, 0 to 255. */
+function judge(canvas) {
+  const scale = Math.min(1, 1600 / Math.max(canvas.width, canvas.height));
+  const width = Math.round(canvas.width * scale), height = Math.round(canvas.height * scale);
+  const pixels = draw(canvas, width, height).getContext("2d").getImageData(0, 0, width, height).data;
+  const grey = new Uint8Array(width * height), tones = new Uint32Array(256);
+  const across = new Uint32Array(256), down = new Uint32Array(256);
+  for (let i = 0; i < grey.length; i++) tones[grey[i] = (pixels[4 * i] * 77 + pixels[4 * i + 1] * 150 + pixels[4 * i + 2] * 29) >> 8]++;
+  for (let y = 0; y < height - 1; y++) {
+    for (let x = 0, i = y * width; x < width - 1; x++, i++) {
+      across[Math.abs(grey[i] - grey[i + 1])]++;
+      down[Math.abs(grey[i] - grey[i + width])]++;
+    }
+  }
+  const level = (counts, share) => {
+    let left = share * counts.reduce((a, b) => a + b, 0), value = 0;
+    while (value < 255 && (left -= counts[value]) > 0) value++;
+    return value;
+  };
+  const paper = level(tones, 0.9), ink = level(tones, 0.02);
+  return { sharpness: Math.min(level(across, 0.995), level(down, 0.995)) / Math.max(20, paper - ink), brightness: paper };
+}
+
+// --- Encrypting and sending ---
+
+async function encrypt(blob, id) {
+  const key = await crypto.subtle.importKey("raw", link.key, "AES-GCM", false, ["encrypt"]);
+  const nonce = crypto.getRandomValues(new Uint8Array(12));
+  const additionalData = new TextEncoder().encode(`1/${link.channel}/${id}`);
+  const secret = await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData }, key, await new Response(blob).arrayBuffer());
+  return new Blob([nonce, secret], { type: "application/octet-stream" });
+}
+
+/** The answer of the relay as a number, or 0 when the signal was lost. */
+function put(photo, onPart) {
+  return new Promise((done) => {
+    const request = new XMLHttpRequest();
+    let timer;
+    const alive = () => { clearTimeout(timer); timer = setTimeout(() => request.abort(), STALLED); };
+    request.open("PUT", `/v1/${link.channel}/${photo.id}`);
+    request.upload.onprogress = (e) => { alive(); if (e.lengthComputable) onPart(e.loaded / e.total); };
+    request.onloadend = () => { clearTimeout(timer); done(request.status); };
+    alive();
+    request.send(photo.body);
+  });
+}
+
+async function sendAll() {
+  if (sending) return;
+  sending = true;
+  let lock = null;
+  try { lock = await navigator.wakeLock.request("screen"); } catch { }
+  for (let photo; (photo = photos.find((p) => p.state === "waiting"));) await send(photo);
+  sending = false;
+  if (lock) lock.release().catch(() => {});
+  show();
+}
+
+async function send(photo) {
+  photo.state = "sending";
+  photo.text = "Sending";
+  photo.part = 0;
+  show();
+  photo.body ||= await encrypt(photo.blob, photo.id);
+  for (let tries = 0; link; tries++) {
+    const status = navigator.onLine === false ? 0 : await put(photo, (part) => { photo.part = part; paint(photo); });
+    if (status === 200 || status === 201) {
+      photo.state = "sent";
+      photo.text = "Sent " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      photo.body = photo.blob = null;
+      return show();
+    }
+    if (status === 410) return unlink("This code is no longer in use. Scan the new code on the office PC.");
+    if (status >= 400 && status < 500 && status !== 429 && status !== 408) {
+      photo.state = "failed";
+      photo.text = "This photo could not be sent. Add it again.";
+      return show();
+    }
+    photo.part = 0;
+    photo.held = true;
+    photo.text = status === 507 ? "The office PC has too many photos waiting. Open the program on the PC. This photo is sent after that."
+      : status === 429 ? "The daily limit for photos is reached. Trying again."
+      : status ? "The service does not answer. Trying again." : "No signal. Trying again.";
+    show();
+    const pause = status === 507 || status === 429 ? 30000 : Math.min(30000, 2000 * 2 ** Math.min(tries, 4));
+    await new Promise((done) => { wake = done; setTimeout(done, pause); });
+    photo.held = false;
+    photo.text = "Sending";
+    show();
+  }
+}
+
+// --- What the person does ---
+
+async function add(files, instead) {
+  if (!instead && photos.every((p) => p.state === "sent" || p.state === "failed")) clear();
+  const fresh = files.map((file, i) => {
+    const photo = { file, state: "preparing", text: "Checking the photo" };
+    if (instead && i === 0) { photo.number = instead.number; forget(instead); photos[photos.indexOf(instead)] = photo; }
+    else { photo.number = 1 + Math.max(0, ...photos.map((p) => p.number)); photos.push(photo); }
+    return photo;
+  });
+  show();
+  for (const photo of fresh) {                     // one at a time: a weak phone cannot hold several large photos
+    try {
+      const { blob, doubt } = await prepare(photo.file);
+      photo.blob = blob;
+      photo.thumb = URL.createObjectURL(blob);
+      photo.id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+      photo.state = doubt ? "doubt" : "waiting";
+      photo.text = doubt || "Waiting";
+    } catch {
+      photo.state = "failed";
+      photo.text = "This file could not be opened as a photo.";
+    }
+    photo.file = null;
+    show();
+    sendAll();
+  }
+}
+
+function forget(photo) {
+  if (photo.thumb) URL.revokeObjectURL(photo.thumb);
+  if (photo.row) photo.row.remove();
+}
+
+function clear() {
+  photos.forEach(forget);
+  photos = [];
+}
+
+// --- Drawing the page ---
+
+function make(tag, name, text) {
+  const node = document.createElement(tag);
+  if (name) node.className = name;
+  if (text) node.textContent = text;
+  return node;
+}
+
+function row(photo) {
+  const item = make("li"), words = make("div"), image = make("img"), bar = make("progress");
+  image.alt = "";
+  bar.max = 1;
+  bar.setAttribute("aria-label", `Photo ${photo.number}, part that is sent`);
+  words.append(make("b", "", `Photo ${photo.number}`), make("div", "text"), bar);
+  const choice = make("div", "choice"), again = make("button", "main", "Take again"), anyway = make("button", "", "Send anyway");
+  again.onclick = () => { replaces = photo; $("camera").click(); };
+  anyway.onclick = () => { photo.state = "waiting"; photo.text = "Waiting"; show(); sendAll(); };
+  choice.append(again, anyway);
+  item.append(image, words, choice);
+  photo.row = item;
+}
+
+function paint(photo) {
+  if (!photo.row) row(photo);
+  const [image, words, choice] = photo.row.children, bar = words.lastChild;
+  photo.row.className = { sent: "good", failed: "bad", doubt: "bad ask" }[photo.state] || "";
+  if (photo.thumb && image.src !== photo.thumb) image.src = photo.thumb;
+  if (words.children[1].textContent !== photo.text) words.children[1].textContent = photo.text;
+  bar.hidden = photo.state !== "sending" || photo.held;
+  bar.value = photo.part || 0;
+  choice.hidden = photo.state !== "doubt";
+}
+
+const count = (n) => n === 1 ? "1 photo" : `${n} photos`;
+
+function show() {
+  $("unlinked").hidden = !!link;
+  $("linked").hidden = !link;
+  if (!link) return;
+  const number = (...states) => photos.filter((p) => states.includes(p.state)).length;
+  const sent = number("sent"), busy = number("preparing", "waiting", "sending"), doubt = number("doubt"), failed = number("failed");
+  const before = photos.length ? 0 : Number(store.get("unsent"));
+  if (photos.length) store.set("unsent", busy + doubt ? String(busy + doubt) : "");
+  let title = "", text = "", look = "";
+  if (doubt) {
+    title = doubt === 1 ? "1 photo is not good enough" : `${doubt} photos are not good enough`;
+    text = "It is not sent until you choose below.";
+    if (doubt > 1) text = "They are not sent until you choose below.";
+    look = "bad";
+  } else if (busy) {
+    title = photos.some((p) => p.held) ? "Not sent yet" : `Sending photo ${sent + 1} of ${sent + busy}`;
+    text = "Keep this page open until all photos are sent.";
+  } else if (failed) {
+    title = failed === 1 ? "1 photo was not sent" : `${failed} photos were not sent`;
+    text = sent ? `${count(sent)} sent.` : "";
+    look = "bad";
+  } else if (sent) {
+    title = sent === 1 ? "1 photo sent" : `All ${sent} photos sent`;
+    text = "You can close this page. The photos are kept for the office PC for 7 days.";
+    look = "good";
+  } else if (before) {
+    title = before === 1 ? "1 photo was not sent last time" : `${before} photos were not sent last time`;
+    text = "The page was closed too early. Add what is missing again.";
+    look = "bad";
+  }
+  $("add").hidden = doubt > 0;                      // first the question, then more photos
+  $("intro").hidden = photos.length > 0;
+  $("state").hidden = !title;
+  $("state").className = "state " + look;
+  if ($("state-title").textContent !== title) $("state-title").textContent = title;
+  $("state-text").textContent = text;
+  const list = $("photos");
+  list.hidden = !photos.length;
+  photos.forEach((photo, i) => {
+    paint(photo);
+    if (list.children[i] !== photo.row) list.insertBefore(photo.row, list.children[i] || null);
+  });
+}
+
+$("take").onclick = () => { replaces = null; $("camera").click(); };
+$("choose").onclick = () => { replaces = null; $("gallery").click(); };
+for (const id of ["camera", "gallery"]) {
+  $(id).onchange = (e) => {
+    const files = [...e.target.files], instead = photos.includes(replaces) ? replaces : null;
+    e.target.value = "";                           // so that the same photo can be chosen again
+    replaces = null;
+    if (files.length) add(files, instead);
+  };
+}
+addEventListener("online", () => wake());
+addEventListener("hashchange", () => location.reload());
+addEventListener("beforeunload", (e) => { if (photos.some((p) => !["sent", "failed"].includes(p.state))) e.preventDefault(); });
+
+link = readLink();
+show();
+</script>
+</body>
+</html>

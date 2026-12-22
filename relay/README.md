@@ -1,0 +1,54 @@
+# Photo relay
+
+Passes photos from a phone to one office PC. It runs on Cloudflare's free plan. Photos are encrypted on the phone; the key is only in the
+QR code and on the PC, so neither Cloudflare nor the owner of the account can open them. Photos not collected within 7 days are deleted.
+
+## Put it online (once)
+
+You need a free Cloudflare account (no card) and Node on the PC you do this from. In a terminal, in this folder:
+
+1. `npm install`
+2. `npx wrangler login` opens the browser. Sign in and press Allow.
+3. `npx wrangler deploy`. The first time it asks for a name for your workers.dev address; choose one that does not name the company.
+4. It prints an address like `https://photo-relay.your-name.workers.dev`. Open it on a phone: it must say "This phone is not linked to
+   an office PC".
+5. Type that address into the program's settings on each office PC. The program then shows the QR code for the phones.
+
+After a change in this folder, run step 3 again. Linked phones stay linked.
+
+## If something is wrong
+
+- A phone with the code was lost: make a new code on the PC. The old one stops working, and phones with it are told to scan again.
+- "Daily limit reached": it starts again at 00:00 UTC. The Inbox folder still works.
+
+## Which storage, and does it fit the free plan
+
+Checked on 2026-12-22 for 30 PCs, 1,000 photos a day, and a poll every 20 seconds while the program is open, 10 hours a day.
+
+KV does not fit: it allows [1,000 writes a day](https://developers.cloudflare.com/kv/platform/limits/), which 1,000 photos use up before
+anything else is written. So each channel is a Durable Object with SQLite.
+
+| Free limit | Allowed | Used |
+|---|---|---|
+| [Worker requests](https://developers.cloudflare.com/workers/platform/limits/) | 100,000 a day | 30 x 10 h x 180 = 54,000 polls + 1,000 x 3 for photos = 57,000 |
+| [Durable Object requests](https://developers.cloudflare.com/durable-objects/platform/pricing/) | 100,000 a day | the same 57,000 + about 1,000 alarms |
+| Rows written | 100,000 a day | about 20 for each photo = 20,000 |
+| Rows read | 5 million a day | about 20 for each poll = 1.1 million |
+| Duration | 13,000 GB-s a day | 58,000 x 0.05 s (assumed) x 0.128 GB = 370 |
+| [Storage](https://developers.cloudflare.com/durable-objects/platform/limits/) | 5 GB | at most 30 x 150 MB = 4.5 GB, even if no PC collects |
+
+The rows for each photo and poll are careful estimates, not measured on Cloudflare. An idle Durable Object that can hibernate is not
+charged for duration, and this one can.
+
+The first limit to be reached is requests: 30 PCs open for about 18 hours a day. If the program stays open day and night, poll every 30
+seconds (86,400 polls a day). One photo is at most 4 MB, stored in pieces of 1 MB because a database row has a size limit. A channel holds at
+most 150 photos or 150 MB.
+
+## What it does not protect against
+
+Anyone who finds the address can hand in rubbish on channels of their own and use up the free limits. They cannot reach a real channel
+without its QR code, nor read or delete a photo.
+
+## Try it on this PC
+
+`npm run dev` starts it locally. `RELAY_WORKER=1` makes `tests/test_relay_client.py` run against it as well.

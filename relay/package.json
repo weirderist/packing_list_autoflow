@@ -1,0 +1,7 @@
+{
+  "name": "photo-relay",
+  "private": true,
+  "description": "Passes encrypted photos from a phone to an office PC",
+  "scripts": { "dev": "wrangler dev", "deploy": "wrangler deploy" },
+  "devDependencies": { "wrangler": "4.176.2" }
+}
