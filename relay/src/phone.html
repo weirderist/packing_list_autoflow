@@ -66,6 +66,7 @@ progress::-moz-progress-bar { background: var(--accent); }
     <div id="intro">
       <h2>Add photos</h2>
       <p class="soft">One sheet in each photo. Lay the sheet flat, in good light, and go close.</p>
+      <p class="soft">Photos that you choose together become one batch on the office PC.</p>
     </div>
     <div id="state" class="state" role="status" hidden><h2 id="state-title"></h2><p id="state-text"></p></div>
     <ul id="photos" class="photos" hidden></ul>
@@ -250,10 +251,15 @@ async function send(photo) {
 
 // --- What the person does ---
 
+const hex = (bytes) => Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
+
 async function add(files, instead) {
   if (!instead && photos.every((p) => p.state === "sent" || p.state === "failed")) clear();
+  // Photos that are chosen together are one batch on the PC: the id tells which, how many there are and which one this is.
+  const batch = hex(8), byte = (n) => Math.min(n, 255).toString(16).padStart(2, "0");
   const fresh = files.map((file, i) => {
     const photo = { file, state: "preparing", text: "Checking the photo" };
+    photo.batch = instead && i === 0 ? instead.batch : batch + byte(files.length - (instead ? 1 : 0)) + byte(i - (instead ? 1 : 0));
     if (instead && i === 0) { photo.number = instead.number; forget(instead); photos[photos.indexOf(instead)] = photo; }
     else { photo.number = 1 + Math.max(0, ...photos.map((p) => p.number)); photos.push(photo); }
     return photo;
@@ -264,7 +270,7 @@ async function add(files, instead) {
       const { blob, doubt } = await prepare(photo.file);
       photo.blob = blob;
       photo.thumb = URL.createObjectURL(blob);
-      photo.id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+      photo.id = photo.batch + hex(6);
       photo.state = doubt ? "doubt" : "waiting";
       photo.text = doubt || "Waiting";
     } catch {

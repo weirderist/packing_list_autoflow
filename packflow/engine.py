@@ -1,4 +1,5 @@
-"""Runs a batch in the background. One thread types sheets into the ERP; another reads photos and stays one sheet ahead.
+"""Runs the queue of batches in the background, first come, first served. One thread types sheets into the ERP; another reads photos and stays
+one sheet ahead; a third makes a batch of the photos that arrive together.
 
 The person's commands only change `mode`; the typing thread acts on it between two sheets, so a save is never interrupted.
 idle -> running -> finishing -> idle, running -> pausing -> paused -> running, any of them -> stopping -> idle
@@ -9,7 +10,9 @@ import hashlib
 import json
 import logging
 import os
+import re
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,6 +24,9 @@ from .store import Store, reason, to_sheet
 
 log = logging.getLogger("packflow")
 STARTING = "The program is starting again"
+QUIET = 90                   # seconds without another photo of a batch that is still arriving; then it is complete
+# A phone gives the photos that were chosen together the same first 16 digits, then how many there are and which one this is.
+PHONE = re.compile(r"([0-9a-f]{16})([0-9a-f]{2})([0-9a-f]{2})[0-9a-f]{12} (.+\.(?:jpg|png))")
 RESULTS = ("entered", "practised", "skipped", "unsure")
 
 
@@ -66,35 +72,41 @@ class Engine:
         self._parts: Parts | None = None
         self.mode = "idle"
         self.batch: int | None = None
+        self.wanted: set[int] | None = None      # the batches that are entered; None: the whole queue
         self.stopped_by = ""             # why the batch paused by itself
+        self._arrived: dict[int, float] = {}     # when the last photo of an arriving batch came
+        self._ended = threading.Event()
         self.typing: int | None = None   # the sheet that is in the ERP now
         self.cancelled = False           # the person skipped it before SAVE
         self.reading = False             # a photo is being read, also for a moment after Stop
         self.changed = threading.Condition(threading.RLock())
         store.recover()
-        self._threads = [threading.Thread(target=work, daemon=True) for work in (self._type_sheets, self._read_sheets)]
+        self._threads = [threading.Thread(target=work, daemon=True) for work in (self._type_sheets, self._read_sheets, self._gather)]
         for thread in self._threads:
             thread.start()
 
     # --- commands from the person
 
     def start(self) -> None:
+        """Enter all batches of the queue. Batches that arrive in the meantime are entered after them."""
         self._load()
         with self.changed:
-            if self.mode != "idle":
-                raise Refused(STARTING if self.mode == "closed" else "A batch is already running")
+            if self.mode == "closed":
+                raise Refused(STARTING)
+            if self.mode != "idle" and self.wanted is None:
+                raise Refused("The queue is already running")
             self._prepare()
-            photos, waiting = self.inbox.look()[0], self.store.in_state("waiting")
-            if not photos and not waiting:
-                raise Refused("There are no new photos")
-            batch = self.store.new_batch() if photos else waiting[-1]["batch"]
-            for sheet in waiting:
-                self.store.put_in_batch(sheet["id"], batch)
-            taken = [self._take(photo, batch) for photo in photos]
-            if not waiting and not any(taken):
-                self.store.drop_empty_batch(batch)
-                raise Refused("The photos are still in use by another program. Try again in a moment.")
-            self._go(batch)
+            self.collect(now=True)
+            if self.mode != "idle":                      # so far only one batch was wanted
+                self.wanted = None
+                self.changed.notify_all()
+            elif first := self.store.batches_in("queued"):
+                self.wanted = None
+                self._go(first[0])
+            elif self.store.batches_in("arriving") or self.inbox.look()[1]:
+                raise Refused("The photos are still arriving. Try again in a moment.")
+            else:
+                raise Refused("All batches are paused. Press Resume next to a batch." if self.store.batches_in("held") else "There are no new photos")
 
     def pause(self) -> None:
         with self.changed:
@@ -116,6 +128,62 @@ class Engine:
             if self.mode == "idle":
                 raise Refused("No batch is running")
             self._set("stopping")
+
+    def hold(self, batch: int) -> None:
+        """Pause one batch. A sheet of it that is in the ERP is finished first; then the next batch goes on."""
+        with self.changed:
+            if self.store.batch_state(batch) not in ("arriving", "queued", "running"):
+                raise Refused("This batch is not in the queue")
+            self._leave(batch, "held")
+
+    def cancel(self, batch: int) -> None:
+        """Take a batch out of the queue. What is already entered stays entered. A sheet that is being typed is dropped unless SAVE is pressed."""
+        with self.changed:
+            if self.store.batch_state(batch) not in ("arriving", "queued", "running", "held"):
+                raise Refused("This batch is not in the queue")
+            if self.typing and (sheet := self.store.sheet(self.typing))["batch"] == batch and sheet["state"] == "entering":
+                self.cancelled = True
+            self._leave(batch, "cancelled")
+
+    def _leave(self, batch: int, state: str) -> None:
+        self.store.set_batch(batch, state)
+        for sheet in self.store.in_state("reading", "ready", batch=batch):
+            self.store.move(sheet["id"], ["reading", "ready"], "waiting")
+        if self.mode == "paused" and batch == self.batch and not self._advance():
+            self._set("idle")
+        self.changed.notify_all()
+
+    def put_back(self, batch: int) -> None:
+        """A paused or cancelled batch goes back to its place in the queue."""
+        self._load()
+        with self.changed:
+            if self.mode == "closed":
+                raise Refused(STARTING)
+            if self.store.batch_state(batch) not in ("held", "cancelled"):
+                raise Refused("This batch is not paused")
+            if self.mode == "idle":
+                self._prepare()
+            self._queue(batch)
+
+    def _queue(self, batch: int, start: bool = True) -> None:
+        """Enter what is left of this batch: at once when nothing runs, else when its turn comes."""
+        if self.mode == "idle" and start:
+            self.wanted = {batch}
+            return self._go(batch)
+        if self.store.batch_state(batch) != "running":
+            self.store.set_batch(batch, "queued")
+        if self.wanted is not None and start:
+            self.wanted.add(batch)
+        self.changed.notify_all()
+
+    def _enter_again(self, sheets: list[int], start: bool = True) -> None:
+        """These sheets wait again. In a batch that is paused or cancelled the others must not go with them."""
+        batch = self.store.sheet(sheets[0])["batch"]
+        if self.store.batch_state(batch) in ("held", "cancelled", "arriving"):
+            batch = self.store.new_batch("queued", "Corrected")
+            for sheet in sheets:
+                self.store.put_in_batch(sheet, batch)
+        self._queue(batch, start)
 
     def skip(self, sheet: int) -> None:
         """A sheet that is being typed is dropped at the latest just before SAVE. Once SAVE is pressed it cannot be skipped."""
@@ -148,11 +216,7 @@ class Engine:
             first = record["by_hand"] or json.dumps(record["sheet"] or {})
             self.store.move(sheet, ["skipped", "retake"], "waiting", sheet=fixed, boxes=correct.boxes(record, form),
                             confirmed=answer["confirmed"], by_hand=first, problems=[], erp_no="")
-            if self.mode == "idle":
-                self._go(record["batch"])
-            else:
-                self.store.put_in_batch(sheet, self.batch)
-                self.changed.notify_all()
+            self._enter_again([sheet])
             return answer
 
     def enter_for_real(self, batch: int) -> None:
@@ -174,12 +238,7 @@ class Engine:
             moved = [s for s in sheets if self.store.move(s, before, "waiting", **new(s), **values)]
             if not moved:
                 raise Refused(refusal)
-            if self.mode == "idle":
-                self._go(self.store.sheet(moved[0])["batch"])
-            else:
-                for sheet in moved:
-                    self.store.put_in_batch(sheet, self.batch)
-                self.changed.notify_all()
+            self._enter_again(moved)
 
     def remove(self, sheet: int) -> None:
         with self.changed:
@@ -190,6 +249,8 @@ class Engine:
         with self.changed:
             if not self.store.move(sheet, ["unsure"], "entered" if found else "waiting", problems=[]):
                 raise Refused("This sheet does not need an answer any more")
+            if not found:
+                self._enter_again([sheet], start=False)
             self.changed.notify_all()
 
     def is_busy(self) -> bool:
@@ -202,6 +263,7 @@ class Engine:
             if self.store.in_state("saving"):
                 raise Refused("A sheet is being saved. Wait a moment and try again.")
             self._set("closed")
+            self._ended.set()
 
     def close(self) -> None:
         """End the threads, for Restart and exit. Not while holding `changed`: the threads need it to end."""
@@ -226,16 +288,86 @@ class Engine:
         if chosen.missing():
             raise Refused(f"Fill in the {' and the '.join(chosen.missing())} in Settings first")
 
-    def _take(self, photo: Path, batch: int) -> bool:
+    # --- photos that arrive
+
+    def add(self, group: str, name: str, data: bytes) -> None:
+        """A photo from the window. Photos with the same group were chosen together; without a group the photo is a batch of its own."""
+        with self.changed:
+            if self.mode == "closed":
+                raise Refused(STARTING)
+            batch = self._batch_of(group and "window " + group, "This PC")
+            try:
+                photo = inbox.keep(paths.batch(batch), name, data)
+                self.store.add_sheet(batch, photo.name, photo)
+            finally:
+                self.store.drop_empty_batch(batch)
+            if not group:
+                self._complete(batch)
+            self.changed.notify_all()
+
+    def all_added(self, group: str) -> int | None:
+        """The window has sent all photos of this group. The number of the batch, or None when no photo was good."""
+        with self.changed:
+            found = self.store.batches_in("arriving", "queued", "held", group="window " + group)
+            if found:
+                self._complete(found[0])
+            return found[0] if found else None
+
+    def collect(self, now: bool = False) -> None:
+        """Make batches of the photos that came from phones or lie in the Inbox folder."""
+        with self.changed:
+            if self.mode == "closed":
+                return
+            for photo in sorted(paths.phone_photos().glob("*.*"), key=lambda p: (p.name[33:], p.name)):
+                if found := PHONE.fullmatch(photo.name):
+                    group, total, place, name = found[1], int(found[2], 16), int(found[3], 16), found[4]
+                    batch = self._batch_of("phone " + group, "Phone")
+                    taken = self._take(photo, batch, name)
+                    self.store.drop_empty_batch(batch)
+                    if taken and (place >= total or self.store.photos(batch) >= total):
+                        self._complete(batch)
+            if photos := self.inbox.batch(now):
+                batch = self.store.new_batch("queued", "Inbox folder")
+                for photo in photos:
+                    self._take(photo, batch, photo.name)
+                self.store.drop_empty_batch(batch)
+                self.changed.notify_all()
+            for batch in self.store.batches_in("arriving"):
+                if time.monotonic() - self._arrived.get(batch, 0) > QUIET:
+                    self._complete(batch)
+
+    def _batch_of(self, group: str, source: str) -> int:
+        """The batch this photo belongs to, as long as it has not begun."""
+        found = self.store.batches_in("arriving", "queued", "held", group=group) if group else []
+        batch = found[0] if found else self.store.new_batch("arriving", source, group)
+        self._arrived[batch] = time.monotonic()
+        return batch
+
+    def _complete(self, batch: int) -> None:
+        self._arrived.pop(batch, None)
+        if self.store.batch_state(batch) == "arriving":
+            self.store.set_batch(batch, "queued")
+        self.changed.notify_all()
+
+    def _take(self, photo: Path, batch: int, name: str) -> bool:
         """Move a photo into the batch. It is written down first, so a power cut in between cannot lose it."""
-        target = paths.free_name(paths.batch(batch), photo.name)
-        sheet = self.store.add_sheet(batch, photo.name, target)
+        target = paths.free_name(paths.batch(batch), name)
+        sheet = self.store.add_sheet(batch, name, target)
         try:
             os.rename(photo, target)
             return True
         except OSError:
             self.store.forget_sheet(sheet)
             return False
+
+    def _gather(self) -> None:
+        while not self._ended.wait(1):
+            try:
+                self.collect()
+            except Exception:
+                log.exception("collecting photos")
+
+    # --- the queue
 
     def _go(self, batch: int) -> None:
         self.batch, self.stopped_by = batch, ""
@@ -288,28 +420,44 @@ class Engine:
         if self.mode in ("idle", "paused"):
             return None
         if self.mode == "running":
-            if ready := self.store.in_state("ready", batch=self.batch):
-                return ready[0]
-            if self.store.in_state("waiting", "reading", batch=self.batch):
-                return None
+            while True:
+                if self.store.batch_state(self.batch) == "running":
+                    if ready := self.store.in_state("ready", batch=self.batch):
+                        return ready[0]
+                    if self.store.in_state("waiting", "reading", batch=self.batch):
+                        return None
+                if not self._advance():
+                    break
             self.mode = "finishing"
         return "rest"
+
+    def _advance(self) -> bool:
+        """Leave the present batch and go to the next one. False when there is none."""
+        self.store.tidy(self.batch)
+        if self.store.batch_state(self.batch) == "running":           # a sheet is left only after an internal error
+            self.store.set_batch(self.batch, "held" if self.store.in_state("waiting", batch=self.batch) else "finished")
+        coming = self._coming()
+        if coming is None:
+            return False
+        self.batch = coming
+        self.store.set_batch(coming, "running")
+        self.changed.notify_all()
+        return True
+
+    def _coming(self) -> int | None:
+        return next((b for b in self.store.batches_in("queued") if self.wanted is None or b in self.wanted), None)
 
     def _settle(self) -> None:
         with self.changed:
             if self.mode == "stopping":
-                self.store.tidy(self.batch)
-                self.store.set_batch(self.batch, "stopped")
+                self.store.tidy()
+                if self.store.batch_state(self.batch) == "running":
+                    self.store.set_batch(self.batch, "queued" if self.store.in_state("waiting", batch=self.batch) else "finished")
                 self._set("idle")
             elif self.mode == "pausing":
                 self._set("paused")
-            elif self.mode == "finishing":
-                if self.store.in_state("waiting", "reading", "ready", batch=self.batch):
-                    self._set("running")
-                else:
-                    self.store.tidy(self.batch)
-                    self.store.set_batch(self.batch, "finished")
-                    self._set("idle")
+            elif self.mode == "finishing":               # more may have come while the ERP was being closed
+                self._set("running" if self._advance() else "idle")
 
     def _open_session(self, chosen: settings.Settings):
         try:
@@ -332,7 +480,7 @@ class Engine:
         """Type one sheet. False when the session must be opened again."""
         with self.changed:
             record = self.store.sheet(sheet)
-            if self.mode != "running" or record["state"] != "ready":
+            if self.mode != "running" or record["state"] != "ready" or self.store.batch_state(record["batch"]) != "running":
                 return True
             if twin := self.store.same_order(record, chosen.practice):
                 self.store.move(sheet, ["ready"], "skipped", problems=[reason(f"Order {record['order_no']} {_where(twin)}")])
@@ -371,7 +519,7 @@ class Engine:
             if pressed and not good:
                 state, text = "unsure", "The ERP stopped answering during the save. Look in the ERP whether the order is there."
             elif not pressed and self.cancelled and state not in ("entered", "unsure"):
-                state, text = "skipped", "Skipped by you"
+                state, text = ("waiting", "") if self.store.batch_state(record["batch"]) == "cancelled" else ("skipped", "Skipped by you")
             problems = [reason(chosen.scrub(text))] if text and state in ("skipped", "unsure") else []
             if asks and state == "skipped" and not self.cancelled:
                 problems = [{"code": "quantity", "text": t, "row": None} for t in asks]
@@ -408,13 +556,19 @@ class Engine:
                 self._halt("The program had an internal error. Press Stop, then Start.")
 
     def _next_photo(self) -> dict | None:
-        if self.mode != "running" or self.store.in_state("ready", batch=self.batch):
+        """The next photo of this batch; after its last one the first photo of the batch that comes next."""
+        if self.mode != "running":
             return None
-        waiting = self.store.in_state("waiting", batch=self.batch)
-        if waiting and self.store.move(waiting[0]["id"], ["waiting"], "reading"):
-            self.reading = True
-            self.changed.notify_all()
-            return waiting[0]
+        for batch, state in ((self.batch, "running"), (self._coming(), "queued")):
+            if self.store.batch_state(batch) != state:
+                continue
+            if self.store.in_state("ready", batch=batch):
+                return None
+            waiting = self.store.in_state("waiting", batch=batch)
+            if waiting and self.store.move(waiting[0]["id"], ["waiting"], "reading"):
+                self.reading = True
+                self.changed.notify_all()
+                return waiting[0]
         return None
 
     def _read(self, record: dict) -> tuple[str, dict]:

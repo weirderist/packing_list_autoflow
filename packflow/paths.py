@@ -15,6 +15,11 @@ def inbox() -> Path:
     return _made(home() / "Inbox")
 
 
+def phone_photos() -> Path:
+    """Photos from phones, until they are put into their batch."""
+    return _made(home() / "Phone photos")
+
+
 def batch(number: int) -> Path:
     return _made(home() / "Batches" / f"{number:04d}")
 

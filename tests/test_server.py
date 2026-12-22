@@ -89,8 +89,9 @@ def test_a_batch_through_the_page_and_the_password_stays_inside(page, tmp_path):
     page.post("/api/settings", json.dumps(FORM | {"password": ""}))
     assert settings.load().password == PASSWORD            # empty keeps the saved one
     for name, text in [("a", "100000001"), ("b", "100000777"), ("c", "100000666"), ("d", "100000004 wrong"), ("e", "100000888")]:
-        page.post(f"/api/add?name={name}.jpg", HEAD + text.encode())
-    assert page.get("/api/state")["inbox"]["ready"] == 5
+        page.post(f"/api/add?group=g&name={name}.jpg", HEAD + text.encode())
+    assert page.post("/api/added?group=g") == {"batch": 1}
+    assert [(b["state"], b["counts"]) for b in page.get("/api/state")["queue"]] == [("queued", {"waiting": 5})]
     page.post("/api/start")
     until(lambda: page.get("/api/state")["mode"] == "paused")
     page.post("/api/resume")

@@ -40,7 +40,7 @@ def send(photo, by=None, body=None):
 
 
 def files():
-    return [p.name for p in paths.inbox().iterdir()]
+    return [p.name for p in paths.phone_photos().iterdir()]
 
 
 def test_code_is_kept_sealed_and_shown_only_as_a_picture(pc):
@@ -62,7 +62,7 @@ def test_photos_come_only_while_the_program_is_used(pc, relay):
     assert files() == [] and relay.log == [("PUT", relay.log[0][1])]
     pc.open = True
     until(lambda: files() and not relay.waiting)
-    assert files()[0].startswith("Phone ") and (paths.home() / "phone_photos.txt").exists()
+    assert files()[0][32:].startswith(" Phone ") and (paths.home() / "phone_photos.txt").exists()
 
 
 def test_new_code_collects_first_and_closes_the_old_one(pc, relay):

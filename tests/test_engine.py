@@ -1,4 +1,7 @@
 """Batches with a made-up reader and ERP."""
+import threading
+import time
+
 import pytest
 
 from packflow import engine, inbox, paths, settings
@@ -105,10 +108,10 @@ def test_stop_leaves_the_rest_for_the_next_start(run):
     r.engine.stop()
     gate.set()
     r.wait()
-    assert r.states() == ["entered", "waiting", "waiting"] and r.store.batch(1)["state"] == "stopped"
+    assert r.states() == ["entered", "waiting", "waiting"] and r.store.batch(1)["state"] == "queued"
     r.go(D)
     r.wait()
-    assert r.world.saved == [A, B, C, D] and r.states(1) == ["entered"] and r.states(2) == ["entered"] * 3
+    assert r.world.saved == [A, B, C, D] and r.states(1) == ["entered"] * 3 and r.states(2) == ["entered"]
 
 
 def test_skip(run):
@@ -145,7 +148,6 @@ def test_closing_before_the_save_saves_nothing(run):
     gate = r.world.hold("type", A)
     r.go(A)
     r.at("type", A)
-    import threading
     threading.Timer(0.2, gate.set).start()
     r.engine.close()
     assert r.world.saved == [] and r.states() == ["waiting"]
@@ -307,3 +309,194 @@ def test_a_photo_still_being_read_after_stop_counts_as_busy(run):
     r.engine.end()
     with pytest.raises(Refused, match="starting again"):
         r.engine.start()
+
+
+# --- the queue
+
+def batches(r):
+    return [(b["id"], b["state"]) for b in reversed(r.store.batches())]
+
+
+def upload(r, group, *texts):
+    for n, text in enumerate(texts):
+        r.engine.add(group, f"p{n}.jpg", HEAD + text.encode())
+    return r.engine.all_added(group)
+
+
+def test_every_upload_is_a_batch_and_the_first_one_goes_first(run):
+    r = run()
+    assert [upload(r, "one", A, B), upload(r, "two", C), upload(r, "three", D)] == [1, 2, 3]
+    assert batches(r) == [(1, "queued"), (2, "queued"), (3, "queued")] and r.store.batch(1)["source"] == "This PC"
+    gate = r.world.hold("type", A)
+    r.engine.start()
+    r.at("type", A)
+    assert upload(r, "four", "100000005") == 4                       # comes while the first is entered, and goes last
+    with pytest.raises(Refused, match="already running"):
+        r.engine.start()
+    gate.set()
+    r.wait()
+    assert r.world.saved == [A, B, C, D, "100000005"] and len(r.world.sessions) == 1
+    assert batches(r) == [(n, "finished") for n in (1, 2, 3, 4)]
+
+
+def test_one_batch_is_paused_and_resumed(run):
+    r = run()
+    upload(r, "one", A, B)
+    upload(r, "two", C)
+    gate = r.world.hold("type", A)
+    r.engine.start()
+    r.at("type", A)
+    r.engine.hold(1)
+    gate.set()
+    r.wait()
+    assert r.world.saved == [A, C] and batches(r) == [(1, "held"), (2, "finished")] and r.states(1) == ["entered", "waiting"]
+    with pytest.raises(Refused, match="Press Resume next to a batch"):
+        r.engine.start()
+    upload(r, "three", D)
+    r.engine.put_back(1)                                             # only this one: nobody pressed Start for the third
+    r.wait()
+    assert r.world.saved == [A, C, B] and batches(r)[2] == (3, "queued")
+    with pytest.raises(Refused):
+        r.engine.hold(1)
+
+
+def test_a_cancelled_batch_can_be_put_back(run):
+    r = run()
+    upload(r, "one", A, B)
+    upload(r, "two", C)
+    upload(r, "three", D)
+    gate = r.world.hold("type", A)
+    r.engine.start()
+    r.at("type", A)
+    r.engine.cancel(1)                                               # the sheet in the ERP is dropped before SAVE
+    r.engine.cancel(3)
+    gate.set()
+    r.wait()
+    assert r.world.saved == [C] and batches(r) == [(1, "cancelled"), (2, "finished"), (3, "cancelled")] and r.states(1) == ["waiting"] * 2
+    r.engine.put_back(1)
+    r.wait()
+    assert r.world.saved == [C, A, B]
+    with pytest.raises(Refused):
+        r.engine.cancel(2)
+
+
+def test_cancel_during_a_save_keeps_what_is_saved(run):
+    r = run()
+    upload(r, "one", A, B)
+    gate = r.world.hold("save", A)
+    r.engine.start()
+    r.at("save", A)
+    r.engine.cancel(1)
+    gate.set()
+    r.wait()
+    assert r.world.saved == [A] and r.states(1) == ["entered", "waiting"]
+
+
+def test_the_batch_is_cancelled_while_everything_is_paused(run):
+    r = run()
+    upload(r, "one", A, B)
+    upload(r, "two", C)
+    gate = r.world.hold("save", A)
+    r.engine.start()
+    r.at("save", A)
+    r.engine.pause()
+    gate.set()
+    r.wait("paused")
+    r.engine.cancel(1)
+    assert r.engine.mode == "paused" and r.engine.batch == 2
+    r.engine.resume()
+    r.wait()
+    assert r.world.saved == [A, C]
+    upload(r, "three", D)
+    r.world.login_fails = "no"
+    r.engine.start()
+    r.wait("paused")
+    r.engine.cancel(3)
+    assert r.engine.mode == "idle"
+
+
+def test_a_sheet_of_a_cancelled_batch_is_tried_again_alone(run):
+    r = run()
+    upload(r, "one", A + " blurred", B, C)
+    gate = r.world.hold("type", B)
+    r.engine.start()
+    r.at("type", B)
+    r.engine.cancel(1)
+    gate.set()
+    r.wait()
+    r.engine.retry(1, inbox.keep(paths.batch(1), "better.jpg", HEAD + A.encode()))
+    r.wait()
+    assert r.world.saved == [A] and r.states(1) == ["waiting"] * 2 and r.states(2) == ["entered"]
+
+
+def phone(group, total, place, text, seed=1):
+    name = f"{group}{total:02x}{place:02x}{seed:012x} Phone 2026-01-02 10-00-{place:02} x{seed}.jpg"
+    (paths.phone_photos() / name).write_bytes(HEAD + text.encode())
+
+
+def test_photos_of_one_choice_on_the_phone_are_one_batch(run):
+    r = run()
+    one, two = "ab" * 8, "cd" * 8
+    phone(one, 2, 0, A)
+    phone(two, 1, 0, C)
+    r.engine.collect()
+    assert batches(r) == [(1, "arriving"), (2, "queued")] and r.store.batch(1)["source"] == "Phone"
+    phone(one, 2, 1, B)
+    r.engine.collect()
+    assert batches(r)[0] == (1, "queued") and [s["name"] for s in r.store.sheets(1)] == ["Phone 2026-01-02 10-00-00 x1.jpg", "Phone 2026-01-02 10-00-01 x1.jpg"]
+    phone("ef" * 8, 1, 9, D)                                          # an older phone page: the number says nothing
+    r.engine.collect()
+    assert batches(r)[2] == (3, "queued")
+    r.engine.start()
+    r.wait()
+    assert r.world.saved == [A, B, C, D] and not list(paths.phone_photos().iterdir())
+
+
+def test_a_photo_that_never_comes_does_not_hold_up_its_batch(run, monkeypatch):
+    r = run()
+    phone("ab" * 8, 3, 0, A)
+    r.engine.collect()
+    with pytest.raises(Refused, match="still arriving"):
+        r.engine.start()
+    monkeypatch.setattr(engine, "QUIET", -1)
+    r.engine.collect()
+    assert batches(r) == [(1, "queued")]
+    phone("ab" * 8, 3, 1, B)                                          # late, but the batch has not begun
+    r.engine.collect()
+    assert r.states(1) == ["waiting"] * 2
+
+
+def test_photos_put_into_the_inbox_together_are_one_batch(run):
+    r = run()
+    r.engine.inbox._gather = 0.3
+    r.photos(A, B)
+    until(lambda: len(r.store.batches()) == 1)
+    time.sleep(0.4)
+    r.photos(C)
+    until(lambda: len(r.store.batches()) == 2)
+    assert [len(r.states(n)) for n in (1, 2)] == [2, 1] and r.store.batch(1)["source"] == "Inbox folder" and r.engine.mode == "idle"
+
+
+def test_a_file_that_is_no_photo_makes_no_batch(run):
+    r = run()
+    with pytest.raises(Refused, match="not a JPG or PNG"):
+        r.engine.add("one", "note.jpg", b"hello")
+    assert r.engine.all_added("one") is None and r.store.batches() == []
+
+
+def test_the_queue_survives_a_restart(run):
+    r = run()
+    upload(r, "one", A)
+    upload(r, "two", B)
+    r.engine.add("three", "p.jpg", HEAD + C.encode())                  # the window was closed before the rest came
+    r.engine.hold(2)
+    r.engine.close()
+    after = World()
+    store = Store(paths.database())
+    second = engine.Engine(store, inbox.Inbox(settle=0), after.parts)
+    assert [b["state"] for b in reversed(store.batches())] == ["queued", "held", "queued"]
+    second.start()
+    until(lambda: second.mode == "idle")
+    assert after.saved == [A, C]
+    second.close()
+    store.close()

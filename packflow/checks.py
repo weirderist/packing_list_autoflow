@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from statistics import median
 
 from .sheet import Problem, Row, Sheet
 
@@ -104,6 +105,32 @@ def _piece_weights(rows: list[Row]) -> list[Problem]:
         if ref in odd and odd[ref][0] == i and r.cartons > other.cartons:
             continue                                       # the two only contradict each other: the line with fewer cartons is named
         name = cartons_of(other)
-        out.append(Problem("piece_weight", f"{cartons_of(r)}: net {kg(r.net)} is not usual for {r.pieces} pieces of size {r.size}. "
-                                           f"About {kg(int(round(want, -2)))} would fit {name[0].lower() + name[1:]}", i))
+        out.append(_unusual(r, i, want, name[0].lower() + name[1:]))
+    return out + [_unusual(rows[i], i, want, "the other sizes") for i, want in _out_of_line(rows).items() if i not in odd]
+
+
+def _unusual(r: Row, i: int, want: float, others: str) -> Problem:
+    return Problem("piece_weight", f"{cartons_of(r)}: net {kg(r.net)} is not usual for {r.pieces} pieces of size {r.size}. "
+                                   f"About {kg(int(round(want, -2)))} would fit {others}", i)
+
+
+def _out_of_line(rows: list[Row]) -> dict[int, float]:
+    """The weight of one piece grows evenly from size to size. A size far from the line through all the others is named, with the weight that would fit.
+    On 81 real sheets this names only slips of the writer (and one light size)."""
+    best: dict[float, int] = {}                            # middle of the size -> its heaviest line, where rounding matters least
+    for i, r in enumerate(rows):
+        if (numbers := size_numbers(r.size)) and r.pieces > 0:
+            middle = sum(numbers) / len(numbers)
+            if middle not in best or r.net > rows[best[middle]].net:
+                best[middle] = i
+    if len(best) < 4:
+        return {}
+    each = {x: rows[i].net / rows[i].pieces for x, i in best.items()}
+    out = {}
+    for x, i in best.items():
+        rest = [o for o in each if o != x]
+        slope = median((each[b] - each[a]) / (b - a) for n, a in enumerate(rest) for b in rest[n + 1:])
+        want = (median(each[o] - slope * o for o in rest) + slope * x) * rows[i].pieces
+        if abs(rows[i].net - want) > 0.12 * want + 100:
+            out[i] = want
     return out

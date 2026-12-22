@@ -1,4 +1,4 @@
-"""The Inbox folder: photos put here (WhatsApp, drag and drop) become the next batch."""
+"""The Inbox folder: photos that are put here together (WhatsApp, drag and drop) become one batch."""
 from __future__ import annotations
 
 import logging
@@ -14,6 +14,8 @@ log = logging.getLogger("packflow")
 PHOTOS = (".jpg", ".jpeg", ".png")
 HIDDEN = (".part", ".tmp", ".crdownload", ".ini", ".db")     # half copied files and files Windows makes itself
 SETTLE = 1.0                                                 # seconds a file must stay the same before it is used
+GATHER = 4.0                                                 # seconds without a new photo, then what is there is one batch
+TOO_LONG = 30.0                                              # one file that never gets ready must not hold up the others
 RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"{d}{n}" for d in ("COM", "LPT") for n in range(1, 10))}
 
 
@@ -22,8 +24,8 @@ class Refused(Exception):
 
 
 class Inbox:
-    def __init__(self, settle: float = SETTLE):
-        self._settle = settle
+    def __init__(self, settle: float = SETTLE, gather: float = GATHER):
+        self._settle, self._gather = settle, gather
         self._seen: dict[Path, tuple[tuple[int, int], float]] = {}
         self._lock = threading.Lock()
 
@@ -50,6 +52,14 @@ class Inbox:
                     copying += 1
             self._seen = seen
         return ready, copying, other
+
+    def batch(self, now: bool = False) -> list[Path]:
+        """The photos that were put here together, or nothing while more may be coming. `now`: do not wait for more."""
+        ready, copying, _ = self.look()
+        with self._lock:
+            ages = [time.monotonic() - since for _, since in self._seen.values()]
+        complete = not copying and ages and min(ages) >= self._gather
+        return ready if ready and (now or complete or max(ages) >= TOO_LONG) else []
 
 
 def _is_free(path: Path) -> bool:

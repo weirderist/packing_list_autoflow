@@ -13,6 +13,7 @@ from .sheet import Row, Sheet
 
 # waiting -> reading -> ready -> entering -> saving -> entered, or practised (practice mode, nothing saved),
 # skipped, retake (new photo needed), unsure (a person must look in the ERP), removed (from the list)
+# A batch: arriving -> queued -> running -> finished; held (paused by the person) and cancelled can go back to queued.
 # `by_hand`: a person corrected the sheet; it holds what the reader had found, "{}" for nothing. Such a sheet is never read from its photo again.
 IN_WORK = ("reading", "ready", "entering", "saving")
 
@@ -49,10 +50,9 @@ class Store:
         self._db.execute("pragma journal_mode = wal")
         self._db.execute("pragma synchronous = full")     # a power cut must not lose "saving"
         self._db.executescript(TABLES)
-        have = {r["name"] for r in self._db.execute("pragma table_info(sheets)")}
-        for name, start in (("confirmed", "[]"), ("by_hand", "")):          # databases from before the correction page
-            if name not in have:
-                self._db.execute(f"alter table sheets add column {name} text not null default '{start}'")
+        for table, name, start in (("sheets", "confirmed", "[]"), ("sheets", "by_hand", ""), ("batches", "source", ""), ("batches", "grp", "")):
+            if name not in {r["name"] for r in self._db.execute(f"pragma table_info({table})")}:       # a database from an older version
+                self._db.execute(f"alter table {table} add column {name} text not null default '{start}'")
 
     def close(self) -> None:
         with self._lock:
@@ -68,11 +68,18 @@ class Store:
 
     # --- batches
 
-    def new_batch(self) -> int:
-        return self._run("insert into batches (started) values (?)", [now()]).lastrowid
+    def new_batch(self, state: str = "queued", source: str = "", group: str = "") -> int:
+        return self._run("insert into batches (started, state, source, grp) values (?, ?, ?, ?)", [now(), state, source, group]).lastrowid
 
     def set_batch(self, batch: int, state: str) -> None:
-        self._run("update batches set state = ?, ended = ? where id = ?", [state, "" if state == "running" else now(), batch])
+        self._run("update batches set state = ?, ended = ? where id = ?", [state, now() if state in ("finished", "cancelled") else "", batch])
+
+    def batch_state(self, batch: int | None) -> str:
+        return next((b["state"] for b in self._all("select state from batches where id = ?", [batch])), "")
+
+    def batches_in(self, *states: str, group: str = "") -> list[int]:
+        """First come, first served."""
+        return [b["id"] for b in self._all(f"select id from batches where state in ({_marks(states)}) and (? = '' or grp = ?) order by id", [*states, group, group])]
 
     def drop_empty_batch(self, batch: int) -> None:
         self._run("delete from batches where id = ? and not exists (select 1 from sheets where batch = ?)", [batch, batch])
@@ -93,6 +100,9 @@ class Store:
         return self._run("insert into sheets (batch, pos, name, path, updated) "
                          "values (?, (select coalesce(max(pos), 0) + 1 from sheets where batch = ?), ?, ?, ?)",
                          [batch, batch, name, str(path), now()]).lastrowid
+
+    def photos(self, batch: int) -> int:
+        return self._all("select count(*) as n from sheets where batch = ?", [batch])[0]["n"]
 
     def forget_sheet(self, sheet: int) -> None:
         self._run("delete from sheets where id = ?", [sheet])
@@ -157,9 +167,10 @@ class Store:
             self.move(s["id"], ["reading", "ready", "entering"], "waiting")
 
     def recover(self) -> None:
-        """After a start: put right what a power cut left behind."""
+        """After a start: put right what a power cut left behind. Unfinished batches are in the queue again."""
         self.tidy()
-        self._run("update batches set state = 'stopped', ended = ? where state = 'running'", [now()])
+        for batch in self.batches_in("running", "arriving", "stopped"):
+            self.set_batch(batch, "queued" if self.in_state("waiting", batch=batch) else "finished")
 
 
 def to_sheet(record: dict) -> Sheet:

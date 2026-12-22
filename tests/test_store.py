@@ -40,7 +40,7 @@ def test_after_a_power_cut_only_an_unfinished_save_is_unsure(store, tmp_path):
     after = Store(tmp_path / "a.db")
     after.recover()
     assert [after.sheet(n)["state"] for n in numbers] == ["waiting", "waiting", "waiting", "unsure", "entered", "practised", "skipped"]
-    assert after.batch(batch)["state"] == "stopped"
+    assert after.batch(batch)["state"] == "queued"
     after.close()
 
 

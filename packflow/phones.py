@@ -78,7 +78,7 @@ class Phones:
         self.problems = []
 
     def look(self) -> None:
-        """Bring new photos into the Inbox."""
+        """Bring new photos to this PC. The engine puts them into batches."""
         with self._using:
             chosen = settings.load()
             try:
@@ -95,7 +95,7 @@ class Phones:
     def _collect(self, pairing):
         from . import relay_client
         if self._collects != pairing:
-            self._collects, self._collector = pairing, relay_client.Collector(pairing, paths.inbox(), paths.home() / "phone_photos.txt")
+            self._collects, self._collector = pairing, relay_client.Collector(pairing, paths.phone_photos(), paths.home() / "phone_photos.txt")
         got = self._collector.poll()
         self.problems = [*self.problems, *(p for p in got.problems if p not in self.problems)][-5:]
         return got

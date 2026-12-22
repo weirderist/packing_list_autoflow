@@ -34,6 +34,7 @@ FILES = {"/": "index.html", "/app.css": "app.css", "/app.js": "app.js", "/icon.s
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml",
          ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
 LARGEST_PHOTO = 40 * 1024 * 1024
+LISTED = 200                  # sheets that need attention, on the first page
 KEY_LIFE = 120                 # seconds a one-time link can be used
 QUIET = 60                     # seconds without a window before the program ends
 STATE_NAMES = {"waiting": "Waiting", "reading": "Reading", "ready": "Ready", "entering": "Being typed", "saving": "Being saved", "entered": "Entered",
@@ -92,9 +93,10 @@ class App:
             return {"version": __version__, "practice": chosen.practice, "mode": engine.mode, "stopped_by": engine.stopped_by,
                     "missing": chosen.missing(), "phone": self.phones.status(),
                     "update": self.updater.state() | {"installed": update.installed() is not None, "busy": engine.is_busy()},
-                    "inbox": {"ready": len(ready), "copying": copying, "other": other[:20]},
-                    "waiting": len(self.store.in_state("waiting")), "batch": self.batch(shown) if shown else None,
-                    "unsure": [_short(s) for s in self.store.in_state("unsure") if s["batch"] != shown]}
+                    "inbox": {"photos": len(ready) + copying, "other": other[:20]},
+                    "queue": [b for b in reversed(batches) if b["state"] in ("arriving", "queued", "running", "held")],
+                    "batch": self.batch(shown) if shown else None,
+                    "attention": [_short(s) for s in reversed(self.store.in_state("skipped", "retake", "unsure")[-LISTED:])]}
 
     def batch(self, number: int) -> dict:
         found = self.store.batch(number)
@@ -287,11 +289,15 @@ class Handler(BaseHTTPRequestHandler):
             case "/api/retry": engine.retry(number)
             case "/api/check": return app.judge(number, json.loads(body))
             case "/api/correct": return engine.correct(number, json.loads(body))
+            case "/api/pause_batch": engine.hold(number)
+            case "/api/resume_batch": engine.put_back(number)
+            case "/api/cancel_batch": engine.cancel(number)
             case "/api/remove": engine.remove(number)
             case "/api/in_erp": engine.found_in_erp(number, True)
             case "/api/not_in_erp": engine.found_in_erp(number, False)
             case "/api/for_real": engine.enter_for_real(number)
-            case "/api/add": inbox.keep(paths.inbox(), ask.get("name", ""), body)
+            case "/api/add": engine.add(ask.get("group", "")[:64], ask.get("name", ""), body)
+            case "/api/added": return {"batch": engine.all_added(ask.get("group", "")[:64])}
             case "/api/new_photo": app.new_photo(number, ask.get("name", ""), body)
             case "/api/settings": return app.save_settings(json.loads(body))
             case "/api/phone_first": app.phones.first_code()

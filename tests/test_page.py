@@ -111,7 +111,8 @@ def test_phone_code_and_phone_photos(page):
     from packflow import relay_client
     assert put(new.relay, new.channel, id, relay_client.seal_photo(new, id, picture())) == 201
     page.get_by_role("button", name="Batch", exact=True).click()
-    expect(page.get_by_role("heading", name="1 new photo")).to_be_visible()
+    expect(page.get_by_role("heading", name="1 batch waiting")).to_be_visible()
+    expect(page.get_by_role("cell", name="Phone", exact=True)).to_be_visible()
     assert put(new.relay, new.channel, "cd" * 16, b"rubbish") == 201
     expect(page.get_by_text("could not be opened")).to_be_visible(timeout=9000)
     page.get_by_role("button", name="Close message").click()
@@ -169,3 +170,33 @@ def test_a_skipped_sheet_is_corrected_in_its_table(page):
     send.click()
     expect(page.get_by_text("Entered", exact=True)).to_have_count(2)
     assert page.world.saved == [A, B] and page.world.typed[-1][0].ship == "AIR"
+
+
+def test_batches_wait_in_a_queue_and_can_be_paused_and_cancelled(page):
+    C, D = "100000003", "100000004"
+    login(page, practice=False)
+    for files, text in [((A, B), "2 photos added as batch 1."), ((C,), "1 photo added as batch 2."), ((D,), "1 photo added as batch 3.")]:
+        page.set_input_files("#files", [photo(page, f"{f}.jpg", f) for f in files])
+        expect(page.get_by_text(text)).to_be_visible()
+    expect(page.get_by_role("heading", name="3 batches waiting")).to_be_visible()
+    gate = page.world.hold("type", A)
+    page.get_by_role("button", name="Start", exact=True).click()
+    expect(page.get_by_role("heading", name="Entering: batch 1, 0 of 2 done")).to_be_visible()
+    expect(page.get_by_text("2 more batches wait.")).to_be_visible()
+    page.get_by_role("button", name="Pause batch 2").click()
+    expect(page.get_by_role("button", name="Resume batch 2")).to_be_visible()
+    page.get_by_role("button", name="Cancel batch 3").click()
+    page.locator("dialog").get_by_role("button", name="Keep it").click()
+    expect(page.get_by_role("button", name="Cancel batch 3")).to_be_visible()
+    page.get_by_role("button", name="Cancel batch 3").click()
+    page.get_by_role("button", name="Cancel this batch").click()
+    expect(page.get_by_role("button", name="Cancel batch 3")).to_have_count(0)
+    gate.set()
+    until(lambda: page.world.saved == [A, B])
+    expect(page.get_by_role("heading", name="No new photos")).to_be_visible()
+    page.get_by_role("button", name="Resume batch 2").click()
+    until(lambda: page.world.saved == [A, B, C])
+    page.get_by_role("button", name="History").click()
+    page.get_by_role("row", name="Cancelled").get_by_role("button", name="Open").click()
+    page.get_by_role("button", name="Put back batch 3").click()
+    until(lambda: page.world.saved == [A, B, C, D])

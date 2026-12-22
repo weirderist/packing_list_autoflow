@@ -53,8 +53,9 @@ async function act(path, body = "", after = null) {
   await refresh();
 }
 
-function ask(text, yes) {
+function ask(text, yes, no = "Cancel") {
   const box = $("ask");
+  box.querySelector("[value=no]").textContent = no;
   box.querySelector("p").textContent = text;
   box.querySelector("button").textContent = yes;
   box.returnValue = "no";
@@ -117,25 +118,22 @@ const SCREENS = {
   main(s) {
     draw(s.mode !== "idle" ? runPanel(s) : s.missing.length ? firstPanel(s) : idlePanel(s), ...phoneNotes(s.phone),
       s.inbox.other.length > 0 && el("p", { class: "notice" }, "Not used, because only JPG and PNG photos can be read: " + s.inbox.other.join(", ")),
-      s.unsure.length > 0 && el("div", { class: "notice" },
-        el("span", {}, `${count(s.unsure.length, "sheet")} from an earlier batch must be looked up in the ERP.`),
-        button("Open", () => go("sheet", s.unsure[0].id), "small")),
-      ...(s.batch ? [batchTitle(s.batch, s.mode), ...sheetTables(s.batch)] : []));
+      ...queueTable(s), ...attentionTable(s.attention), ...(s.batch ? lastBatch(s.batch, s.mode) : []));
   },
   history(data) {
     const rows = data.batches.map(b => el("tr", {}, el("td", { class: "number" }, b.id), el("td", {}, when(b.started)),
       ...["entered", "practised"].map(k => el("td", { class: "number" }, b.counts[k] || 0)),
       el("td", { class: "number" }, TROUBLE.reduce((n, k) => n + (b.counts[k] || 0), 0)),
       el("td", { class: "number" }, Object.values(b.counts).reduce((a, n) => a + n, 0)),
-      el("td", {}, { running: "Running", stopped: "Stopped", finished: "Finished" }[b.state]),
+      el("td", {}, BATCH[b.state]),
       el("td", { class: "act" }, el("span", { class: "buttons" }, button("Open", () => go("batch", b.id), "small"), csvLink(b.id, "small")))));
     draw(el("div", { class: "title" }, el("h2", {}, "History")),
-      rows.length ? table(["#Batch", "Started", "#Entered", "#Practised", "#Needs attention", "#All sheets", "State", ""], rows)
+      rows.length ? table(["#Batch", "Arrived", "#Entered", "#Practised", "#Needs attention", "#All sheets", "State", ""], rows)
         : el("p", {}, "No batches yet."));
   },
   batch(b) {
-    draw(el("div", { class: "title" }, el("div", {}, el("h2", {}, `Batch ${b.id}`), el("p", {}, `Started ${when(b.started)}. ${summary(b)}`)),
-      el("div", { class: "buttons" }, forReal(b), csvLink(b.id), button("Back", () => go("history")))), ...sheetTables(b));
+    draw(el("div", { class: "title" }, el("div", {}, el("h2", {}, `Batch ${b.id}`), el("p", {}, `${BATCH[b.state]}. Arrived ${when(b.started)}${b.source && ", " + b.source}. ${summary(b)}`)),
+      el("div", { class: "buttons" }, forReal(b), ...batchButtons(b), csvLink(b.id), button("Back", () => go("history")))), ...sheetTables(b));
   },
   sheet: sheetScreen,
   phones: phonesScreen,
@@ -143,57 +141,84 @@ const SCREENS = {
   settings: settingsScreen,
 };
 
+const LEFT = ["waiting", "reading", "ready", "entering", "saving"];
+const BATCH = { arriving: "Arriving", queued: "Waiting", running: "Entering", held: "Paused", cancelled: "Cancelled", finished: "Finished", stopped: "Stopped" };
+const leftIn = b => LEFT.reduce((n, k) => n + (b.counts[k] || 0), 0);
+const allIn = b => Object.values(b.counts).reduce((a, n) => a + n, 0);
+const waitingIn = s => s.queue.filter(b => ["queued", "running"].includes(b.state));
+
 function firstPanel(s) {
-  const photos = s.inbox.ready + s.waiting;
   return el("section", { class: "panel" },
     el("div", { class: "grow" }, el("h2", {}, "Fill in the ERP login"),
       el("p", {}, `Missing: ${s.missing.join(", ")}. After this, packing lists can be entered.`),
-      photos > 0 && el("p", {}, `${count(photos, "photo")} ${photos === 1 ? "waits" : "wait"} until then.`)),
+      s.queue.length > 0 && el("p", {}, `${count(s.queue.length, "batch", "batches")} ${s.queue.length === 1 ? "waits" : "wait"} until then.`)),
     el("div", { class: "buttons" }, button("Open Settings", () => go("settings"), "main big")));
 }
 
 function idlePanel(s) {
-  const { ready, copying } = s.inbox, all = ready + s.waiting;
+  const ready = waitingIn(s), sheets = ready.reduce((n, b) => n + leftIn(b), 0), coming = s.inbox.photos > 0 || s.queue.some(b => b.state === "arriving");
   const lines = [];
-  if (s.waiting) lines.push(`${count(s.waiting, "sheet")} from an earlier batch ${s.waiting === 1 ? "waits" : "wait"} to be entered.`);
-  if (copying) lines.push(`${count(copying, "photo")} still being copied.`);
-  if (!all && !copying) lines.push("Drop photos of packing lists here, or put them in the Inbox folder.");
-  const add = button("Add photos", () => $("files").click(), all ? "" : "main big");
+  if (ready.length) lines.push(ready.length === 1 ? `${count(sheets, "sheet")} to enter.` : `${count(sheets, "sheet")} to enter. The batch that came first is entered first.`);
+  if (coming) lines.push("More photos are arriving.");
+  if (!ready.length && !coming) lines.push("Drop photos of packing lists here, or put them in the Inbox folder. Photos added together are one batch.");
+  const add = button("Add photos", () => $("files").click(), ready.length ? "" : "main big");
   const folder = button("Open Inbox folder", () => act("open_inbox"));
   return el("section", { class: "panel" },
-    el("div", { class: "grow" }, el("h2", {}, ready || !s.waiting ? (ready ? count(ready, "new photo") : "No new photos") : count(s.waiting, "sheet") + " waiting"),
-      lines.map(l => el("p", {}, l))),
-    el("div", { class: "buttons" }, all ? [folder, add, button("Start", () => { act("start", "", () => say("")); say("Starting."); }, "main big")] : [folder, add]));
+    el("div", { class: "grow" }, el("h2", {}, ready.length ? `${count(ready.length, "batch", "batches")} waiting` : "No new photos"), lines.map(l => el("p", {}, l))),
+    el("div", { class: "buttons" }, ready.length ? [folder, add, button("Start", () => { act("start", "", () => say("")); say("Starting."); }, "main big")] : [folder, add]));
+}
+
+function queueTable(s) {
+  if (!s.queue.length) return [];
+  const state = b => b.state === "running" ? `${s.mode === "paused" ? "Paused" : "Entering"}, ${allIn(b) - leftIn(b)} of ${allIn(b)} done` : BATCH[b.state];
+  return [el("h3", {}, "Queue"), table(["#Batch", "Arrived", "From", "#Photos", "State", ""], s.queue.map(b => el("tr", { class: b.state === "running" ? "now" : "" },
+    el("td", { class: "number" }, b.id), el("td", {}, when(b.started)), el("td", {}, b.source), el("td", { class: "number" }, allIn(b)),
+    el("td", { class: "state" }, state(b)), el("td", { class: "act" }, el("span", { class: "buttons" }, ...batchButtons(b, "small"))))))];
+}
+
+function batchButtons(b, kind = "") {
+  const label = text => ({ "aria-label": `${text} batch ${b.id}` });
+  const cancel = async () => {
+    const left = leftIn(b);
+    if (await ask(`${count(left, "sheet")} of batch ${b.id} will not be entered. You can put the batch back from History.`, "Cancel this batch", "Keep it")) act("cancel_batch?id=" + b.id);
+  };
+  return [
+    ["queued", "running"].includes(b.state) && button("Pause", () => act("pause_batch?id=" + b.id), kind, label("Pause")),
+    b.state === "held" && button("Resume", () => act("resume_batch?id=" + b.id), kind, label("Resume")),
+    b.state === "cancelled" && leftIn(b) > 0 && button("Put back in the queue", () => act("resume_batch?id=" + b.id, "", () => go("main")), kind, label("Put back")),
+    ["arriving", "queued", "running", "held"].includes(b.state) && button("Cancel", cancel, kind, label("Cancel")),
+  ].filter(Boolean);
 }
 
 function runPanel(s) {
   const sheets = s.batch ? s.batch.sheets : [];
-  const left = sheets.filter(x => ["waiting", "reading", "ready", "entering", "saving"].includes(x.state));
+  const left = sheets.filter(x => LEFT.includes(x.state)), more = waitingIn(s).filter(b => b.id !== s.batch?.id);
   const now = left.find(x => ["entering", "saving"].includes(x.state)) || left.find(x => x.state === "ready") || left.find(x => x.state === "reading");
   const done = sheets.length - left.length;
   const paused = s.mode === "paused";
   let line = "Closing the ERP.";
   if (now) line = `Sheet ${now.pos}: ` + { reading: "reading the photo", ready: "opening the ERP", entering: `typing order ${now.order} into the ERP`,
     saving: `saving order ${now.order}` }[now.state];
-  if (paused) line = left.length ? `${count(left.length, "sheet")} left.` : "";
+  if (paused) line = left.length ? `${count(left.length, "sheet")} left in this batch.` : "";
   const title = { paused: "Paused", pausing: "Pausing after this sheet", stopping: "Stopping after this sheet" }[s.mode] || "Entering";
   const buttons = [
     now && !paused && button("Skip this sheet", () => act("skip?id=" + now.id), "", { disabled: now.state === "saving" }),
     s.mode !== "stopping" && button("Stop", () => act("stop")),
-    ["paused", "pausing"].includes(s.mode) ? button("Resume", () => act("resume"), "main big") : button("Pause", () => act("pause"), "", { disabled: s.mode !== "running" }),
+    ["paused", "pausing"].includes(s.mode) ? button("Resume all", () => act("resume"), "main big") : button("Pause all", () => act("pause"), "", { disabled: s.mode !== "running" }),
   ];
   return el("section", { class: "panel" },
-    el("div", { class: "grow" }, el("h2", {}, `${title}: ${done} of ${sheets.length} done`),
+    el("div", { class: "grow" }, el("h2", {}, s.batch ? `${title}: batch ${s.batch.id}, ${done} of ${sheets.length} done` : title),
       s.stopped_by && el("p", { class: "bad" }, s.stopped_by), line && el("p", {}, line),
-      s.inbox.ready > 0 && el("p", {}, `${count(s.inbox.ready, "new photo")} for the next batch.`),
+      more.length > 0 && el("p", {}, `${count(more.length, "more batch", "more batches")} ${more.length === 1 ? "waits" : "wait"}.`),
       el("progress", { max: sheets.length || 1, value: done, "aria-label": "Sheets done" })),
     el("div", { class: "buttons" }, buttons.filter(Boolean)));
 }
 
-function batchTitle(b, mode) {
-  const text = mode === "idle" && b.ended ? `${b.state === "finished" ? "Finished" : "Stopped"} ${when(b.ended)}. ${summary(b)}` : summary(b);
-  return el("div", { class: "title", style: "margin-top: 22px" }, el("div", {}, el("h2", {}, `Batch ${b.id}`), el("p", {}, text)),
-    el("div", { class: "buttons" }, forReal(b), mode === "idle" && csvLink(b.id)));
+// The batch that is being entered, or the last one. Its sheets that need attention are in the table above.
+function lastBatch(b, mode) {
+  const text = b.ended ? `${BATCH[b.state]} ${when(b.ended)}. ${summary(b)}` : summary(b);
+  return [el("div", { class: "title", style: "margin-top: 22px" }, el("div", {}, el("h2", {}, `Batch ${b.id}`), el("p", {}, text)),
+    el("div", { class: "buttons" }, forReal(b), mode === "idle" && csvLink(b.id))), restTable(b)].filter(Boolean);
 }
 
 function forReal(b) {
@@ -212,26 +237,33 @@ function summary(b) {
   if (c.skipped) parts.push(`${c.skipped} skipped`);
   if (c.retake) parts.push(count(c.retake, "needs a new photo", "need a new photo"));
   if (c.unsure) parts.push(`${c.unsure} to look up in the ERP`);
-  const left = ["waiting", "reading", "ready", "entering", "saving"].reduce((n, k) => n + (c[k] || 0), 0);
+  const left = leftIn(b);
   if (left) parts.push(`${left} left`);
-  return parts.join(", ") + ".";
+  return parts.length ? parts.join(", ") + "." : "";
 }
 
 function sheetTables(b) {
-  const bad = b.sheets.filter(s => TROUBLE.includes(s.state)), rest = b.sheets.filter(s => !TROUBLE.includes(s.state));
-  const row = s => el("tr", { class: ["reading", "entering", "saving"].includes(s.state) ? "now" : "" },
-    el("td", { class: "number" }, s.pos), el("td", { class: "state is-" + s.state }, NAMES[s.state]), el("td", {}, s.order || s.name),
-    TROUBLE.includes(s.state) ? el("td", {}, s.reason + (s.more ? ` (and ${s.more} more)` : "")) : el("td", {}, s.style),
-    TROUBLE.includes(s.state) ? null : [el("td", { class: "number" }, s.pieces ?? ""), el("td", {}, s.erp_no)],
-    el("td", { class: "act" }, ["waiting", "ready"].includes(s.state)
-      ? button("Skip", () => act("skip?id=" + s.id), "small", { "aria-label": `Skip sheet ${s.pos}` })
-      : button(["skipped", "retake"].includes(s.state) ? "Correct" : "Open", () => go("sheet", s.id, place), "small", { "aria-label": `Open sheet ${s.pos}` })));
-  return [
-    bad.length > 0 && el("h3", {}, "Needs attention"),
-    bad.length > 0 && table(["#Sheet", "State", "Order", "Reason", ""], bad.map(row)),
-    rest.length > 0 && bad.length > 0 && el("h3", {}, "Other sheets"),
-    rest.length > 0 && table(["#Sheet", "State", "Order", "Style", "#Pieces", "ERP number", ""], rest.map(row)),
-  ].filter(Boolean);
+  return [...attentionTable(b.sheets.filter(s => TROUBLE.includes(s.state)), false), restTable(b)].filter(Boolean);
+}
+
+const openSheet = s => () => go("sheet", s.id, place);
+function attentionTable(sheets, all = true) {
+  if (!sheets.length) return [];
+  return [el("h3", {}, "Needs attention"), table([...(all ? ["#Batch"] : []), "#Sheet", "State", "Order", "Reason", ""], sheets.map(s => el("tr", {},
+    all && el("td", { class: "number" }, s.batch), el("td", { class: "number" }, s.pos), el("td", { class: "state is-" + s.state }, NAMES[s.state]),
+    el("td", {}, s.order || s.name), el("td", {}, s.reason + (s.more ? ` (and ${s.more} more)` : "")),
+    el("td", { class: "act" }, button(s.state === "unsure" ? "Open" : "Correct", openSheet(s), "small", { "aria-label": `Open sheet ${s.pos} of batch ${s.batch}` })))))];
+}
+
+function restTable(b) {
+  const rest = b.sheets.filter(s => !TROUBLE.includes(s.state));
+  return rest.length > 0 && el("div", { style: "margin-top: 14px" }, table(["#Sheet", "State", "Order", "Style", "#Pieces", "ERP number", ""], rest.map(s =>
+    el("tr", { class: ["reading", "entering", "saving"].includes(s.state) ? "now" : "" },
+      el("td", { class: "number" }, s.pos), el("td", { class: "state is-" + s.state }, NAMES[s.state]), el("td", {}, s.order || s.name), el("td", {}, s.style),
+      el("td", { class: "number" }, s.pieces ?? ""), el("td", {}, s.erp_no),
+      el("td", { class: "act" }, ["waiting", "ready"].includes(s.state)
+        ? button("Skip", () => act("skip?id=" + s.id), "small", { "aria-label": `Skip sheet ${s.pos}` })
+        : button("Open", openSheet(s), "small", { "aria-label": `Open sheet ${s.pos} of batch ${s.batch}` }))))));
 }
 
 function table(heads, rows, kind = "") {
@@ -324,7 +356,7 @@ function correctScreen(s, title) {
       drafts.delete(key);
       const mode = state.mode;
       go("main");
-      say(mode === "paused" || mode === "pausing" ? `Sheet ${s.pos} is typed into the ERP when you press Resume.` : `Sheet ${s.pos} is typed into the ERP next.`);
+      say(mode === "paused" || mode === "pausing" ? `Sheet ${s.pos} is typed into the ERP when you press Resume all.` : `Sheet ${s.pos} is typed into the ERP next.`);
     });
   }, "main big");
 
@@ -438,7 +470,7 @@ function phonesScreen(p) {
     if (answer && !answer.stuck) say("The new code is ready.");
   });
   const visible = codeShown && p.paired && !p.old;
-  const steps = ["Open the camera of the phone and point it at this code.", "Open the link that appears.", "Take photos of the sheets. They appear on the Batch page as new photos."];
+  const steps = ["Open the camera of the phone and point it at this code.", "Open the link that appears.", "Send photos of the sheets. Photos that are chosen together become one batch."];
   draw(title, ...phoneNotes(p),
     p.old ? el("section", { class: "panel" }, el("div", { class: "grow" }, el("h2", {}, "A new code is needed"),
       el("p", {}, "The present code does not fit the address in Settings.")), fresh)
@@ -514,7 +546,7 @@ function settingsScreen(s) {
     field("Allowed difference from the ordered quantity, in percent", "", text("over_percent", s.over_percent, { type: "number", min: 0, max: 100 }), "over_percent"),
     field("When the sheet does not say Sea or Air", "", choice("ship", s.ship, { ask: "Skip the sheet", sea: "Use Sea", air: "Use Air" })),
     field("Address for phone photos", "Starts with https://. Leave empty if phones are not used.", text("phone_address", s.phone_address), "phone_address"),
-    field("Inbox shortcut on the desktop", "Photos put in this folder become the next batch.", el("div", {}, button("Create shortcut", () => act("shortcut", "", () => say("The shortcut Inbox is on the desktop."))))),
+    field("Inbox shortcut on the desktop", "Photos that are put in this folder together become one batch.", el("div", {}, button("Create shortcut", () => act("shortcut", "", () => say("The shortcut Inbox is on the desktop."))))),
     el("div", { class: "buttons" }, button("Save settings", save, "main"), button("Cancel", () => go("main")))));
 }
 
@@ -529,7 +561,7 @@ $("nav-update").addEventListener("click", async () => {
   if (state?.update.installed && !["checking", "loading", "testing", "ready"].includes(state.update.step)) await act("update_look");
 });
 $("nav-restart").addEventListener("click", async () => {
-  if (state && state.mode !== "idle" && !await ask("A batch is open. The sheets that are left will wait for the next start.", "Restart")) return;
+  if (state && state.mode !== "idle" && !await ask("Sheets are being entered. What is left stays in the queue until the next start.", "Restart")) return;
   startAgain("restart", 60, "The program is starting again.");
 });
 
@@ -557,18 +589,22 @@ async function startAgain(path, seconds, text, version = "") {
 
 async function add(files) {
   say("");
-  const failed = [];
-  let n = 0;
+  const failed = [], group = crypto.randomUUID();       // photos that are added together are one batch
+  let n = 0, batch = null;
   for (const file of files) {
     say(`Adding photo ${++n} of ${files.length}.`);
     try {
       if (file.size > 40 * 1024 * 1024) throw new Error(`${file.name} is larger than 40 MB`);
-      await api("add?name=" + encodeURIComponent(file.name), file);
+      await api(`add?group=${group}&name=${encodeURIComponent(file.name)}`, file);
     } catch (error) {
       failed.push(error instanceof TypeError ? `${file.name} could not be added` : error.message);
     }
   }
-  say(failed.length ? failed.join(". ") : `${count(files.length, "photo")} added.`, failed.length > 0);
+  try {
+    batch = (await api("added?group=" + group, "")).batch;
+  } catch (error) { failed.push(error.message); }
+  const added = batch ? `${count(files.length - failed.length, "photo")} added as batch ${batch}.` : "";
+  say([...failed, added].filter(Boolean).join(". "), failed.length > 0);
   refresh();
 }
 $("files").addEventListener("change", async () => { await add([...$("files").files]); $("files").value = ""; });

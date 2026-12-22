@@ -1,4 +1,4 @@
-"""Collects photos that a phone sent through the relay (see relay/) and puts them into the Inbox folder.
+"""Collects photos that a phone sent through the relay (see relay/) and puts them into a folder, each with its id in front of its name.
 
 The PC makes a Pairing once. The phone gets it as a QR code. The relay never sees the key, so it cannot open a photo.
 """
@@ -118,7 +118,7 @@ class Collector:
             except RelayError as error:
                 result.error = str(error)
             except OSError:
-                result.error = "Photos could not be saved in the Inbox folder. Check that the disk is not full."
+                result.error = "Photos from phones could not be saved. Check that the disk is not full."
         return result
 
     def _waiting(self) -> list[tuple[str, int]]:
@@ -146,7 +146,7 @@ class Collector:
             file.write(photo)
             file.flush()
             os.fsync(file.fileno())
-        name = f"Phone {datetime.fromtimestamp(at / 1000):%Y-%m-%d %H-%M-%S} {id[:6]}{suffix}"
+        name = f"{id} Phone {datetime.fromtimestamp(at / 1000):%Y-%m-%d %H-%M-%S} {id[-6:]}{suffix}"
         with open(self._ledger, "a", encoding="utf-8", newline="\n") as file:
             file.write(f"\n{id} {name}\n")
             file.flush()

@@ -224,8 +224,8 @@ def test_a_database_from_before_the_correction_page_still_opens(tmp_path):
     old = Store(tmp_path / "a.db")
     batch = old.new_batch()
     old.add_sheet(batch, "p.jpg", tmp_path / "p.jpg")
-    for column in ("confirmed", "by_hand"):
-        old._run(f"alter table sheets drop column {column}")
+    for table, column in (("sheets", "confirmed"), ("sheets", "by_hand"), ("batches", "source"), ("batches", "grp")):
+        old._run(f"alter table {table} drop column {column}")
     old.close()
     for _ in range(2):
         new = Store(tmp_path / "a.db")
