@@ -204,19 +204,31 @@ class Session:
         raise StopBatch("The packing list page did not open after signing in")
 
     def _saved_rows(self, order: str) -> list[dict[str, str]]:
-        """Lines of the ERP's list whose reference starts with the order number."""
+        """Lines of the ERP's list whose reference starts with the order number.
+
+        The list fills some time after the page. Looking too early would miss an order that is already entered, so an
+        empty list only counts after it has stayed empty for a while.
+        """
         try:
             self.page.wait_for_load_state("networkidle")
         except BrowserError:
             pass
+        self._settled_rows()
+        if search := self._find("control", "Search"):           # the list may have several pages
+            search.fill(order)
+            self.page.wait_for_timeout(300)
+        return [r for r in self._settled_rows(empty_is_fine=bool(search)) if re.match(rf"{order}(?!\d)", r["refno"])]
+
+    def _settled_rows(self, empty_is_fine: bool = False) -> list[dict[str, str]]:
         self._wait(lambda: self._js("read", LIST), "the list of packing lists")
-        before = -1
-        while (now := len((self._js("read", LIST) or {"rows": []})["rows"])) != before:      # still filling
-            before = now
-            self.page.wait_for_timeout(700)
-        table = self._js("read", LIST)
-        rows = [dict(zip(table["head"], r)) for r in table["rows"]]
-        return [r for r in rows if re.match(rf"{order}(?!\d)", r["refno"])]
+        seen, since = None, time.monotonic()
+        while True:
+            table = self._js("read", LIST) or {"head": [], "rows": []}
+            if table["rows"] != seen:
+                seen, since = table["rows"], time.monotonic()
+            if time.monotonic() - since > (0.7 if seen or empty_is_fine else self.patience / 4):
+                return [dict(zip(table["head"], r)) for r in seen]
+            self.page.wait_for_timeout(150)
 
     # --- one sheet --------------------------------------------------------------------------------------------------
     def enter(self, sheet: Sheet, saving: Callable[[], None] | None = None) -> Outcome:

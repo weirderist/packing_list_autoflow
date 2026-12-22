@@ -55,6 +55,15 @@ def test_practice_never_saves_and_the_same_order_is_not_entered_twice(erp, setti
     assert erp.save_requests == 1
 
 
+@pytest.mark.parametrize("mode", ["", "late_list"])
+def test_an_entered_order_is_found_in_a_slow_or_long_list(erp, settings, mode):
+    erp.mode = mode
+    row = {"job": "DEMO-JOB-00009", "style": "X", "order": "X", "supplier": "X", "quantity": 5}
+    erp.saved = [row | {"no": f"DEMO-IPL-{i:05}", "ref": f"{200000000 + i}-DEMO"} for i in range(30)] + [row | {"no": "DEMO-IPL-00077", "ref": "123456700-DEMO-X"}]
+    got = run(settings, sheet())
+    assert got.state == "skipped" and "DEMO-IPL-00077" in got.reason and erp.save_requests == 0
+
+
 def test_sheets_that_do_not_fit_the_order_are_skipped_and_the_next_one_goes_in(erp, settings):
     unknown = copy.replace(sheet(), order="999999999")
     other_style = copy.replace(sheet(), style="X99Y11-QQQ-WWWWW-111")

@@ -9,9 +9,9 @@
 <script>
 let saved = [], orders = [];
 const row = (...cells) => el("tr", {}, ...cells.map(c => el("td", {}, c)));
-function draw() { const q = document.getElementById("q").value.toLowerCase();
-  document.querySelector("#saved tbody").replaceChildren(...saved.filter(s => JSON.stringify(s).toLowerCase().includes(q)).map(s => row(s.no, "01-01-2026", s.job, s.style, s.order, s.ref, s.supplier, s.quantity.toFixed(3), el("button", {className: "round", textContent: "e"})))) }
-async function load() { await wait(DELAY); saved = await (await fetch("/api/saved")).json(); draw() }
+function draw() { const q = document.getElementById("q").value.toLowerCase();      // shows ten at a time, like a page of the real list
+  document.querySelector("#saved tbody").replaceChildren(...saved.filter(s => JSON.stringify(s).toLowerCase().includes(q)).slice(0, 10).map(s => row(s.no, "01-01-2026", s.job, s.style, s.order, s.ref, s.supplier, s.quantity.toFixed(3), el("button", {className: "round", textContent: "e"})))) }
+async function load() { await wait(DELAY + {{LATE}}); saved = await (await fetch("/api/saved")).json(); draw() }
 async function openAdd() { modal.classList.add("show"); await wait(DELAY); orders = await (await fetch("/api/orders")).json(); const ref = document.getElementById("ref");
   if (ref.options.length < 2) { ref.append(...orders.map(o => el("option", {value: o.job, textContent: o.ref}))); select2(ref) } }
 async function listOrders() { await wait(DELAY); const o = orders.find(o => o.job === document.getElementById("ref").value), t = document.getElementById("found"); t.hidden = false;

@@ -25,7 +25,8 @@ def demo_orders() -> dict[str, dict]:
 
 
 class PracticeErp(ThreadingHTTPServer):
-    """`mode` changes how it misbehaves: "", "silent_save" (no message), "refuse_save", "lost_save" (says saved, keeps nothing)."""
+    """`mode` changes how it misbehaves: "", "silent_save" (no message), "refuse_save", "lost_save" (says saved, keeps nothing),
+    "late_list" (the list stays empty for a second)."""
     daemon_threads = True
 
     def __init__(self, port: int = 0, password: str = "demo", mode: str = "", delay_ms: int = 150):
@@ -69,7 +70,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def page(self, name: str):
         shell = (PAGES / "shell.html").read_text(encoding="utf-8")
-        self.send(shell.replace("{{BODY}}", (PAGES / name).read_text(encoding="utf-8")).replace("{{DELAY}}", str(self.server.delay_ms)))
+        self.send(shell.replace("{{BODY}}", (PAGES / name).read_text(encoding="utf-8")).replace("{{DELAY}}", str(self.server.delay_ms))
+                  .replace("{{LATE}}", "1000" if self.server.mode == "late_list" else "0"))
 
     def do_GET(self):
         path = urlparse(self.path).path

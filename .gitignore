@@ -26,6 +26,6 @@ __pycache__/
 # Builds and downloads
 /build/
 /dist/
-/node_modules/
+node_modules/
 .wrangler/
 .dev.vars
