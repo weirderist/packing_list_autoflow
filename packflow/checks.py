@@ -36,12 +36,16 @@ def check(sheet: Sheet) -> list[Problem]:
         add("empty", "No carton lines were found")
         return out
 
-    expected = 1
+    expected: int | None = 1
+    above: Row | None = None
     for i, r in enumerate(sheet.rows):
         name = cartons_of(r)
-        for what in r.doubts:
-            add("unclear", f"{name}: the {what} could not be read clearly", i)
-        if r.first != expected:
+        if r.doubts:           # one message; the other rules would only repeat it, and the sheet is refused already
+            add("unclear", f"{name}: the {' and the '.join(r.doubts)} could not be read clearly", i)
+            expected = None if {"line", "carton numbers"} & {*r.doubts} else r.last + 1
+            above = None
+            continue
+        if expected and r.first != expected:
             add("carton_order", f"{name}: the next carton number should be {expected}", i)
         if r.last - r.first + 1 != r.cartons:
             add("carton_count", f"{name}: the page says {r.cartons} cartons", i)
@@ -50,11 +54,14 @@ def check(sheet: Sheet) -> list[Problem]:
             add("product", f"{name}: {r.cartons} x {r.pieces} is {r.cartons * r.pieces}, the page says {r.total}", i)
         if not _size_key(r.size):
             add("size", f"{name}: the size is missing", i)
-        elif i and _size_key(sheet.rows[i - 1].size) > _size_key(r.size):
+        elif above and _size_key(above.size) > _size_key(r.size):
             add("size_order", f"{name}: size {r.size} comes after a larger size", i)
+        above = r
         if box_of(r) is None:
             add("weights", f"{name}: gross {kg(r.gross)} and net {kg(r.net)} do not fit a known box", i)
 
+    if any(r.doubts for r in sheet.rows):
+        return out             # sums over values that were not read say nothing
     pieces = sum(r.total for r in sheet.rows)
     if sheet.total is None:
         add("total", f"The page total is missing (the lines add up to {pieces})")

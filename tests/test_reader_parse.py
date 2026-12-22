@@ -1,0 +1,213 @@
+"""From the text of the lines to a Sheet. All values are made up."""
+import random
+
+import pytest
+
+from packflow.checks import check
+from packflow.reader.parse import Written, parse, parse_line
+from packflow.sheet import Row, Sheet
+
+HEADER = ["STYLE NO: T10S10-ABC-DEMO-100", "ORDER NO: 990000001", "COLOUR: BLUE-WHITE", "AR.NO: 100200", "SHIP: SEA"]
+
+
+def page(cartons, total="", header=HEADER, after=()):
+    lines = [Written("header", t) for t in header] + [Written("carton", t) for t in cartons]
+    return parse(lines + ([Written("total", total)] if total else []) + [Written("total", t) for t in after]).sheet
+
+
+def fields(row):
+    return row.first, row.last, row.size, row.cartons, row.pieces, row.total, row.gross, row.net
+
+
+@pytest.mark.parametrize("text", [
+    "1-4-36/38-4X30-120-9.400-8.400", "1 TO 4-36/38-4X30-120-9.400 8.400", "1T04-36/38-4X30-120-9.400 8.400", "1T4 36/38 4X30=120=9.400-8.400",
+    "1+4-36/38-4X30=120=9.400-8.400", "1,4-36/38-4X30=120=8.400-9.400", "1 4-36/38-4X30-120=8.400-9.40", "1-4 36/38-4X30-120=8.400-9.4",
+    "14-36/38-4X30-120=8.400-9.400", "1-4-3638-4X30=120=8.400-9.400", "1-4-36138-4X30=120=8.400-9.400", "1-4-36 38-4X030=0120=8.400-9.400",
+    "1-4-36/38-4X30=120=8400-9400", "1-4-36/38-4X30=120=8.400-9400", "1-4-36/38-4X30=120=8-400-9-400", "1-4-36/38-4X30=120=8 400 9 400",
+    "1-4-36/38-4X30=120=84-94", "1-4-36/38-4X30=120 8.400 9.400", "1-4-36/384X30=120=8.4009.400", "1-4-36/38-4X30-12O=8.4OO-9.4OO",
+    "X 1-4-36/38-4X30-120-9.400-8.400", "1-4 (X)-36/38-4X30-120-9.400-8.400", "1-4-36/38-4X30-120-9.400-8.400 X", "1-4-36/38-4X30-120-9.400-8.400 2",
+    "1-4-36/38-4x30-120-9,400-8:400", "1-4-36/38-4X30-1 20-9.400-8.400",
+    "1-4-36/38-4X30=120=8.400-940", "1-4-36/38-4X30=120=840 94O0"])
+def test_every_spelling_gives_the_same_line(text):
+    row, _ = parse_line(text)
+    assert fields(row) == (1, 4, "36/38", 4, 30, 120, 9400, 8400) and not row.doubts
+
+
+@pytest.mark.parametrize("text", ['5-"-1X08-08=3.200-2.500', "5 11-1X8=8=2.500 3.200", '5 " 1X8 8 25 32', "5-U-N8-8=2.500-3.200", '5-"-NX8-8-3.200-2.500'])
+def test_ditto_marks_and_joined_1x(text):
+    row, _ = parse_line(text, above="36/38", expected=5)
+    assert fields(row) == (5, 5, "36/38", 1, 8, 8, 3200, 2500) and not row.doubts
+
+
+def test_a_missing_dash_before_eleven_is_not_a_ditto_mark():
+    assert fields(parse_line("8 11-42-4X60=240=9.500-10.500", "40")[0]) == (8, 11, "42", 4, 60, 240, 10500, 9500)
+    assert fields(parse_line("8 11-1X60=60=9.500-10.500", "40")[0]) == (8, 8, "40", 1, 60, 60, 10500, 9500)
+
+
+@pytest.mark.parametrize("text, doubt", [
+    ("", "line"), ("SOMETHING", "line"), ("1-4-36/38-430-120-9.400-8.400", "line"),
+    ("1-4-36/38-4X3S-120-9.400-8.400", "line"),                   # a letter that may be a digit
+    ('1-4-"-4X30-120-9.400-8.400', "size"),                       # nothing above
+    ("1-4-36/38-4X30-120-9.400-10", "gross weight"),              # the decimals are cut off
+    ("1-4-36/38-4X30-120-9.400", "net weight"),
+    ("1-4-36/38-4X30-120-9.4S0-8.400", "gross weight"),
+    ("1-4-36/38-4X30-120-9 400-8 100", "gross weight"),           # no dots, and no box confirms where they belong
+    ("1-4-36/38-4X30-120-9.000-8.00", "net weight"),              # 8.000 with a zero cut off, or 8.300 with the 3 lost
+    ("1-4-36/38-4X30-120-9.400-84", "net weight"),
+    ("1-4-36/38-4X30-120-10-4-111.4", "gross weight"),            # .4 is not a mark behind 11.1
+    ("1-4-36/38-4X30-120=.700-7.700", "net weight"),              # the 6 is lost
+    ("1-4-36/38-4X30-120=700-7700", "net weight"),
+    ("36 38 1X10 10 3.200 2.500 7 7", "gross weight")])
+def test_what_does_not_fit_is_a_doubt(text, doubt):
+    assert doubt in parse_line(text)[0].doubts
+
+
+def test_cut_off_zeros_count_only_when_no_lost_digit_fits_too():
+    row, _ = parse_line("1-36-1X30-30-9.00-10.00")
+    assert row.doubts == ["gross weight", "net weight"]                 # 10.000 with 9.000 or with 9.300
+    row, _ = parse_line("1-36-1X30-30-9.000-10.00")
+    assert fields(row)[6:] == (10000, 9000) and not row.doubts          # no other gross fits 9.000
+
+
+def test_a_clear_slip_of_the_writer_is_kept_as_written_and_refused():
+    row, _ = parse_line("1-4-36/38-4X30-130-9.400-8.400")
+    assert row.total == 130 and not row.doubts
+    row, _ = parse_line("1-5-36/38-4X30-120-9.400-9.000")
+    assert (row.last, row.cartons, row.net) == (5, 4, 9000) and not row.doubts
+    assert {"carton_count", "weights"} <= {p.code for p in check(page(["1-5-36/38-4X30-120-9.400-9.000"], "120"))}
+
+
+def test_a_whole_page():
+    sheet = page(["1-4-36/38-4X30-120=8.400-9.400", '5-"-1X10=10=2.800-3.500'], "TOTAL 130")
+    assert sheet == Sheet("T10S10-ABC-DEMO-100", "990000001", "100200", "BLUE-WHITE", "SEA", 130,
+                          [Row(1, 4, "36/38", 4, 30, 120, 9400, 8400), Row(5, 5, "36/38", 1, 10, 10, 3500, 2800)])
+    assert check(sheet) == []
+
+
+@pytest.mark.parametrize("header, field, value", [
+    ("ORD NO 990 000 001", "order", "990000001"), ("ORDERNO.990000001 /", "order", "990000001"), ("ORBER: 99OOOOOO1", "order", "990000001"),
+    ("A NO: 100200", "article", "100200"), ("ART: 1OO200", "article", "100200"), ("ART NO.-100.200", "article", "100200"), ("NO:100200", "article", "100200"),
+    ("AR.NO:100200 (SUMMER PRINT", "article", "100200"), ("COL: RED", "colour", "RED"),
+    ("COLOR: RED - NAVY", "colour", "RED-NAVY"), ("RED NAVY", "colour", "RED NAVY"), ("STYXLE: T10S10 ABC DEMO.100", "style", "T10S10-ABC-DEMO-100"),
+    ("SHIP: 5EA", "ship", "SEA"), ("SHIP: BY AIR", "ship", "AIR")])
+def test_header_spellings(header, field, value):
+    sheet = page([], header=[header])
+    assert getattr(sheet, field) == value
+    assert {"order": "order number", "article": "article number", "ship": "ship mode"}.get(field, field) not in sheet.doubts
+
+
+@pytest.mark.parametrize("change, doubt", [
+    ({1: "ORDER NO: 99000001"}, "order number"), ({1: "ORDER NO: 9900000011"}, "order number"), ({1: ""}, "order number"), ({0: ""}, "style"),
+    ({3: "AR.NO: 1002"}, "article number"), ({3: "A NO: 100200 100300"}, "article number"), ({4: "SHIP: S"}, "ship mode"), ({4: "SXXX: AIR"}, "heading"), ({2: "ORDER NO: 990000002"}, "order number")])
+def test_unclear_headers(change, doubt):
+    assert doubt in page([], header=[change.get(i, t) for i, t in enumerate(HEADER)]).doubts
+
+
+def test_page_total():
+    assert page([], "1 234").total == 1234
+    assert "page total" in page([], "12S").doubts
+    assert "page total" in page([], "120", after=["130"]).doubts      # one of them is struck through, but which
+    assert page([], "").total is None
+
+
+ROWS = ["1-2-36-2X30-60=8.400-9.400", "3-38-1X30-30=8.600-9.600", '4-"-1X10=10=2.800-3.500']
+
+
+def test_a_correction_replaces_its_line():
+    sheet = page(ROWS, "105", after=["CORRECTIONS:", "3-38-1X35-35=8.800-9.800"])
+    assert not sheet.doubts and [r.total for r in sheet.rows] == [60, 35, 10] and check(sheet) == []
+    sheet = page(ROWS[:1] + ["3-38-1X3S-30=8.600"] + ROWS[2:], "105", after=["CORRECTON", "3-38-1X35-35=8.800-9.800"])
+    assert "corrections" in sheet.doubts                              # the line it replaces could not be read
+
+
+@pytest.mark.parametrize("lines", [["5-40-1X35-35=8.800-9.800"], ["3-4-38-2X35-70=8.800-9.800"], ["3-38-1X3S-35=8.800-9.800"], [],
+                                   ["3-38-1X35-35=8.800-9.800", "3-38-1X36-36=8.800-9.800"]])
+def test_unclear_corrections(lines):
+    assert "corrections" in page(ROWS, "105", after=["CORRECTIONS", *lines]).doubts
+
+
+def test_a_corrected_size_makes_the_ditto_marks_below_unclear():
+    sheet = page(ROWS, "100", after=["CORRECTIONS", "3-40-1X30-30=8.600-9.600"])
+    assert sheet.rows[1].size == "40" and sheet.rows[2].doubts == ["size"]
+    assert page(ROWS, "100", after=["CORRECTIONS", '3-"-1X30-30=8.600-9.600']).rows[1].doubts == ["size"]
+
+
+def test_weights_the_other_way_round_than_the_rest_of_the_page():
+    sheet = page(ROWS + ["5-40-1X20=20=6.500-5.500"], "120")
+    assert sheet.rows[3].doubts == ["gross weight", "net weight"] and not any(r.doubts for r in sheet.rows[:3])
+
+
+# --- made-up sheets in many spellings
+
+def made_up(rng: random.Random) -> Sheet:
+    rows, carton, start = [], 1, rng.choice([18, 36, 38, 44])
+    pair, piece = rng.random() < 0.5, rng.randrange(120, 260)
+    for k in range(rng.randint(2, 6)):
+        size = start + (4 if pair else 2) * k
+        size = f"{size}/{size + 2}" if pair else str(size)
+        for full in (True, False)[:rng.randint(1, 2)]:
+            count, pieces = (rng.choice([1, 1, 2, 3, 5, 11]), rng.randint(30, 60)) if full else (1, rng.randint(4, 29))
+            net = round(pieces * piece / 100) * 100
+            rows.append(Row(carton, carton + count - 1, size, count, pieces, count * pieces, net + (1000 if net > 5000 else 700), net))
+            carton += count
+    return Sheet("T10S10-ABC-DEMO-100", str(rng.randrange(10 ** 8, 10 ** 9)), "100200", "BLUE", "SEA", sum(r.total for r in rows), rows)
+
+
+def weight(rng, grams, decimals, messy):
+    text = f"{grams / 1000:.{decimals}f}"
+    if messy and rng.random() < 0.3:
+        text = rng.choice([text.replace(".", ""), text.replace(".", "-"), text.replace(".", " "), text.replace(".", ","), text[:-1] if decimals > 1 else text])
+    return text
+
+
+def written(rng, sheet: Sheet, messy: bool) -> list[Written]:
+    net_first, decimals, above = rng.random() < 0.5, rng.choice([3, 3, 1]), ""
+    out = [Written("header", t) for t in (f"STYLE NO: {sheet.style}", f"ORD NO: {sheet.order}", "ART: 100200", "COL: BLUE", "SHIP: SEA")]
+    for r in sheet.rows:
+        gap = lambda *more: rng.choice(["-", "=", " - ", *more, *([" "] if messy else [])])
+        cartons = str(r.first) if r.first == r.last else rng.choice(["{}-{}", "{} TO {}", "{},{}", *(["{} {}", "{}T{}", "{}T0{}"] if messy else [])]).format(r.first, r.last)
+        size = '"' if r.size == above and rng.random() < 0.8 else r.size
+        if messy and rng.random() < 0.2:
+            size = "11" if size == '"' else rng.choice([size.replace("/", ""), size.replace("/", "1"), size.replace("/", " ")])
+        weights = [weight(rng, g, decimals, messy) for g in ((r.net, r.gross) if net_first else (r.gross, r.net))]
+        x = rng.choice(["X", " X ", " X"])
+        text = f"{cartons}{gap()}{size}{gap()}{r.cartons}{x}{r.pieces:0{rng.choice([1, 2])}}{gap()}{r.total}{gap()}{weights[0]}{gap(' ')}{weights[1]}"
+        if messy and rng.random() < 0.1:
+            text = rng.choice(["X " + text, text + " X", text + " 2"])
+        out.append(Written("carton", text))
+        above = r.size
+    return out + [Written("total", rng.choice(["{}", "TOTAL {}", "={}"]).format(sheet.total))]
+
+
+def test_clean_spellings_always_come_back():
+    rng = random.Random(1)
+    for _ in range(150):
+        sheet = made_up(rng)
+        lines = written(rng, sheet, messy=False)
+        assert parse(lines).sheet == sheet, lines
+
+
+def test_messy_spellings_come_back_or_are_doubted():
+    rng, exact, runs = random.Random(2), 0, 500
+    for _ in range(runs):
+        sheet = made_up(rng)
+        lines = written(rng, sheet, messy=True)
+        got = parse(lines).sheet
+        doubted = got.doubts or any(r.doubts for r in got.rows)
+        assert doubted or got == sheet, lines
+        exact += got == sheet
+    assert exact > 0.8 * runs
+
+
+def test_lost_and_extra_signs_never_pass_as_another_sheet():
+    """One sign of a carton line is lost, doubled or read twice as something else: the sheet is right or it is refused."""
+    rng = random.Random(3)
+    for _ in range(1500):
+        sheet = made_up(rng)
+        lines = written(rng, sheet, messy=False)
+        k = rng.randrange(5, 5 + len(sheet.rows))
+        text = lines[k].text
+        at = rng.randrange(len(text))
+        lines[k] = Written("carton", text[:at] + rng.choice(["", text[at] * 2, " ", "-" + text[at], text[at] + "1"]) + text[at + 1:])
+        got = parse(lines).sheet
+        assert got == sheet or check(got), (text, lines[k].text)

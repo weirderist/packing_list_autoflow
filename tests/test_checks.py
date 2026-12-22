@@ -60,3 +60,21 @@ def test_a_doubt_is_always_a_problem():
     sheet.rows[0].doubts.append("net weight")
     sheet.doubts.append("order number")
     assert [p.code for p in check(sheet)] == ["unclear", "unclear"]
+
+
+@pytest.mark.parametrize("name", ["line", "carton numbers", "size", "number of cartons", "pieces", "line total", "gross weight", "net weight"])
+def test_a_line_that_was_not_read_gives_one_message_and_never_passes(name):
+    """An unreadable line used to give five messages, and the line below it a wrong one."""
+    for i in range(len(good().rows)):
+        sheet = good()
+        first, last = sheet.rows[i].first, sheet.rows[i].last
+        sheet.rows[i] = Row(first, first if name == "line" else last, "", 0, 0, 0, 0, 0, [name])
+        problems = check(sheet)
+        assert [(p.code, p.row) for p in problems] == [("unclear", i)] and name in problems[0].text
+
+
+def test_a_mistake_beside_a_line_that_was_not_read_is_still_told():
+    sheet = good()
+    sheet.rows[0].doubts.append("size")
+    sheet.rows[-1].pieces += 1
+    assert {p.code for p in check(sheet)} == {"unclear", "product"}
