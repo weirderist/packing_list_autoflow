@@ -1,7 +1,8 @@
-"""One sheet into the real ERP while the owner watches:  python -m tools.enter_sheet today
+"""One sheet into the real ERP while the owner watches:  python -m tools.enter_sheet today [PERCENT]
 
 The sheet is written in data/samples/today.txt in the form of the answer key (or is one of the answer key, for example s23). The program opens the
 browser, signs in with the login from its Settings, types everything and then waits. It saves only when SAVE is typed in this window.
+PERCENT is how far packed may differ from ordered, for this one entry only; without it the limit from Settings counts.
 Pictures of the form before and after go to data/erp_pages/first_save (private).
 """
 from __future__ import annotations
@@ -52,7 +53,9 @@ def show(sheet: Sheet) -> None:
 
 
 def main() -> int:
-    name = sys.argv[1] if len(sys.argv) == 2 else sys.exit(__doc__)
+    if not 2 <= len(sys.argv) <= 3 or not all(a.isdigit() and int(a) <= 50 for a in sys.argv[2:]):
+        sys.exit(__doc__)
+    name = sys.argv[1]
     today = ROOT / "data/samples/today.txt"
     sheets = truth.load(ROOT / truth.KEY) | (truth.load(today) if today.exists() else {})
     if name not in sheets:
@@ -61,10 +64,14 @@ def main() -> int:
     if chosen.missing():
         sys.exit(f"Fill in the {' and the '.join(chosen.missing())} in the program's Settings first (python -m packflow)")
     show(sheets[name])
+    login = for_erp(ErpSettings, chosen)
+    if len(sys.argv) == 3:
+        print(f"For this entry packed may differ from ordered by {sys.argv[2]}% per size (Settings: {login.difference_percent}%). Compare the sizes yourself.\n")
+        login = replace(login, difference_percent=int(sys.argv[2]))
     out = ROOT / "data/erp_pages/first_save" / time.strftime("%Y%m%d_%H%M%S")
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:      # not the program's own, which may be open
         try:
-            got = enter(sheets[name], replace(for_erp(ErpSettings, chosen), profile_dir=Path(profile)), out)
+            got = enter(sheets[name], replace(login, profile_dir=Path(profile)), out)
         except StopBatch as no:
             print(f"\nStopped: {no}")
             return 1
