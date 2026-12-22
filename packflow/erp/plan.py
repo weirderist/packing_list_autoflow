@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from difflib import SequenceMatcher
 
-from ..checks import box_of
+from ..checks import box_of, cartons_of, kg
 from ..sheet import Row, Sheet
 
 _LOOKALIKE = str.maketrans("SOIZBG", "501286")
@@ -57,6 +57,33 @@ def line_for(row: Row) -> Line:
     values = (row.cartons, row.first, row.last, row.pieces, Decimal(row.net) / 1000, Decimal(row.gross) / 1000, length, width, height)
     cells = {k: Decimal(v) for k, v in zip(TYPED, values)}
     return Line(size_key(row.size), cells | {"ttlpcs": Decimal(row.total)})
+
+
+HEAVIEST = 12000       # grams per carton; the ERP refuses more and sets the weight to 0
+
+
+def too_heavy(sheet: Sheet) -> list[str]:
+    return [f"{cartons_of(r)}: gross {kg(r.gross)}. The ERP accepts at most {kg(HEAVIEST)}" for r in sheet.rows if r.gross > HEAVIEST]
+
+
+# What the ERP page sends when SAVE is pressed, and our name for each value.
+SENT = {"CtnFrom": "ctnfrom", "CtnTo": "ctnto", "PcsPerCtn": "pcs/ctn", "NoofCtn": "noctn", "NetWt": "nwkgs/ctn", "GrossWt": "gwkgs/ctn",
+        "CtnLength": "length", "CtnWidth": "width", "CtnHeight": "height", "OfferedQty": "ttlpcs"}
+
+
+def wrong_in_request(sheet: Sheet, job: str, sent: dict) -> str:
+    """The last look before the ERP gets it: "" when the request says exactly what the sheet says."""
+    if sent["JobPackID"] != 0 or sent["Job_ord_No"].strip() != job or not sent["Mode_Of_ShipmentID"]:
+        return "the order or the ship mode is not the right one"
+    want = [line_for(r).cells for r in sheet.rows]
+    have = sorted(sent["JobPackDet"], key=lambda d: d["CtnFrom"])
+    if len(have) != len(want):
+        return f"{len(have)} carton lines instead of {len(want)}"
+    for w, h in zip(want, have):
+        for theirs, ours in SENT.items():
+            if Decimal(str(h[theirs])) != w[ours]:
+                return f"carton {w['ctnfrom']}: {theirs} is {h[theirs]} instead of {w[ours]}"
+    return ""
 
 
 def totals_for(sheet: Sheet) -> dict[str, Decimal]:

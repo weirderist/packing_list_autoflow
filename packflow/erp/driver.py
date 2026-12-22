@@ -1,9 +1,11 @@
 """Drives the ERP in Chrome or Edge. One Session serves a whole batch and must stay in one thread.
 
-SAVE is pressed at one place only (`_save`), at most once per sheet, and never in practice mode.
+SAVE is pressed at one place only (`_save`), at most once per sheet, and never in practice mode. On top of that every request
+that would change something in the ERP goes through `_gate`: it lets one save through, and only if its content is the sheet.
 """
 from __future__ import annotations
 
+import json
 import re
 import time
 from collections.abc import Callable
@@ -17,7 +19,7 @@ from playwright.sync_api import sync_playwright
 
 from ..checks import cartons_of, check
 from ..sheet import Sheet
-from .plan import TYPED, line_for, quantity_problems, same_style, size_key, totals_for
+from .plan import TYPED, line_for, quantity_problems, same_style, size_key, too_heavy, totals_for, wrong_in_request
 
 TOOLS = (Path(__file__).with_name("page_tools.js")).read_text(encoding="utf-8")
 LIST_PATH = "/JobPackingListMain/JobPackingListMainIndex"
@@ -26,7 +28,7 @@ LIST = ["JobPackNo", "RefNo", "Quantity"]
 FOUND = ["Ref No", "Job No", "Balance"]
 VIEWPORT = {"width": 1500, "height": 850}
 GRID = ["CTN From", "CTN To", "Size", "PCS/CTN", "NO CTN"]
-SAVED = re.compile(r"data\s+saved\s+success", re.I)
+CHANGES = re.compile(r"/(Save|Update|Delete)JobPackingList\b", re.I)      # requests that change something in the ERP
 
 
 @dataclass(frozen=True)
@@ -72,6 +74,11 @@ class Session:
         self.origin, self.start_url = f"{parts.scheme}://{parts.netloc}", parts.geturl()
         self.messages: list[str] = []
         self.logins = 0
+        self._sheet: Sheet | None = None
+        self._job = ""
+        self._may_save = self._sent = False      # the gate is open for one save; a save went through
+        self._stopped = ""                       # why the gate held a save back
+        self._reply = None                       # the ERP's answer to the save
         self.frame = None        # where we work: the page itself, or the frame inside it that shows one entry
 
     # --- opening and closing -------------------------------------------------------------------------------------
@@ -88,6 +95,7 @@ class Session:
         self.page = self._ctx.pages[0] if self._ctx.pages else self._ctx.new_page()
         self.page.set_default_timeout(self.patience * 1000)
         self.page.on("dialog", self._on_message)
+        self.page.on("response", self._on_response)
         return self
 
     def __exit__(self, *exc) -> None:
@@ -100,6 +108,31 @@ class Session:
     def _on_message(self, box) -> None:
         self.messages.append(box.message)
         box.accept() if box.type in ("alert", "beforeunload") else box.dismiss()
+
+    def _gate(self, route) -> None:
+        """Every request that would change something in the ERP passes here."""
+        if self._may_save and "savejobpackinglist" in route.request.url.lower():
+            self._may_save = False
+            try:
+                wrong = wrong_in_request(self._sheet, self._job, json.loads(route.request.post_data))
+            except (ValueError, KeyError, TypeError, AttributeError, ArithmeticError):
+                wrong = "the ERP page has changed"
+            if not wrong:
+                self._sent = True
+                return route.continue_()
+            self._stopped = f"Held back before saving, because {wrong}. Nothing was saved"
+        route.abort()
+
+    def _on_response(self, response) -> None:
+        if self._sent and CHANGES.search(response.url):
+            self._reply = response
+
+    def _said(self) -> str:
+        """What the ERP told us, in its message window or in a browser message."""
+        try:
+            return self._js("popup") or (self.messages[-1] if self.messages else "")
+        except BrowserError:
+            return self.messages[-1] if self.messages else ""
 
     # --- small helpers -------------------------------------------------------------------------------------------
     def _wait(self, test: Callable[[], object], what: str, seconds: float | None = None):
@@ -180,6 +213,7 @@ class Session:
     # --- login and the list ---------------------------------------------------------------------------------------
     def _open(self, url: str) -> None:
         self.frame = self.page.main_frame
+        self.page.unroute(CHANGES)                 # a gate switches off the browser's cache, so it is there only while an entry is open
         try:
             self.page.goto(url, wait_until="domcontentloaded")
         except BrowserError as e:
@@ -248,9 +282,9 @@ class Session:
 
     # --- one sheet --------------------------------------------------------------------------------------------------
     def enter(self, sheet: Sheet, saving: Callable[[], None] | None = None) -> Outcome:
-        problems = check(sheet)
+        problems = [p.text for p in check(sheet)] or too_heavy(sheet)
         if problems:
-            return Outcome("skipped", problems[0].text)
+            return Outcome("skipped", problems[0])
         self.messages.clear()
         try:
             self._open_list()
@@ -259,14 +293,14 @@ class Session:
             self._open_order(sheet)
             self._order_info(sheet)
             self._fill(sheet)
-            if self.messages:
-                raise SkipSheet(f'The ERP said: "{self.messages[0]}"')
+            if said := self._said():
+                raise SkipSheet(f'The ERP said: "{said}"')
             if self.practice:
                 self._open(self.origin + LIST_PATH)
                 return Outcome("practised", "Everything fitted. Practice mode is on, so nothing was saved")
         except SkipSheet as e:
-            said = f'. The ERP said: "{self.messages[0]}"' if self.messages and self.messages[0] not in str(e) else ""
-            return Outcome("skipped", str(e) + said)
+            said = self._said()
+            return Outcome("skipped", str(e) + (f'. The ERP said: "{said}"' if said and said not in str(e) else ""))
         except BrowserError as e:
             if self.page.is_closed():
                 raise StopBatch("The ERP window was closed") from e
@@ -286,6 +320,10 @@ class Session:
             raise SkipSheet(f"The ERP shows {len(rows)} lines for order {sheet.order}, one was expected")
         if not same_style(sheet.style, rows[0]["style"]):
             raise SkipSheet(f"The style on the sheet ({sheet.style}) is not the style of this order in the ERP ({rows[0]['style']})")
+        self._sheet, self._job = sheet, rows[0]["jobno"]
+        self._may_save = self._sent = False
+        self._stopped, self._reply = "", None
+        self.page.route(CHANGES, self._gate)
         self._wait(lambda: self._click(self._find("cell", FOUND, 0, "Action", "button, a, input, img, i")), "the + button of the order")
         self._to_entry()
 
@@ -325,6 +363,9 @@ class Session:
         self._match_lines([w.size for w in want])
         places = self._places([w.size for w in want])
         for attempt in range(3):
+            for i, line in sorted(zip(places, want), key=lambda p: p[0]):      # top down: each of these renumbers the lines below
+                for heading in TYPED[:3]:
+                    self._type(i, heading, line.cells[heading], slowly=attempt > 0)
             wrong = self._differences(want, places)
             if not wrong:
                 break
@@ -385,28 +426,43 @@ class Session:
 
     # --- the only place that saves ----------------------------------------------------------------------------------
     def _save(self, sheet: Sheet) -> Outcome:
+        self._may_save = not self.practice
         try:
-            assert not self.practice
             button = self._find("button", "SAVE")
             if button is None:
                 return Outcome("skipped", "The SAVE button was not found. Nothing was saved")
             button.click(no_wait_after=True)
-            self._wait(lambda: self.messages or self._entry_closed(), "an answer after SAVE", 60)
+            self._wait(lambda: self._stopped or self._reply or self._said() or self._entry_closed(), "an answer after SAVE", 60)
         except (SkipSheet, BrowserError):
             pass
-        said = self.messages[-1] if self.messages else ""
+        finally:
+            self._may_save = False                 # from here on nothing can be saved for this sheet any more
+        said = self._said()
+        if not self._sent:
+            return Outcome("skipped", self._stopped or (f'The ERP did not save it and said: "{said}"' if said else "SAVE did not react. Nothing was saved"))
+        status, message = self._answer()
+        try:
+            self._wait(self._said, "the ERP's message", 5)      # by then the page has also written its own log of the entry
+        except (SkipSheet, BrowserError):
+            pass
         pieces = sum(r.total for r in sheet.rows)
         try:
-            self.page.wait_for_timeout(500)
             self._open_list()
             rows = self._saved_rows(sheet.order)
         except (SkipSheet, StopBatch, BrowserError):
             return Outcome("unsure", "SAVE was pressed, but the ERP list could not be read afterwards. Look in the ERP")
-        match = [r for r in rows if _number(r["quantity"]) == pieces]
-        if match:
+        if match := [r for r in rows if _number(r["quantity"]) == pieces]:
             return Outcome("entered", "", match[-1]["jobpackno"])
         if rows:
             return Outcome("unsure", f"The ERP shows {_number(rows[-1]['quantity']):.0f} pieces for this order, the sheet has {pieces}. Look in the ERP", rows[-1]["jobpackno"])
-        if said and not SAVED.search(said):
-            return Outcome("skipped", f'The ERP did not save it and said: "{said}"')
+        if status and status != "SUCCESS":
+            return Outcome("skipped", f'The ERP did not save it and said: "{message or said or status}"')
         return Outcome("unsure", "SAVE was pressed, but the order is not in the ERP list. Look in the ERP")
+
+    def _answer(self) -> tuple[str, str]:
+        """Status and message of the ERP's answer to the save, empty when there was none."""
+        try:
+            data = self._reply.json()
+            return str(data.get("Status") or ""), str(data.get("Message") or "")
+        except (BrowserError, ValueError, AttributeError):
+            return "", ""

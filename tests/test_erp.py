@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 
 from packflow.erp import ErpSettings, Session, StopBatch
-from packflow.erp.plan import quantity_problems, same_style, totals_for
+from packflow.erp.plan import quantity_problems, same_style, too_heavy, totals_for
 from packflow.sheet import Row, Sheet
 from practice_erp.server import PracticeErp
 
@@ -42,7 +42,7 @@ def test_a_sheet_is_entered_exactly(erp, settings, login, mode):
     assert (got.state, got.erp_no) == ("entered", "DEMO-IPL-00001"), got
     assert calls == [0] and erp.save_requests == 1
     saved = erp.saved[0]
-    assert saved["ship"] == "SEA" and saved["quantity"] == 426
+    assert saved["ship"] == 1 and saved["quantity"] == 426
     assert [(r["from"], r["to"], r["size"], r["no"], r["pcs"], r["nw"], r["gw"], r["box"]) for r in saved["rows"]] == [
         (1, 3, "36", 3, 20, 5, 6, "40X30X40"), (4, 4, "36", 1, 18, 4.5, 5.2, "40X30X20"), (5, 10, "38", 6, 25, 6.7, 7.7, "40X30X40"),
         (11, 18, "40", 8, 24, 6.9, 7.9, "40X30X40"), (19, 19, "40", 1, 6, 1.8, 2.5, "40X30X20")]
@@ -87,6 +87,38 @@ def test_save_is_pressed_once_whatever_the_erp_answers(erp, settings, place, mod
     assert got.state == state and words in got.reason and erp.save_requests == 1
 
 
+def test_a_save_that_does_not_say_what_the_sheet_says_is_held_back(erp, settings):
+    erp.mode = "embed spoil"
+    got = run(settings, sheet(), sheet())
+    assert [g.state for g in got] == ["skipped"] * 2 and "Held back" in got[0].reason and "OfferedQty is 61 instead of 60" in got[0].reason
+    assert erp.save_requests == 0
+
+
+def test_sizes_in_another_order_in_the_erp(erp, settings):
+    got = run(settings, copy.replace(sheet(), order="123457100", style="T50S15-ABC-LOTUS-51"))
+    assert got.state == "entered", got
+    assert sorted((r["from"], r["to"], r["size"], r["pcs"]) for r in erp.saved[0]["rows"]) == [(1, 3, "36", 20), (4, 4, "36", 18), (5, 10, "38", 25), (11, 18, "40", 24), (19, 19, "40", 6)]
+
+
+def test_a_long_sheet_whose_lines_scroll_under_the_totals(erp, settings):
+    """In the real ERP the heading TTL PCS and lines scrolled out of sight were taken for the total."""
+    pieces = [("36", 20)] * 3 + [("36", 15)] + [("38", 25)] * 5 + [("38", 20)] + [("40", 24)] * 7 + [("40", 22)]
+    rows = [Row(i, i, size, 1, n, n, n * 250 + 1000, n * 250) for i, (size, n) in enumerate(pieces, 1)]
+    got = run(settings, copy.replace(sheet(), rows=rows, total=sum(n for _, n in pieces)))
+    assert got.state == "entered", got
+    assert [(r["from"], r["size"], r["pcs"]) for r in erp.saved[0]["rows"]] == [(i, s, n) for i, (s, n) in enumerate(pieces, 1)]
+
+
+def test_practice_mode_cannot_save_even_if_the_button_is_pressed(erp, settings):
+    with Session(settings, practice=True, headless=True, patience=4) as s:
+        s._open_list()
+        s._open_order(sheet())
+        s._order_info(sheet())
+        s._fill(sheet())
+        assert s._save(sheet()).state == "skipped"
+    assert erp.save_requests == 0
+
+
 def test_wrong_password_is_tried_once(erp, settings):
     with pytest.raises(StopBatch, match="user name or password"):
         run(replace(settings, password="wrong"), sheet())
@@ -108,4 +140,7 @@ def test_rules_without_a_browser():
     assert same_style("T105I4-ABC-ROSE", "T10S14-ABC-ROSE(154)(XY)") and not same_style("T10S14-ABC-ROSE", "X99Y77-QQQ-LILY")
     assert quantity_problems(sheet(), {(36,): 75, (38,): 145, (40,): 190}, 10) == []
     assert quantity_problems(sheet(), {(36,): 75, (38,): 100}, 10) == ["Size 38: 150 packed, 100 ordered", "Size 40 is not in this order"]
+    heavy = sheet()
+    heavy.rows[0].gross = 12500
+    assert too_heavy(sheet()) == [] and "at most 12.000" in too_heavy(heavy)[0]
     assert [str(v) for v in totals_for(sheet()).values()] == ["426", "116.7", "135.1", "19"]

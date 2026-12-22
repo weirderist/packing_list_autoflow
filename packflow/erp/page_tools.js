@@ -7,15 +7,18 @@
   const root = () => document.querySelector("[data-pf-scope]") || document;
   const heads = t => [...t.querySelectorAll("thead th, thead td")].map(h => tight(h.textContent));
 
-  // The control that belongs to a label: to its right on the same line, or straight below it.
+  // The control that belongs to a label: the only one beside it in the page, else to its right on the same line, or straight below it.
+  // A box in a table never belongs to a label outside that table: lines scrolled out of sight can lie under the label.
   function control(label) {
     const want = tight(label).replace(/:$/, "");
-    const labels = [...root().querySelectorAll("*")].filter(e => seen(e) && tight(own(e)).replace(/:$/, "") === want);
+    const labels = [...root().querySelectorAll("*")].filter(e => seen(e) && !e.closest("th") && tight(own(e)).replace(/:$/, "") === want);
     let best = null, score = 1e9;
     for (const l of labels) {
+      const beside = [...l.parentElement.querySelectorAll(CONTROL)].filter(seen);
+      if (beside.length === 1 && beside[0].closest("table") === l.closest("table")) return beside[0];
       const a = l.getBoundingClientRect();
       for (const c of root().querySelectorAll(CONTROL)) {
-        if (!seen(c)) continue;
+        if (!seen(c) || c.closest("table") !== l.closest("table")) continue;
         const b = c.getBoundingClientRect(), middle = (a.top + a.bottom) / 2;
         let d = 1e9;
         if (b.left >= a.left + 5 && b.top <= middle && b.bottom >= middle) d = Math.max(0, b.left - a.right);
@@ -58,5 +61,12 @@
       if ([...e.querySelectorAll("button, a, input")].some(b => seen(b) && tight(b.value || b.textContent) === tight(needs))) { e.setAttribute("data-pf-scope", ""); return true }
     return false;
   }
-  window.__pf = {control, button, read, cell, scope};
+  // The ERP's own message window: its text, or "" when it is closed.
+  function popup() {
+    const w = document.getElementById("AlertModal");
+    if (!w || !seen(w)) return "";
+    const labels = [...w.querySelectorAll("[id^=Alertlabel]")].filter(seen).map(e => e.innerText.trim()).filter(Boolean);
+    return labels.join(" ") || w.innerText.trim();
+  }
+  window.__pf = {control, button, read, cell, scope, popup};
 })()
