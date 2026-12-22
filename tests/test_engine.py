@@ -18,10 +18,10 @@ def run(tmp_path, monkeypatch):
     started = []
 
     class Run:
-        def __init__(self, practice=False, ship="ask"):
+        def __init__(self, practice=False):
             self.world = World()
             settings.save(settings.changed(settings.Settings(), {"erp_url": "http://erp.example", "user": "someone", "password": "made-up-pass",
-                          "login": "supplier", "browser": "chrome", "ship": ship, "practice": practice, "over_percent": 10}))
+                          "login": "supplier", "browser": "chrome", "practice": practice, "over_percent": 10}))
             self.store = Store(paths.database())
             self.engine = engine.Engine(self.store, inbox.Inbox(settle=0), self.world.parts)
             started.append(self)
@@ -243,11 +243,11 @@ def test_removed_sheet_keeps_its_file(run):
     assert r.states() == [] and len(list(paths.batch(1).iterdir())) == 1
 
 
-def test_ship_mode_from_settings(run):
-    r = run(ship="sea")
+def test_a_sheet_without_sea_or_air_always_asks(run):
+    r = run()
     r.go(A + " noship")
     r.wait()
-    assert r.world.saved == [A] and r.store.sheets(1)[0]["sheet"]["ship"] == "SEA"
+    assert r.states() == ["skipped"] and r.store.sheets(1)[0]["problems"] == [{"code": "ship", "text": engine.NO_SHIP, "row": None}] and not r.world.typed
 
 
 def test_missing_parts_and_settings_are_said(run, monkeypatch):
@@ -267,9 +267,9 @@ def test_missing_parts_and_settings_are_said(run, monkeypatch):
 
 def test_settings_for_the_erp(run):
     from packflow.erp import ErpSettings
-    run(ship="air")
+    run()
     made = engine.for_erp(ErpSettings, settings.load())
-    assert (made.address, made.password, made.browser, made.difference_percent, made.ship_default) == ("http://erp.example", "made-up-pass", "chrome", 10, "AIR")
+    assert (made.address, made.password, made.browser, made.difference_percent) == ("http://erp.example", "made-up-pass", "chrome", 10)
 
 
 def test_reader_that_cannot_work_is_told_once(run):

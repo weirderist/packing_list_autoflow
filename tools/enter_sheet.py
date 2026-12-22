@@ -47,7 +47,7 @@ def enter(sheet: Sheet, erp: ErpSettings, out: Path, ask: Callable[[str], str] =
 
 
 def show(sheet: Sheet) -> None:
-    print(f"\nOrder {sheet.order}   style {sheet.style}   ship mode {sheet.ship or '(from Settings)'}   {sheet.total} pieces\n")
+    print(f"\nOrder {sheet.order}   style {sheet.style}   ship mode {sheet.ship or 'MISSING'}   {sheet.total} pieces\n")
     for r in sheet.rows:
         print(f"  {cartons_of(r):18} size {r.size:8} {r.cartons:3} x {r.pieces:3} = {r.total:5}   gross {kg(r.gross):>7}   net {kg(r.net):>7}")
 

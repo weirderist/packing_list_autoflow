@@ -24,7 +24,7 @@ Span = tuple[int, int]
 @dataclass(frozen=True)
 class Written:
     """One line as a recogniser read it. An empty confidence means that it is not known."""
-    kind: str                               # "header", "carton" or "total", as lines.py says
+    kind: str                               # "header", "carton", "total" or "note", as lines.py says
     text: str
     confidence: tuple[float, ...] = ()
 
@@ -277,6 +277,12 @@ LABELS = {"style": ("STYLENO", "STYLE"), "order": ("ORDERNO", "ORDER", "ORDNO", 
 MODES = {"SEA": "SEA", "BYSEA": "SEA", "AIR": "AIR", "BYAIR": "AIR"}
 
 
+def _mode(text: str) -> str:
+    """SEA or AIR when a line below the table says only that."""
+    word = re.sub(r"[^A-Z0-9]", "", text.upper()).translate(str.maketrans("8514", "SSIA"))
+    return MODES.get(re.sub(r"^SHIP(?:MODE)?", "", word), "")
+
+
 def distance(a: str, b: str) -> int:
     row = list(range(len(b) + 1))
     for i, x in enumerate(a, 1):
@@ -384,12 +390,21 @@ def parse(lines: list[Written]) -> Parsed:
     totals: list[tuple[int | None, float]] = []
     corrected: dict[int, int] = {}                      # row -> line that replaced it
     correcting = False
+    below: list[tuple[str, float]] = []                 # ship modes
     for i, line in enumerate(lines):
         if line.kind == "header":
+            continue
+        if mode := _mode(line.text):                    # written below the table
+            below.append((mode, _sure(line, (0, len(line.text)))))
+            continue
+        if line.kind == "note":
             continue
         if _is_corrections(line.text):
             correcting = True
             continue
+        if line.kind == "total" and (m := re.search(r"(?<=\d)[ .,:\-=/]+([A-Z0-9][A-Z0-9 .:]*)$", line.text.upper())) and _mode(m[1]):
+            below.append((_mode(m[1]), _sure(line, m.span(1))))                         # "130 SEA" in one line
+            line = Written(line.kind, line.text[:m.start()], line.confidence[:m.start()])
         if line.kind == "total" and not (correcting and re.search(r"\d *[X×*N] *\d", line.text.upper())):
             totals.append((_total(line.text), _sure(line, (0, len(line.text)))))
             continue
@@ -421,6 +436,11 @@ def parse(lines: list[Written]) -> Parsed:
         sheet.rows[k], out.sources[k], out.sure[k], gross_first[k] = row, i, sure, way.gross_first
     if correcting and not corrected:
         _doubt(sheet.doubts, CORRECTIONS)
+    if below:
+        if len({mode for mode, _ in below} | ({sheet.ship} if sheet.ship else set())) > 1:
+            _doubt(sheet.doubts, HEAD["ship"])          # the page says both
+        out.head["ship"] = min([s for _, s in below] + ([out.head["ship"]] if sheet.ship else []))
+        sheet.ship = below[-1][0]
 
     # One writer keeps one order of the weights: a line the other way round has a wrong digit somewhere.
     known = [g for g in gross_first if g is not None]

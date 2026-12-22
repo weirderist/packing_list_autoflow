@@ -24,6 +24,7 @@ from .store import Store, reason, to_sheet
 
 log = logging.getLogger("packflow")
 STARTING = "The program is starting again"
+NO_SHIP = "The sheet does not say Sea or Air"
 QUIET = 90                   # seconds without another photo of a batch that is still arriving; then it is complete
 # A phone gives the photos that were chosen together the same first 16 digits, then how many there are and which one this is.
 PHONE = re.compile(r"([0-9a-f]{16})([0-9a-f]{2})([0-9a-f]{2})[0-9a-f]{12} (.+\.(?:jpg|png))")
@@ -61,7 +62,7 @@ def for_erp(kind: type, chosen: settings.Settings):
     """Our settings in the form the ERP part wants."""
     return kind(address=chosen.erp_url, login=chosen.login, user=chosen.user, password=chosen.password,
                 browser={"edge": "msedge"}.get(chosen.browser, chosen.browser), difference_percent=chosen.over_percent,
-                ship_default={"sea": "SEA", "air": "AIR"}.get(chosen.ship, ""), profile_dir=paths.home() / "Browser")
+                profile_dir=paths.home() / "Browser")
 
 
 class Engine:
@@ -600,9 +601,7 @@ class Engine:
             log.exception("reading a photo")
             return "skipped", {"problems": [reason("The photo could not be read. Try again or take a new photo.")]}
         if not sheet.ship:
-            if chosen.ship == "ask":
-                problems.append(reason("The sheet does not say Sea or Air"))
-            sheet.ship = {"sea": "SEA", "air": "AIR"}.get(chosen.ship, "")
+            problems.append({"code": "ship", "text": NO_SHIP, "row": None})
         return ("skipped" if problems else "ready"), values | {"problems": problems}
 
 

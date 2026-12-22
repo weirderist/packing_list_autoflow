@@ -14,7 +14,7 @@ PEN = 130                    # darkness of the pen after clean_ink
 
 @dataclass
 class Line:
-    kind: str                           # "header", "carton" or "total" (struck totals give more than one)
+    kind: str                           # "header", "carton", "total" (struck totals give more than one) or "note"
     box: tuple[int, int, int, int]      # x, y, width, height on Page.image
     crop: np.ndarray                    # gray, dark writing on white, only this line's strokes
 
@@ -151,6 +151,11 @@ def _bands(page: Page) -> np.ndarray:
 
 def find_lines(page: Page) -> list[Line]:
     """All written lines in reading order: header lines, carton lines, page total."""
+    return [line for line in find_all(page) if line.kind != "note"]
+
+
+def find_all(page: Page) -> list[Line]:
+    """The same and then the notes: words below the table on the left. Only a ship mode counts there."""
     ink = clean_ink(page)
     labels, stats, centre, good = _strokes(ink)
     lower = _bands(page)
@@ -304,9 +309,9 @@ def _totals(ink: np.ndarray, labels: np.ndarray, stats: np.ndarray, ids: np.ndar
         parts = [i for i in below if group[labels == i][0] == k]
         w, h = stats[parts, 2], stats[parts, 3]
         digits = np.count_nonzero((h > 0.2 * PITCH) & (w < 1.5 * h)) + 2 * np.count_nonzero((w > 0.9 * PITCH) & (h > 0.35 * PITCH))
-        if digits < 2 or box[k, 0] + box[k, 2] / 2 < 0.3 * ink.shape[1] or all(_is_straight(labels, stats, i) for i in parts):
-            continue                        # a speck, a tick, or something under the carton numbers
+        if digits < 2 or all(_is_straight(labels, stats, i) for i in parts):
+            continue                        # a speck or a tick
         got = _crop(ink, mask & (group == k), 0, 0, angle)
         if got:
-            out.append(Line("total", *got))
-    return out
+            out.append(Line("note" if box[k, 0] + box[k, 2] / 2 < 0.3 * ink.shape[1] else "total", *got))
+    return sorted(out, key=lambda line: line.kind == "note")

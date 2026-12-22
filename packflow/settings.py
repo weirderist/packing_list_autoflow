@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 from . import paths
 
-CHOICES = {"login": ("supplier", "master"), "browser": ("chrome", "edge"), "ship": ("ask", "sea", "air")}
+CHOICES = {"login": ("supplier", "master"), "browser": ("chrome", "edge")}
 LOCK = threading.RLock()          # held from load() to save() by whoever changes something
 
 
@@ -30,7 +30,6 @@ class Settings:
     browser: str = "chrome"          # "chrome" or "edge"
     practice: bool = True
     over_percent: int = 10           # allowed difference from the ordered quantity
-    ship: str = "ask"                # when the sheet does not say: "ask" (skip the sheet), "sea" or "air"
     phone_address: str = ""          # the relay for phone photos, https://...
     phone_pairing: str = field(default="", repr=False)   # Pairing.text() of relay_client, sealed
 

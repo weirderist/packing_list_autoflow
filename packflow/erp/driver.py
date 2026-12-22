@@ -42,7 +42,6 @@ class ErpSettings:
     password: str = field(repr=False)
     browser: str = "chrome"          # "chrome" or "msedge"
     difference_percent: int = 10     # packed against ordered, per size
-    ship_default: str = ""           # "", "SEA" or "AIR"
     profile_dir: Path = Path("erp_profile")
 
 
@@ -370,7 +369,7 @@ class Session:
         return self.frame.is_detached() or ADD_PATH.lower() not in self.frame.url.lower()
 
     def _order_info(self, sheet: Sheet) -> None:
-        ship = sheet.ship or self.s.ship_default
+        ship = sheet.ship
         if ship not in ("SEA", "AIR"):
             raise SkipSheet("The sheet does not say if it goes by sea or by air")
         self._choose("Ship Mode", ship, lambda t: t.upper() == ship, f"The ERP does not offer the ship mode {ship}")

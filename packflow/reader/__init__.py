@@ -47,7 +47,7 @@ def read_photo(path: str | Path, development: bool = False) -> Reading:
     """Reads one photo. `development` lets a single recogniser through; the program itself never sets it."""
     models = load_models()
     from .join import join                                      # OpenCV is loaded with the first photo, not with the program
-    from .lines import find_lines
+    from .lines import find_all
     from .parse import Written, parse
     from .prepare import PhotoError, judge, load, straighten
 
@@ -62,7 +62,7 @@ def read_photo(path: str | Path, development: bool = False) -> Reading:
     del photo
     if reason := judge(page):
         return Reading(retake=reason, page=_keep(page.image, path))
-    lines = find_lines(page)
+    lines = find_all(page)
     kept = _keep(page.image, path)
     del page
     if not any(line.kind == "carton" for line in lines):

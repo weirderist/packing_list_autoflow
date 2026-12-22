@@ -76,7 +76,7 @@ th.number:first-child { width: 84px; }
 .reasons.fits { border-left-color: var(--good); }
 .tick { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; margin-left: 14px; white-space: nowrap; cursor: pointer; }
 .tick input { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
-.edit input[type=text], .edit select { font: inherit; width: 100%; padding: 4px 7px; min-height: 34px; border: 1px solid #7d8791; border-radius: 3px; background: #fff; color: inherit; }
+.edit input[type=text] { font: inherit; width: 100%; padding: 4px 7px; min-height: 34px; border: 1px solid #7d8791; border-radius: 3px; background: #fff; color: inherit; }
 .edit input.unclear { border: 2px solid var(--bad); }
 .facts.edit { align-items: center; }
 .values.edit td { padding: 3px 4px; }
@@ -86,6 +86,8 @@ th.number:first-child { width: 84px; }
 .values.edit .size { width: 78px; }
 .values.edit .net, .values.edit .gross { width: 80px; }
 .values.edit .tick { margin: 0 8px 0 0; }
+.edit .choice { font-weight: 600; cursor: pointer; }
+td.act button + button { margin-left: 8px; }
 .top { display: flex; align-items: center; margin-bottom: 12px; font-weight: 600; color: var(--bad); }
 .top .tick { color: var(--ink); }
 .finish { position: sticky; bottom: 0; background: var(--back); padding: 12px 0; display: flex; justify-content: space-between; align-items: center; gap: 16px; border-top: 1px solid var(--line); }
@@ -106,7 +108,7 @@ th.number:first-child { width: 84px; }
 .field > label, .field > .name { font-weight: 600; }
 .field input[type=text], .field input[type=password], .field input[type=number] { font: inherit; width: 100%; padding: 7px 10px; border: 1px solid #7d8791; border-radius: 3px; background: #fff; color: inherit; }
 .field input[type=number] { width: 110px; }
-.field input[type=radio] { width: 19px; height: 19px; margin: 0 7px 0 0; vertical-align: -3px; accent-color: var(--accent); }
+.field input[type=radio], .edit input[type=radio] { width: 19px; height: 19px; margin: 0 7px 0 0; vertical-align: -3px; accent-color: var(--accent); }
 .choice { display: inline-block; margin-right: 28px; padding: 5px 0; }
 .form > .buttons { position: sticky; bottom: 0; background: #fff; padding: 14px 0; }
 

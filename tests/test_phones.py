@@ -96,7 +96,7 @@ def test_old_code_that_cannot_be_reached_needs_a_second_yes(pc, relay):
 
 def test_changed_address_and_no_address(pc):
     with pytest.raises(settings.Invalid, match="https"):
-        settings.changed(settings.load(), {"erp_url": "", "login": "supplier", "browser": "chrome", "ship": "ask", "practice": True, "over_percent": 1,
+        settings.changed(settings.load(), {"erp_url": "", "login": "supplier", "browser": "chrome", "practice": True, "over_percent": 1,
                                            "phone_address": "http://relay.example"})
     pc.first_code()
     assert not pc.status()["old"]

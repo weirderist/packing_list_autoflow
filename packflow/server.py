@@ -190,7 +190,8 @@ def _short(record: dict) -> dict:
     values = record["sheet"] or {}
     return {k: record[k] for k in ("id", "batch", "pos", "name", "state", "erp_no")} | {
         "order": record["order_no"], "style": values.get("style", ""), "pieces": sum(r["total"] for r in values.get("rows", [])) or None,
-        "reason": record["problems"][0]["text"] if record["problems"] else "", "more": max(len(record["problems"]) - 1, 0)}
+        "reason": record["problems"][0]["text"] if record["problems"] else "", "more": max(len(record["problems"]) - 1, 0),
+        "only_ship": [p["code"] for p in record["problems"]] == ["ship"] and record["state"] == "skipped"}
 
 
 def _plain(value) -> str:

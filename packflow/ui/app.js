@@ -246,13 +246,23 @@ function sheetTables(b) {
   return [...attentionTable(b.sheets.filter(s => TROUBLE.includes(s.state)), false), restTable(b)].filter(Boolean);
 }
 
+// Only Sea or Air was missing: one press answers it, and the sheet is entered. Every other rule is checked again.
+async function shipBy(s, ship) {
+  let answer = null;
+  const { form } = await api("sheet?id=" + s.id).catch(() => ({}));
+  if (form) await act("correct?id=" + s.id, JSON.stringify({ ...form, ship }), got => { answer = got; });
+  if (answer?.ok) say(`Sheet ${s.pos} of batch ${s.batch} goes by ${ship === "SEA" ? "sea" : "air"}. It is typed into the ERP next.`);
+  else if (answer) openSheet(s)();
+}
+
 const openSheet = s => () => go("sheet", s.id, place);
 function attentionTable(sheets, all = true) {
   if (!sheets.length) return [];
   return [el("h3", {}, "Needs attention"), table([...(all ? ["#Batch"] : []), "#Sheet", "State", "Order", "Reason", ""], sheets.map(s => el("tr", {},
     all && el("td", { class: "number" }, s.batch), el("td", { class: "number" }, s.pos), el("td", { class: "state is-" + s.state }, NAMES[s.state]),
     el("td", {}, s.order || s.name), el("td", {}, s.reason + (s.more ? ` (and ${s.more} more)` : "")),
-    el("td", { class: "act" }, button(s.state === "unsure" ? "Open" : "Correct", openSheet(s), "small", { "aria-label": `Open sheet ${s.pos} of batch ${s.batch}` })))))];
+    el("td", { class: "act" }, s.only_ship && ["Sea", "Air"].map(name => button(name, () => shipBy(s, name.toUpperCase()), "small", { "aria-label": `${name}, sheet ${s.pos} of batch ${s.batch}` })),
+      button(s.state === "unsure" ? "Open" : "Correct", openSheet(s), "small", { "aria-label": `Open sheet ${s.pos} of batch ${s.batch}` })))))];
 }
 
 function restTable(b) {
@@ -418,8 +428,8 @@ function correctScreen(s, title) {
     body.rows[body.rows.length - 1].querySelector(".size").focus();
   });
 
-  const ship = el("select", { "aria-label": "Ship", onchange(e) { form.ship = e.target.value; look(); } },
-    [["", "Choose"], ["SEA", "Sea"], ["AIR", "Air"]].map(([value, text]) => el("option", { value, selected: form.ship === value }, text)));
+  const ship = el("div", { role: "radiogroup", "aria-label": "Ship" }, [["SEA", "Sea"], ["AIR", "Air"]].map(([value, text]) => el("label", { class: "choice" },
+    el("input", { type: "radio", name: "by", checked: form.ship === value, onchange() { form.ship = value; look(); } }), text)));
   lines();
   draw(title, el("div", { class: "sheet correct" }, photo.node, el("div", {}, list,
     el("dl", { class: "facts edit" }, TOP.map(([name, label]) => [el("dt", {}, label), el("dd", {}, field(form, name, label))]),
@@ -532,7 +542,7 @@ function settingsScreen(s) {
   const picked = name => document.querySelector(`input[name=${name}]:checked`)?.value;
   const save = () => act("settings", JSON.stringify({
     erp_url: $("erp_url").value, user: $("user").value, password: $("password").value, over_percent: $("over_percent").value,
-    login: picked("login"), browser: picked("browser"), ship: picked("ship"), practice: picked("practice") === "on",
+    login: picked("login"), browser: picked("browser"), practice: picked("practice") === "on",
     phone_address: $("phone_address").value,
   }), () => { drawn = ""; say("Settings saved."); });
   draw(el("div", { class: "title" }, el("h2", {}, "Settings")), el("section", { class: "form" },
@@ -544,7 +554,6 @@ function settingsScreen(s) {
     field("Browser", "", choice("browser", s.browser, { chrome: "Chrome", edge: "Edge" })),
     field("Practice mode", "On: everything is typed, nothing is saved.", choice("practice", s.practice ? "on" : "off", { on: "On", off: "Off, save in the ERP" })),
     field("Allowed difference from the ordered quantity, in percent", "", text("over_percent", s.over_percent, { type: "number", min: 0, max: 100 }), "over_percent"),
-    field("When the sheet does not say Sea or Air", "", choice("ship", s.ship, { ask: "Skip the sheet", sea: "Use Sea", air: "Use Air" })),
     field("Address for phone photos", "Starts with https://. Leave empty if phones are not used.", text("phone_address", s.phone_address), "phone_address"),
     field("Inbox shortcut on the desktop", "Photos that are put in this folder together become one batch.", el("div", {}, button("Create shortcut", () => act("shortcut", "", () => say("The shortcut Inbox is on the desktop."))))),
     el("div", { class: "buttons" }, button("Save settings", save, "main"), button("Cancel", () => go("main")))));

@@ -10,7 +10,7 @@ from packflow import inbox, paths, server, settings, update
 from tests.fakes import HEAD, World, until
 
 PASSWORD = "Made-Up-Pass-77"
-FORM = {"erp_url": "http://erp.example", "user": "someone", "password": PASSWORD, "login": "master", "browser": "edge", "ship": "ask",
+FORM = {"erp_url": "http://erp.example", "user": "someone", "password": PASSWORD, "login": "master", "browser": "edge",
         "practice": False, "over_percent": "10"}
 
 

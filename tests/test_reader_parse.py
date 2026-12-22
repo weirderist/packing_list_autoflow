@@ -211,3 +211,35 @@ def test_lost_and_extra_signs_never_pass_as_another_sheet():
         lines[k] = Written("carton", text[:at] + rng.choice(["", text[at] * 2, " ", "-" + text[at], text[at] + "1"]) + text[at + 1:])
         got = parse(lines).sheet
         assert got == sheet or check(got), (text, lines[k].text)
+
+
+CARTONS, NO_SHIP = ["1-4-36/38-4X30-120=8.400-9.400", '5-"-1X10=10=2.800-3.500'], HEADER[:4]
+
+
+@pytest.mark.parametrize("text, ship", [("SEA", "SEA"), ("AIR", "AIR"), ("5EA.", "SEA"), ("A1R", "AIR"), ("BY SEA", "SEA"), ("SHIP: AIR", "AIR"), ("Ship by sea", "SEA")])
+@pytest.mark.parametrize("kind", ["total", "note", "carton"])
+def test_sea_or_air_below_the_table(text, ship, kind):
+    lines = [Written("header", t) for t in NO_SHIP] + [Written("carton", t) for t in CARTONS] + [Written("total", "130")]
+    sheet = parse(lines + [Written(kind, text, (0.9,) * len(text))]).sheet
+    assert sheet.ship == ship and not sheet.doubts and check(sheet) == []
+    assert parse(lines[:-1] + [Written(kind, text), lines[-1]]).sheet == sheet           # above the total
+
+
+@pytest.mark.parametrize("text", ["130 SEA", "TOTAL 130 - BY SEA", "130 = 5EA"])
+def test_the_total_and_the_ship_mode_in_one_line(text):
+    lines = [Written("header", t) for t in NO_SHIP] + [Written("carton", t) for t in CARTONS] + [Written("total", text, (0.9,) * len(text))]
+    out = parse(lines)
+    assert (out.sheet.total, out.sheet.ship, out.sheet.doubts) == (130, "SEA", []) and out.head["total"] == out.head["ship"] == 0.9
+    assert "page total" in page(CARTONS, "130 SEAL").doubts
+
+
+def test_sea_and_air_on_one_page_is_a_doubt():
+    assert "ship mode" in page(CARTONS, "130", after=["AIR"]).doubts                      # the heading says SEA
+    assert page(CARTONS, "130", after=["SEA"]).doubts == []
+    assert "ship mode" in page(CARTONS, "130", header=NO_SHIP, after=["SEA", "AIR"]).doubts
+
+
+def test_other_notes_below_the_table_do_not_count():
+    lines = [Written("header", t) for t in NO_SHIP] + [Written("carton", t) for t in CARTONS] + [Written("total", "130")]
+    sheet = parse(lines + [Written("note", "1/N"), Written("note", "SEAL")]).sheet
+    assert sheet.ship == "" and sheet.doubts == [] and len(sheet.rows) == 2

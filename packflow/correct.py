@@ -34,7 +34,7 @@ def judge(record: dict, form: dict) -> tuple[Sheet | None, dict]:
     if not problems:
         problems = checks.check(sheet)
         if not sheet.ship:
-            problems.insert(0, Problem("ship", "Choose Sea or Air"))
+            problems.insert(0, Problem("ship", "The sheet does not say Sea or Air. Choose one"))
         problems += checks.too_heavy(sheet) + _against_paper(record, form, sheet) + _asked_by_erp(record, sheet)
     if form.get("unclear") and not form.get("seen"):
         problems.insert(0, Problem("look", "Compare the top of the page with the paper, then tick it"))
