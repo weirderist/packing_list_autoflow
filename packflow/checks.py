@@ -161,7 +161,23 @@ def _piece_weights(rows: list[Row]) -> list[Problem]:
             continue                                       # the two only contradict each other: the line with fewer cartons is named
         name = cartons_of(other)
         out.append(_unusual(r, i, want, name[0].lower() + name[1:]))
-    return out + [_unusual(rows[i], i, want, "the other sizes") for i, want in _out_of_line(rows).items() if i not in odd]
+    return out + [_unusual(rows[i], i, want, "the other sizes") for i, want in _out_of_line(rows).items() if i not in odd] + _swapped_boxes(rows)
+
+
+def _swapped_boxes(rows: list[Row]) -> list[Problem]:
+    """A slip of 300 g in one weight turns the small carton into the full one, and every sum still fits. But a full carton is never lighter than a
+    small one: true on all 78 real sheets that use both."""
+    full, small = _pair(rows)
+    full, small = ([i for i, r in enumerate(rows) if r.gross - r.net == box] for box in (full, small))
+    if not full or not small:
+        return []
+    light = [i for i in full if rows[i].net < max(rows[k].net for k in small)]
+    heavy = [i for i in small if rows[i].net > min(rows[k].net for k in full)]
+    name = lambda i, box, other: Problem("piece_weight", f"{cartons_of(rows[i])}: gross {kg(rows[i].gross)} and net {kg(rows[i].net)} mean the {box} carton, but a {other[0]} "
+                                                         f"carton on this page is {other[1]}", i)
+    if len(light) <= len(heavy):
+        return [name(i, "full", ("small", "heavier")) for i in light]
+    return [name(i, "small", ("full", "lighter")) for i in heavy]
 
 
 def _unusual(r: Row, i: int, want: float, others: str) -> Problem:

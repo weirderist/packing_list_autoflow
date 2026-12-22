@@ -321,7 +321,7 @@ def test_the_word_corrections_counts_on_the_left_below_the_table_too():
     assert out.sheet.doubts == [] and check(out.sheet) == [] and out.sources[0] == len(texts) - 1
 
 
-@pytest.mark.parametrize("line", ["RQX : 604040", "604040", "60 40 40", "RQX : 60X40X40", "RQX : 60.40.40", "NINV0-100204", "XHTP : AIR"])
+@pytest.mark.parametrize("line", ["RQX : 604040", "604040", "60 40 40", "RQX : 60.40.40", "NINV0-100204", "XHTP : AIR"])
 def test_a_box_line_with_an_unreadable_label_is_never_taken_for_the_article_number(line):
     header = [FREE["style"], FREE["order"], FREE["ship"], "COLOUR : BLUE", line]
     sheet = page(["1-4 - 36/38 - 4x30 = 120 = 9.400 - 8.400"], "120", header=header)

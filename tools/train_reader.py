@@ -62,21 +62,32 @@ class Export(nn.Module):
 # ---- made-up lines -------------------------------------------------------------------------------------------------
 
 def random_heading(r: random.Random) -> str:
-    """A line above or below the table, as in docs/packing-list-format.html. Every number and name is made up."""
+    """A line above or below the table, as in docs/packing-list-format.html and in the ways people write it anyway. Every number and name is made up."""
     word = lambda n: "".join(r.choice("ABCDEFGHIJKLMNOPQRSTUVWXYZ") for _ in range(n))
     number = lambda n: "".join(r.choice("0123456789") for _ in range(n))
-    colon = r.choice([":", ":", ": ", " : ", "-", " "])
-    box = lambda: r.choice(["x", "x", " x "]).join(str(r.choice([20, 25, 30, 35, 40, 40, 45, 50, 55, 60])) for _ in range(3))
-    colours = "RED BLUE NAVY BLACK WHITE GREY GREEN PINK ECRU BEIGE BROWN LILAC ROSE YELLOW ORANGE MELANGE PRINTED STRIPE DARK LIGHT".split()
+    colon = r.choice([":", ":", ": ", " : ", "-", " - ", " ", "=", ""])
+    one_box = lambda: r.choice(["x", "x", " x "]).join(str(r.choice([20, 25, 30, 35, 40, 40, 45, 50, 55, 60])) for _ in range(3))
+    box = lambda: one_box() + r.choice(["", "", "", " CM"])
+    colours = ("RED BLUE NAVY BLACK WHITE GREY GREEN PINK ECRU BEIGE BROWN LILAC ROSE YELLOW ORANGE MELANGE PRINTED STRIPE DARK LIGHT CREAM OLIVE KHAKI MINT MAROON SKY "
+               "PURPLE PEACH SAND STONE OFF WINE AQUA CORAL MUSTARD CHECK DOTS").split()
+    colour = lambda: r.choice(["-", " ", "/"]).join(r.choices(colours, k=r.choice([1, 1, 2, 2, 3])))
+    style = lambda: f"{r.choice(['', '', '', 'S-'])}{word(1)}{number(2)}{r.choice('SSSAW')}{number(2)}-{word(r.choice([2, 3]))}-{word(r.randint(3, 7))}-{number(3)}"
+    date = lambda: r.choice("-/.").join([f"{r.randint(1, 31):02}", f"{r.randint(1, 12):02}", r.choice(["26", "27", "2026", "2027"])])
+    labels = lambda *words: r.choice(words) + colon
     return r.choice([
-        lambda: r.choice(["BOX", "BOX", "BOX SIZE"]) + colon + box() + (r.choice([", ", " , ", " / "]) + box() if r.random() < 0.7 else ""),
-        lambda: r.choice(["SHIP", "SHIP", "SHIP MODE", ""]) + colon + r.choice(["SEA", "AIR", "SEA", "AIR", "BY SEA", "BY AIR"]),
-        lambda: r.choice(["TOTAL", "TOTAL", "TTL", ""]) + r.choice([" = ", "-", " ", ":"]) + str(r.randint(20, 4999)),
-        lambda: r.choice(["CORRECTIONS", "CORRECTIONS", "CORRECTION"]),
-        lambda: r.choice(["COLOUR", "COLOUR", "COLOR", "COL"]) + colon + r.choice(["-", " "]).join(r.choices(colours, k=r.choice([1, 2, 2]))),
-        lambda: r.choice(["STYLE NO", "STYLE", "STYLE NO"]) + colon + f"{word(1)}{number(2)}S{number(2)}-{word(r.choice([2, 3]))}-{word(r.randint(3, 6))}-{number(3)}",
-        lambda: r.choice(["ORDER NO", "ORD NO", "ORDER"]) + colon + number(9),
-        lambda: r.choice(["AR NO", "AR.NO", "A NO", "ART NO", "ART"]) + colon + number(6)])().strip(" -:=")
+        lambda: labels("BOX", "BOX", "BOX", "BOX SIZE", "CARTON", "CTN SIZE", "BOX NO") + box() + (r.choice([", ", " , ", " / ", " - ", " "]) + box() if r.random() < 0.7 else ""),
+        lambda: labels("SHIP", "SHIP", "SHIP", "SHIP MODE", "SHIPMENT", "MODE", "SHIP BY") + r.choice(["SEA", "AIR", "SEA", "AIR", "BY SEA", "BY AIR"]),
+        lambda: r.choice(["SEA", "AIR", "BY SEA", "BY AIR", "SEA SHIPMENT", "AIR SHIPMENT"]),
+        lambda: r.choice(["TOTAL", "TOTAL", "TOTAL", "TTL", "TOTAL PCS", "TOTAL PIECES", "GRAND TOTAL", ""]) + r.choice([" = ", "-", " ", ":", "="]) + str(r.randint(20, 4999)) + r.choice(["", "", "", " PCS", "PCS"]),
+        lambda: r.choice(["CORRECTIONS", "CORRECTIONS", "CORRECTION", "CORRECTED"]) + r.choice(["", "", ":", " -"]),
+        lambda: labels("COLOUR", "COLOUR", "COLOUR", "COLOR", "COL", "CLR") + colour(),
+        colour,
+        lambda: labels("STYLE NO", "STYLE NO", "STYLE", "STYLE NAME", "ST NO", "STYLE.NO") + style(),
+        style,
+        lambda: labels("ORDER NO", "ORDER NO", "ORD NO", "ORDER", "ORD.NO", "O.NO", "ORDER NUMBER") + r.choice([number(9), number(9), "13" + number(7), "14" + number(7), "61" + number(7)]),
+        lambda: r.choice(["13", "14", "61"]) + number(7),
+        lambda: labels("AR NO", "AR NO", "AR.NO", "A NO", "ART NO", "ART", "ARTICLE NO", "A.NO") + number(6),
+        lambda: r.choice(["PACKING LIST", "DATE" + colon + date(), date(), f"PAGE {r.randint(1, 4)}", "CARTON NO SIZE PCS TOTAL", "GROSS NET", "NAME" + colon + word(5)])])().strip(" -:=")
 
 
 def random_line() -> str:

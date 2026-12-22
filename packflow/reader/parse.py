@@ -26,7 +26,7 @@ Span = tuple[int, int]
 @dataclass(frozen=True)
 class Written:
     """One line as a recogniser read it. An empty confidence means that it is not known."""
-    kind: str                               # "header", "carton", "total" or "note", as lines.py says
+    kind: str                               # "header", "carton", "total" or "note", as lines.py says; settle() knows more kinds
     text: str
     confidence: tuple[float, ...] = ()
 
@@ -295,12 +295,101 @@ def _doubt(doubts: list[str], name: str) -> None:
         doubts.append(name)
 
 
+# --- what each line is. The makers have a format (docs/packing-list-format.html) and mix it with their habits: nobody is to be asked about those.
+
+TWO_X = re.compile(r"\d ?[X×*] ?\d+ ?[X×*] ?\d")           # a box size; no carton line has two x between numbers
+UNITS = re.compile(r"(?<![A-Z])(?:KGS?|PCS|PIECES|CTNS?|CARTONS?)\b\.?")        # words beside the numbers of a carton line
+# Words around the page total, and what they count. "" counts nothing by itself.
+COUNTED = {**dict.fromkeys(("TOTAL", "TTL", "TOT", "GRAND", "GRANDTOTAL"), ""), **dict.fromkeys(("NO", "NOS", "OF"), "of"),
+           **dict.fromkeys(("PCS", "PC", "PIECES", "QTY", "QUANTITY", "TOTALPCS", "TOTALPIECES", "TOTALQTY", "TTLPCS"), "pieces"),
+           **dict.fromkeys(("CARTON", "CARTONS", "CTN", "CTNS", "BOX", "BOXES", "TOTALCARTONS", "TOTALCTN", "TOTALCTNS", "TTLCTN", "TTLCTNS"), "cartons")}
+COUNT = re.compile(r"\W*(?P<word>.*?[A-Z])?[ .:\-=/]*(?P<number>[\dOI](?:[ .,]?[\dOI])*)[ .:\-=/]*(?P<tail>[A-Z][A-Z01]+)?\W*")
+COLUMNS = ("CARTON", "CARTONS", "CTN", "CTNS", "NO", "NOS", "SIZE", "SIZES", "PCS", "PIECES", "QTY", "TOTAL", "GROSS", "NET", "WEIGHT", "WT", "KG", "KGS", "GR", "PER", "EACH",
+           "BOX", "GW", "NW")
+LETTERS = str.maketrans("0158", "OISB")
+
+
+def _word(token: str, known: Iterable[str]) -> str:
+    """The known word this is, with one slip in a long one. A sign too many is no slip: it may be a digit of the number behind the word."""
+    token = token.translate(LETTERS)
+    if token in known:
+        return token
+    near = [w for w in known if len(w) >= 5 and len(token) <= len(w) and distance(token, w) == 1]
+    return near[0] if near else ""
+
+
+@lru_cache(4096)
+def _counted(text: str) -> tuple[str, int | None]:
+    """"TOTAL = 391" is ("pieces", 391), "TOTAL CARTONS 15" is ("cartons", 15). ("", None): neither."""
+    m = COUNT.fullmatch(text.upper().strip())
+    if not m:
+        return "", None
+    words = [_word(w, COUNTED) for w in re.findall(r"[A-Z0-9]+", f"{m['word'] or ''} {m['tail'] or ''}")]
+    kinds = {COUNTED.get(w) for w in words} - {""}
+    if "" in words or kinds not in (set(), {"pieces"}, {"cartons"}, {"of", "pieces"}, {"of", "cartons"}):
+        return "", None
+    n = int(re.sub(r"\D", "", m["number"].replace("O", "0").replace("I", "1")))
+    return "cartons" if "cartons" in kinds else "pieces", n or None
+
+
+def _columns(text: str) -> bool:
+    """The names of the columns above the table."""
+    words = re.findall(r"[A-Z0-9]+", text.upper())
+    return len(words) >= 3 and not re.search(r"[2-9]|\d\d", text) and 3 * sum(bool(_word(w, COLUMNS)) for w in words) >= 2 * len(words)
+
+
+def spare(kind: str, text: str) -> list[Span]:
+    """Words in a line that only name what the numbers are: they count as a gap."""
+    if kind in ("carton", "correction"):
+        return [m.span() for m in UNITS.finditer(text.upper())]
+    return []
+
+
+def _corrects(text: str) -> int:
+    """Where the line starts that stands behind the word CORRECTIONS, or 0."""
+    m = re.match(r"\W*(C[A-Z01]{6,11})[ .:\-=]+(?=\d)", text.upper())
+    return m.end() if m and _is_corrections(m[1]) else 0
+
+
+def settle(lines: Iterable[Written]) -> list[Written]:
+    """The same lines, each with the kind that its text shows. New kinds: "ship" (only SEA or AIR), "word" (CORRECTIONS), "correction" (a carton line
+    that replaces one of the table), "count" (the number of cartons). Doing it twice changes nothing."""
+    out, correcting = [], False
+    for line in lines:
+        kind, text = line.kind, line.text
+        if kind != "header":
+            if TWO_X.search(text.upper()):
+                kind = "header"
+            elif _columns(text):
+                kind = "note"
+            elif _mode(text):                           # written below the table
+                kind = "ship"
+            elif _is_corrections(text):
+                kind, correcting = "word", True
+            elif at := _corrects(text):
+                kind, correcting, text = "correction", True, " " * at + text[at:]
+            elif kind == "correction" or correcting and (kind == "carton" or kind != "count" and re.search(r"\d *[X×*N] *\d", text.upper())):
+                kind, correcting = "correction", True
+            elif kind in ("note", "total") and _counted(text)[0] == "cartons":
+                kind = "count"
+            elif kind == "note" and _counted(text)[1] and re.search("[A-Z]", text.upper()):
+                kind = "total"
+        for a, b in spare(kind, text):
+            text = text[:a] + " " * (b - a) + text[b:]
+        out.append(line if (kind, text) == (line.kind, line.text) else replace(line, kind=kind, text=text))
+    return out
+
+
 # --- header and total
 
-LABELS = {"style": ("STYLENO", "STYLE"), "order": ("ORDERNO", "ORDER", "ORDNO", "ORD"), "article": ("ARTICLENO", "ARTICLE", "ARTNO", "ARNO", "ART", "ANO"),
-          "colour": ("COLOUR", "COLOR", "COL", "CLR"), "ship": ("SHIPMODE", "SHIPMENT", "SHIPPEDBY", "SHIP"), "box": ("BOXSIZE", "CARTONSIZE", "CTNSIZE", "BOX")}
+LABELS = {"style": ("STYLENO", "STYLE", "STYLENAME", "STYLENUMBER"), "order": ("ORDERNO", "ORDER", "ORDNO", "ORD", "ORDERNUMBER"),
+          "article": ("ARTICLENO", "ARTICLE", "ARTNO", "ARNO", "ART", "ANO", "ARTICLENUMBER"),
+          "colour": ("COLOUR", "COLOR", "COL", "CLR", "COLOURNAME", "COLORNAME"), "ship": ("SHIPMODE", "SHIPMENT", "SHIPPEDBY", "SHIP", "SHIPMENTMODE", "SHIPMENTBY"),
+          "box": ("BOXSIZE", "CARTONSIZE", "CTNSIZE", "BOX", "BOXES", "BOXNO")}
 # Lines at the top that say nothing about the packing. "PAGE 2" is not one of them: a list on two pages must stop.
 HARMLESS = re.compile(r"\W*(?:DATE|DT|BUYER|SUPPLIER|PACKING ?LIST)\b")
+STYLE_LIKE = re.compile(r"(?:[A-Z]{1,2}[ .\-]+)?[A-Z]\d\d[A-Z]\d\d[ .\-]+[A-Z][A-Z .\-]*[ .\-]\d{2,4}[A-Z]?")         # no colour looks like this
+BOX_WORDS = re.compile(r"\b(?:FULL|BIG|LARGE|SMALL|HALF|AND|CTN|CARTON)\b")
 DATE = re.compile(r"\D{0,8}(?:0?[1-9]|[12]\d|3[01])[-./ ]{1,3}(?:0?[1-9]|1[0-2])[-./ ]{1,3}(?:20)?\d\d\W*")
 MODES = {"SEA": "SEA", "BYSEA": "SEA", "AIR": "AIR", "BYAIR": "AIR"}
 
@@ -308,7 +397,7 @@ MODES = {"SEA": "SEA", "BYSEA": "SEA", "AIR": "AIR", "BYAIR": "AIR"}
 def _mode(text: str) -> str:
     """SEA or AIR when a line below the table says only that."""
     word = re.sub(r"[^A-Z0-9]", "", text.upper()).translate(str.maketrans("8514", "SSIA"))
-    return MODES.get(re.sub(r"^SHIP(?:MODE)?", "", word), "")
+    return MODES.get(re.sub(r"^SHIP(?:MODE|MENT)?", "", word), "")
 
 
 @lru_cache(1 << 14)
@@ -341,15 +430,57 @@ def _label(text: str) -> tuple[str, int]:
     return best[1], best[2]
 
 
+def _like_a_style(value: str) -> bool:
+    """T10S54-ABC-ROSE-551 with some signs misread: letters and numbers in turn. Not a page number, box size, ship mode or order number."""
+    letters, digits = len(re.sub(r"[^A-WYZ]", "", value)), re.sub(r"\D", "", value)
+    return (letters >= 5 and 5 <= len(digits) <= 11 and not re.search(r"\d{6}|\d ?[X×*] ?\d|PAGE|\bPG?\b|(?<!\d)[1-9][05](?:\D{1,3}[1-9][05]){2}(?!\d)", value)
+            and len(re.findall(r"[A-Z]+[^A-Z]*\d+", value)) >= 2 and not re.search(r"\b(?:SEA|AIR|CARTONS?|CTNS?|PCS|PIECES|BOX(?:ES)?|TOTAL|ORDER|SHIP)\b", value))
+
+
+@lru_cache(4096)
+def parts(text: str) -> tuple[Span, ...]:
+    """"COLOUR : BLUE  AR NO : 100200" is two entries in one line. A new one starts at a label with what belongs behind it."""
+    t = text.upper()
+    cuts, start = [0], _label(t)[1]
+    for m in re.finditer(r"(?<=[ ,;/])[A-Z]", t):
+        a = m.start()
+        name, end = _label(t[a:])
+        behind = t[a + end:]
+        if a > start and (HARMLESS.match(t, a) or name and (
+                re.match(r"[ .]*[:=]", behind) or re.match({"order": r"[ .\-]*\d{4}", "article": r"[ .\-]*\d{4}", "box": r"[ .\-]*\d\d ?[X×*]",
+                                                           "ship": r"[ .\-]*(?:BY ?)?(?:SEA|AIR)\b"}.get(name, r"(?!)"), behind))):
+            cuts.append(a)
+            start = a + end
+    return tuple(zip(cuts, [*cuts[1:], len(text)]))
+
+
+def entries(line: Written) -> list[Written]:
+    """The entries of a header line, each as a line of its own."""
+    known = len(line.confidence) == len(line.text)
+    return [replace(line, text=line.text[a:b], confidence=line.confidence[a:b] if known else line.confidence) for a, b in parts(line.text)]
+
+
+def _boxes_in(value: str) -> list[tuple[int, int, int]] | None:
+    return box_sizes(BOX_WORDS.sub(" ", value).replace("O", "0").replace("I", "1"))
+
+
 def _header(lines: list[tuple[int, Written]], sheet: Sheet, head: dict[str, float]) -> None:
     seen: dict[str, list[tuple[str, float]]] = {}
     loose = []
-    for _, line in lines:
+    for line in (entry for _, whole in lines for entry in entries(whole)):
         name, at = _label(line.text)
         value = line.text[at:].upper().strip(" :.-=,/")
         sure = _sure(line, (at, len(line.text)))
+        if _columns(line.text):
+            continue
         if name:
             seen.setdefault(name, []).append((value, sure))
+        elif TWO_X.search(value) and _boxes_in(re.sub(r"^[^\d:]{0,14}[ :.\-=]*(?=\d)", "", value)):       # nothing else has two x between numbers
+            seen.setdefault("box", []).append((re.sub(r"^[^\d:]{0,14}[ :.\-=]*(?=\d)", "", value), sure))
+        elif _mode(line.text):
+            seen.setdefault("ship", []).append((_mode(line.text), sure))
+        elif STYLE_LIKE.fullmatch(value):
+            seen.setdefault("style", []).append((value, sure))
         elif m := re.search(r"(?<!\d)(\d{9})[ ./:,\-]*$", line.text):
             seen.setdefault("order", []).append((m[1], sure))
         elif (m := re.fullmatch(r"[A-Z]{0,2}[ .:\-]*(\d{6})", value)) and not BOX_LIKE.fullmatch(m[1]):       # only "No" before it
@@ -358,8 +489,15 @@ def _header(lines: list[tuple[int, Written]], sheet: Sheet, head: dict[str, floa
             loose.append((value, sure))
     # A colour without a label is common; anything else without a label might be a ship mode or an order that was not understood.
     if "colour" not in seen and len(loose) == 1 and ":" not in loose[0][0] and not re.search(r"\d", loose[0][0]) and (
-            loose[0][0] not in MODES and len(loose[0][0]) > 3):
+            len(loose[0][0]) > 3 or len(loose[0][0]) == 3 and min(distance(loose[0][0], mode) for mode in ("SEA", "AIR")) > 1):
         seen["colour"] = [loose.pop()]
+    # A line that looks like a style, whose label cannot be read. The style is only taken with a doubt: the ERP step compares it with the style of the
+    # order, so anything else stops the sheet there.
+    styles = [x for x in loose if _like_a_style(x[0])]
+    if "style" not in seen and len(styles) == 1:
+        loose.remove(styles[0])
+        seen["style"] = [(re.sub(r"^[^:]{2,10}:", "", styles[0][0]).strip(" .-"), styles[0][1])]
+        _doubt(sheet.doubts, HEAD["style"])
     # A line that was not understood is the article number or the colour with an unreadable label, when only those are missing. This is
     # only safe once the box size was read from another line: a box line taken for something else would mean the usual box in the ERP.
     unread = []
@@ -393,11 +531,14 @@ def _header(lines: list[tuple[int, Written]], sheet: Sheet, head: dict[str, floa
             word = re.sub(r"[^A-Z0-9]", "", value).replace("8", "S").replace("5", "S").replace("1", "I")
             clear &= word in MODES
             value = MODES.get(word, "")
-        elif name == "box":
-            boxes = box_sizes(value.replace("O", "0").replace("I", "1"))
-            clear &= bool(boxes)
-            value = box_text(boxes or [])
+        elif name == "box":                             # one line for each box, or both in one
+            boxes = [_boxes_in(v) for v, _ in found]
+            clear = all(boxes)
+            boxes = list(dict.fromkeys(b for some in boxes for b in some or ()))
+            clear &= len(boxes) <= 2
+            value, sure = box_text(boxes[:2]), min(s for _, s in found)
         else:
+            clear &= not re.search(r":|\d\D?\d\D?\d\D?\d", value)                 # something else stands behind the colour
             value = re.sub(r" ?- ?", "-", re.sub(r" +", " ", value))
         setattr(sheet, name, value)
         head[name] = sure
@@ -409,9 +550,8 @@ def _header(lines: list[tuple[int, Written]], sheet: Sheet, head: dict[str, floa
 
 
 def _total(text: str) -> int | None:
-    t = re.sub(r"^\W*(?:T[O0]TAL|TTL)|PCS\W*$|PIECES\W*$", "", text.upper().strip())
-    t = re.sub(r"[ .,:\-=/]+", "", t).replace("O", "0").replace("I", "1") if re.fullmatch(r"[ .:\-=/]*[\dOI](?:[ .,]?[\dOI])*[ .:\-=/]*", t) else ""
-    return int(t) if t.isdigit() and int(t) else None
+    kind, n = _counted(text)
+    return n if kind == "pieces" else None
 
 
 def _is_corrections(text: str) -> bool:
@@ -433,31 +573,30 @@ def parse(lines: list[Written]) -> Parsed:
     """All lines of a page in reading order."""
     out = Parsed(Sheet())
     sheet = out.sheet
-    # The line with the box sizes is as wide as a carton line. No carton line has two x between numbers.
-    lines = [replace(w, kind="header") if w.kind == "carton" and re.search(r"\d ?[X×*] ?\d+ ?[X×*] ?\d", w.text.upper()) else w for w in lines]
+    lines = settle(lines)
     _header([(i, w) for i, w in enumerate(lines) if w.kind == "header"], sheet, out.head)
     gross_first: list[bool | None] = []
     alone: list[bool] = []                              # single cartons: without their total?
     without: list[Row] = []
     totals: list[tuple[int | None, float]] = []
     corrected: dict[int, int] = {}                      # row -> line that replaced it
-    correcting = False
+    announced = False                                   # the word CORRECTIONS
+    counts: list[int | None] = []                       # the number of cartons, when the page says it
     below: list[tuple[str, float]] = []                 # ship modes
     for i, line in enumerate(lines):
-        if line.kind == "header":
+        if line.kind == "ship":
+            below.append((_mode(line.text), _sure(line, (0, len(line.text)))))
             continue
-        if mode := _mode(line.text):                    # written below the table
-            below.append((mode, _sure(line, (0, len(line.text)))))
-            continue
-        if _is_corrections(line.text):
-            correcting = True
-            continue
-        if line.kind == "note":
+        correcting = line.kind == "correction"
+        announced |= line.kind in ("word", "correction")
+        if line.kind == "count":
+            counts.append(_counted(line.text)[1])
+        if line.kind not in ("carton", "correction", "total"):
             continue
         if line.kind == "total" and (m := re.search(r"(?<=\d)[ .,:\-=/]+([A-Z0-9][A-Z0-9 .:]*)$", line.text.upper())) and _mode(m[1]):
             below.append((_mode(m[1]), _sure(line, m.span(1))))                         # "130 SEA" in one line
             line = Written(line.kind, line.text[:m.start()], line.confidence[:m.start()])
-        if line.kind == "total" and not (correcting and re.search(r"\d *[X×*N] *\d", line.text.upper())):
+        if line.kind == "total":
             totals.append((_total(line.text), _sure(line, (0, len(line.text)))))
             continue
         above = "" if correcting or not sheet.rows else sheet.rows[-1].size
@@ -492,8 +631,10 @@ def parse(lines: list[Written]) -> Parsed:
                 _doubt(sheet.rows[j].doubts, NAMES["size"])
         corrected[k] = i
         sheet.rows[k], out.sources[k], out.sure[k], gross_first[k] = row, i, sure, way.gross_first
-    if correcting and not corrected:
+    if announced and not corrected:
         _doubt(sheet.doubts, CORRECTIONS)
+    if sheet.rows and any(n != sheet.rows[-1].last for n in counts):
+        _doubt(sheet.doubts, NAMES["cartons"])
     if below:
         if len({mode for mode, _ in below} | ({sheet.ship} if sheet.ship else set())) > 1:
             _doubt(sheet.doubts, HEAD["ship"])          # the page says both
