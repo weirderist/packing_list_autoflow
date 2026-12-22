@@ -15,6 +15,7 @@ from ..sheet import Row, Sheet
 # What the maker is told: "The ... could not be read clearly".
 NAMES = {"first": "carton numbers", "last": "carton numbers", "size": "size", "cartons": "number of cartons", "pieces": "pieces",
          "total": "line total", "gross": "gross weight", "net": "net weight"}
+BOX_LIKE = re.compile(r"([1-9][05]){3}")         # 604040 can be 60x40x40 without its crosses
 HEAD = {"style": "style", "order": "order number", "article": "article number", "colour": "colour", "ship": "ship mode", "box": "box size"}
 LINE, LINES, TOTAL, HEADER, CORRECTIONS = "line", "carton lines", "page total", "heading", "corrections"
 
@@ -338,7 +339,7 @@ def _header(lines: list[tuple[int, Written]], sheet: Sheet, head: dict[str, floa
             seen.setdefault(name, []).append((value, sure))
         elif m := re.search(r"(?<!\d)(\d{9})[ ./:,\-]*$", line.text):
             seen.setdefault("order", []).append((m[1], sure))
-        elif m := re.fullmatch(r"[A-Z]{0,2}[ .:\-]*(\d{6})", value):       # only "No" before it
+        elif (m := re.fullmatch(r"[A-Z]{0,2}[ .:\-]*(\d{6})", value)) and not BOX_LIKE.fullmatch(m[1]):       # only "No" before it
             seen.setdefault("article", []).append((m[1], sure))
         elif len(re.sub(r"[^A-Z0-9]", "", line.text.upper())) > 1 and not HARMLESS.match(line.text.upper()) and not DATE.fullmatch(line.text):
             loose.append((value, sure))
@@ -346,6 +347,20 @@ def _header(lines: list[tuple[int, Written]], sheet: Sheet, head: dict[str, floa
     if "colour" not in seen and len(loose) == 1 and ":" not in loose[0][0] and not re.search(r"\d", loose[0][0]) and (
             loose[0][0] not in MODES and len(loose[0][0]) > 3):
         seen["colour"] = [loose.pop()]
+    # A line that was not understood is the article number or the colour with an unreadable label, when only those are missing. This is
+    # only safe once the box size was read from another line: a box line taken for something else would mean the usual box in the ERP.
+    unread = []
+    for value, _ in loose[:] if "box" in seen else []:
+        letters, digits = len(re.sub(r"[^A-Z]", "", value)), len(re.sub(r"\D", "", value))
+        if re.search(r"\d ?[X×*] ?\d|PAGE|\bPG?\b", value) or BOX_LIKE.search(re.sub(r"\D", "", value)) or value.rpartition(":")[2].strip() in MODES:
+            continue
+        name = "article" if 5 <= digits <= 7 and letters <= 6 else "colour" if digits <= 1 and letters > 3 else ""
+        if name and name not in seen and name not in unread:
+            unread.append(name)
+            loose = [x for x in loose if x[0] != value]
+            if name == "colour":
+                sheet.colour = value.rpartition(":")[2].strip()
+            _doubt(sheet.doubts, HEAD[name])
     if loose:
         _doubt(sheet.doubts, HEADER)
     for name, found in seen.items():

@@ -23,7 +23,7 @@ def as_form(record: dict) -> dict:
     rows = [{"first": str(r.first), "last": str(r.last), "size": r.size, "pieces": str(r.pieces or ""), "net": kg(r.net), "gross": kg(r.gross),
              "doubts": r.doubts, "unclear": every or bool(r.doubts), "seen": False, "line": i} for i, r in enumerate(sheet.rows)]
     return {k: getattr(sheet, k) for k in TOP} | {"total": "" if sheet.total is None else str(sheet.total), "rows": rows,
-                                                  "unclear": [d for d in sheet.doubts if d not in ABOUT_LINES], "seen": False,
+                                                  "unclear": [d for d in sheet.doubts if d not in ABOUT_LINES and d != "article number"], "seen": False,
                                                   "confirmed": record["confirmed"]}
 
 

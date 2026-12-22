@@ -110,3 +110,13 @@ def test_a_mistake_beside_a_line_that_was_not_read_is_still_told():
     sheet.rows[0].doubts.append("size")
     sheet.rows[-1].pieces += 1
     assert {p.code for p in check(sheet)} == {"unclear", "product"}
+
+
+def test_only_what_the_erp_settles_itself_may_be_unclear():
+    unclear = good(); unclear.doubts = ["style", "colour", "article number"]
+    assert check(unclear) == []
+    unclear.style = ""
+    assert "unclear" in codes(unclear)
+    for doubt in ("order number", "ship mode", "box size", "page total", "heading", "carton lines", "second reading", "corrections"):
+        sheet = good(); sheet.doubts = [doubt]
+        assert codes(sheet) == {"unclear"}, doubt

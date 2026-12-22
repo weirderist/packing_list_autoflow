@@ -319,3 +319,20 @@ def test_the_word_corrections_counts_on_the_left_below_the_table_too():
     texts = [("header", t) for t in HEADER] + [("carton", t) for t in CARTONS] + [("total", "130"), ("note", "CORRECTIONS"), ("carton", CARTONS[0])]
     out = parse([Written(kind, t, (0.9,) * len(t)) for kind, t in texts])
     assert out.sheet.doubts == [] and check(out.sheet) == [] and out.sources[0] == len(texts) - 1
+
+
+@pytest.mark.parametrize("line", ["RQX : 604040", "604040", "60 40 40", "RQX : 60X40X40", "RQX : 60.40.40", "NINV0-100204", "XHTP : AIR"])
+def test_a_box_line_with_an_unreadable_label_is_never_taken_for_the_article_number(line):
+    header = [FREE["style"], FREE["order"], FREE["ship"], "COLOUR : BLUE", line]
+    sheet = page(["1-4 - 36/38 - 4x30 = 120 = 9.400 - 8.400"], "120", header=header)
+    assert "heading" in sheet.doubts and sheet.article == "" and [p.code for p in check(sheet)] == ["unclear"]
+
+
+def test_an_unreadable_label_does_not_matter_for_the_article_number_and_the_colour_when_the_box_is_known():
+    rows = ["1-4 - 36/38 - 4x30 = 120 = 9.400 - 8.400"]
+    no_article = page(rows, "120", header=[FREE["style"], FREE["order"], FREE["ship"], "BOX : 40x30x40", "COLOUR : BLUE", "NINV0-7.01204"])
+    assert (no_article.doubts, no_article.article) == (["article number"], "") and check(no_article) == []
+    no_colour = page(rows, "120", header=[*FREE.values(), "BOX : 40x30x40", "COHONO:BLUE STRIPED"])
+    assert (no_colour.doubts, no_colour.colour) == (["colour"], "BLUE STRIPED") and check(no_colour) == []
+    for line in ("RQX : 60.40.20", "XHTP : AIR", "PAGE 2"):
+        assert [p.code for p in check(page(rows, "120", header=[*FREE.values(), "BOX : 40x30x40", line]))] == ["unclear"]

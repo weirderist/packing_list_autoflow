@@ -241,3 +241,18 @@ def test_rules_without_a_browser():
     heavy.rows[0].gross = 12500
     assert too_heavy(sheet()) == [] and "at most 12.000" in too_heavy(heavy)[0].text
     assert [str(v) for v in totals_for(sheet()).values()] == ["426", "116.7", "135.1", "19"]
+
+
+def test_unclear_letters_in_style_and_colour_are_settled_by_the_order_in_the_erp(erp, settings):
+    slips = copy.replace(sheet(), style="T10S54-A8C-RQSE-55", colour="BLVF", doubts=["style", "colour", "article number"])
+    other = copy.replace(slips, style="X99Y11-QQQ-WWWWW-111")
+    two_colours = copy.replace(of_colour("RED"), doubts=["colour"])
+    got = run(settings, other, two_colours, slips)
+    assert [g.state for g in got] == ["skipped", "skipped", "entered"], got
+    assert "style on the sheet" in got[0].reason and "RED, GREEN" in got[1].reason and "could not be read clearly" in got[1].reason
+    assert erp.save_requests == 1
+
+
+@pytest.mark.parametrize("doubt", ["order number", "ship mode", "box size", "page total", "heading", "carton lines"])
+def test_any_other_doubt_never_reaches_the_erp(erp, settings, doubt):
+    assert run(settings, copy.replace(sheet(), doubts=[doubt])).state == "skipped" and erp.save_requests == 0

@@ -395,6 +395,8 @@ class Session:
             if self._before:
                 raise SkipSheet(f"Order {sheet.order} is already in the ERP: {next(iter(self._before.values()))}")
         else:
+            if "colour" in sheet.doubts:
+                raise SkipSheet(f"This order has the colours {', '.join(colours)} in the ERP. The colour on the sheet could not be read clearly. Write it as the ERP has it")
             mine, wrong = our_colour(sheet, colours)
             if wrong:
                 raise SkipSheet(wrong)

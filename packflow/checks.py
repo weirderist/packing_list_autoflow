@@ -12,6 +12,9 @@ from .sheet import Problem, Row, Sheet
 BOXES = {1000: (40, 30, 40), 700: (40, 30, 20)}
 # Full carton and small carton. One kind of garment uses one pair, so a sheet never mixes them. The sizes of the second pair are only known from the sheet.
 PAIRS = ((1000, 700), (1200, 900))
+# Unclear letters here do not stop a sheet: the ERP step compares the style with the order's own style, asks for the colour when
+# the order has more than one, and the article number is typed nowhere.
+ERP_DECIDES = ("style", "colour", "article number")
 HEAVIEST = 12000       # grams per carton; the ERP refuses more and sets the weight to 0
 # Unusual, but it can be true: a person who has looked into the carton may say so. "paper": the paper contradicts itself on this line.
 # "colour": what only a look into the ERP can tell.
@@ -88,6 +91,8 @@ def check(sheet: Sheet) -> list[Problem]:
     add = lambda code, text, row=None: out.append(Problem(code, text, row))
 
     for what in sheet.doubts:
+        if what in ERP_DECIDES and (what != "style" or sheet.style):
+            continue
         add("unclear", f"The {what} could not be read clearly")
     if not (sheet.order.isdigit() and len(sheet.order) == 9):
         add("order", "The order number must have 9 digits")
