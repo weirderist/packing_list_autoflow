@@ -95,6 +95,16 @@ def same(got: Sheet, truth: Sheet) -> bool:
         [values(r) for r in got.rows] == [values(r) for r in truth.rows])
 
 
+def typed(sheet: Sheet) -> list[tuple]:
+    """What is typed into the ERP for each line. It works out the pieces of a line itself, so a line total that the writer got wrong does no harm."""
+    return [(r.first, r.last, r.size, r.cartons, r.pieces, r.gross, r.net) for r in sheet.rows]
+
+
+def verdict(run: dict) -> str:
+    accepted, right, entry = (*run["program"], False)[:3]
+    return "" if not accepted else "right" if right else "right in the ERP, line total mended" if entry else "WRONG"
+
+
 def real(scheme: str) -> None:
     labels, truth = load_labels(), load_truth()
     sums = {"now": Counter(), "decoder": Counter()}
@@ -445,7 +455,7 @@ def pages(seconds: float, seed: int, scheme: str) -> None:
         fits = not check(truth)
         a, b = new
         done = join(whole)
-        out.append(dict(kind=kind, program=(not check(done), same(done, truth)), lines=len(kinds) - 1, now=now and (not check(now), same(now, truth)), fits=fits, pages=[_numbers(p, truth) for p in new],
+        out.append(dict(kind=kind, program=(not check(done), same(done, truth), typed(done) == typed(truth) and done.total == truth.total), lines=len(kinds) - 1, now=now and (not check(now), same(now, truth)), fits=fits, pages=[_numbers(p, truth) for p in new],
                         agree=bool(a and b and a.rows == b.rows and a.total == b.total), mended=len(mended) == 2 and bool(mended[0] & mended[1])))
     KEEP.mkdir(exist_ok=True)
     (KEEP / f"run_{Path(scheme).name}_{seed}.pkl").write_bytes(pickle.dumps(out))
@@ -456,9 +466,9 @@ def _numbers(p, truth: Sheet) -> dict | None:
     if p is None:
         return None
     low = lambda *names: min(m[f] for m in p.margins for f in names)
-    strange = D.against_the_others(p.rows)                                  # as decode._need() has it
+    strange, box = D.against_the_others(p.rows), D.against_its_box(p.rows)  # as decode._need() has it
     return dict(line=max(p.costs), page=sum(p.costs), margin=min(p.total_margin, low("first", "last", "cartons", "pieces", "total")), bare=len(p.bare),
-                weight=min(min(m["gross"], m["net"]) - t ** 2 / 2 for m, t in zip(p.margins, strange)), size=low("size"), odd=D.uneven(p.rows), checked=not check(Sheet(order="990000001", total=p.total, rows=p.rows)),
+                weight=min(min(m["gross"], m["net"]) - t ** 2 / 2 - b for m, t, b in zip(p.margins, strange, box)), size=low("size"), odd=D.uneven(p.rows), checked=not check(Sheet(order="990000001", total=p.total, rows=p.rows)),
                 right=same(Sheet(order=truth.order, article=truth.article, total=p.total, rows=p.rows), truth))
 
 
@@ -469,8 +479,9 @@ def curve(scheme: str) -> None:
     print(len(runs), "pages,", len(good), "of them without a slip | now:",
           sum(r["now"] == (True, True) for r in runs), "right", sum(r["now"] == (True, False) for r in runs), "WRONG of", sum(r["now"] is not None for r in runs))
     if all("program" in r for r in runs):
-        said = Counter((r["kind"], "right" if r["program"][1] else "WRONG") for r in runs if r["program"][0])
-        print("the program, from the tables to the last check:", sum(n for (_, w), n in said.items() if w == "right"), "right", sum(n for (_, w), n in said.items() if w == "WRONG"), "WRONG",
+        said = Counter((r["kind"], verdict(r)) for r in runs if r["program"][0])
+        mended = sum(n for (_, w), n in said.items() if "mended" in w)
+        print("the program, from the tables to the last check:", sum(n for (_, w), n in said.items() if w == "right"), "right", sum(n for (_, w), n in said.items() if w == "WRONG"), "WRONG", mended, "right in the ERP with a line total mended",
               dict(said), "| pages of each kind", dict(Counter(r["kind"] for r in runs)))
     through = [r for r in runs if r["agree"] and not r.get("mended") and all(p and p["checked"] for p in r["pages"])]
     even = lambda r: not any(v for p in r["pages"] for v in p["odd"].values())

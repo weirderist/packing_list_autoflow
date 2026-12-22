@@ -677,10 +677,10 @@ def decode_page(lines: Sequence[Written], tables: Sequence[np.ndarray], limits: 
     for line, prob in zip(lines, tables):
         if line.kind == "count" and numbers(prob, "cartons")[0].get(page.rows[-1].last, math.inf) > limits.line:
             _doubt(sheet.doubts, NAMES["cartons"])
-    odd, strange = uneven(page.rows), against_the_others(page.rows)
+    odd, strange, box = uneven(page.rows), against_the_others(page.rows), against_its_box(page.rows)
     for i, (row, margins) in enumerate(zip(page.rows, page.margins)):
         for f, margin in margins.items():
-            if margin < _need(f, limits, i in page.bare, strange[i]) or i in odd.get(f, ()):
+            if margin < _need(f, limits, i in page.bare, strange[i], box[i]) or i in odd.get(f, ()):
                 _doubt(row.doubts, NAMES[f])
     out.mended, out.mended_total = _mended(page, table, plain, lines), page.costs[-1] > MENDED and plain.sheet.total != page.total
     _size_changed(page.rows, table, meanings)
@@ -771,11 +771,11 @@ def _same_size_same_doubt(rows: list[Row]) -> None:
             _doubt(row.doubts, NAMES["size"])
 
 
-def _need(name: str, limits: Limits, bare: bool = False, strange: float = 0.0) -> float:
-    """`bare`: without a line total only the page total stands behind the pieces. `strange`: the less a weight fits the other lines, the clearer its
-    ink has to be (the two chances multiply, so their nats add up)."""
+def _need(name: str, limits: Limits, bare: bool = False, strange: float = 0.0, box: float = 0.0) -> float:
+    """`bare`: without a line total only the page total stands behind the pieces. `strange`, `box`: the less a weight fits the other lines, or its
+    carton, the clearer its ink has to be (the chances multiply, so their nats add up)."""
     if name in ("gross", "net"):
-        return limits.weight + strange ** 2 / 2
+        return limits.weight + strange ** 2 / 2 + box
     return limits.size if name == "size" else limits.weight if bare and name in ("pieces", "total") else limits.margin
 
 
@@ -828,6 +828,21 @@ def against_the_others(rows: list[Row]) -> list[float]:
         cov = np.linalg.inv(w.T @ w + known)
         fit = cov @ (w.T @ (net[others] / spread[others]) + known @ before)
         out[i] = abs(float(net[i] - m[i] @ fit)) / math.sqrt(spread[i] ** 2 + float(m[i] @ cov @ m[i]))
+    return out
+
+
+HEAVY, BLUR, RARE = 5150, 200, 0.004      # net weight where the full carton takes over from the small one, how sharply, and how often anything happens
+
+
+def against_its_box(rows: list[Row]) -> list[float]:
+    """How unlikely each carton is for its net weight, in nats. Gross 7.4 read as 7.1 turns a full carton into a small one, and every sum still fits:
+    then only the weight itself tells. From 904 lines of the 74 real sheets that use both cartons; 3 of them are beyond 2 nats, none beyond 3."""
+    small = [r.gross - r.net in {box for _, box in PAIRS} for r in rows]
+    out = []
+    for r, is_small in zip(rows, small):
+        chance = 1 / (1 + math.exp(min(50.0, max(-50.0, (r.net - HEAVY) / BLUR))))
+        chance = min(1 - RARE, max(RARE, chance))
+        out.append(-math.log(chance) if is_small else -math.log(1 - chance) if any(small) else 0.0)         # some makers use the full carton only
     return out
 
 

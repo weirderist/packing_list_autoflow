@@ -283,6 +283,16 @@ def test_a_weight_is_compared_with_all_other_lines():
     assert D.against_the_others(rows_of(WEIGHTS[:2])) == [0, 0] and D.against_the_others([]) == []
 
 
+def test_the_carton_must_suit_its_weight():
+    row = lambda net, box: D.Row(1, 1, "40", 1, 20, 20, net + box, net)
+    usual = [row(3100, 700), row(9300, 1000), row(4600, 700), row(5700, 1000)]
+    assert max(D.against_its_box(usual)) < 0.2
+    small, full = D.against_its_box([*usual, row(6400, 700), row(3000, 1000)])[-2:]         # 7.4 read as 7.1, 3.7 read as 4.0
+    assert small > 5 and full > 5
+    assert 0.5 < D.against_its_box([*usual, row(5150, 700)])[-1] < 1                        # in between nobody knows: only the ink
+    assert D.against_its_box([row(3000, 1000), row(9000, 1000)]) == [0, 0] and D.against_its_box([]) == []      # some makers use the full carton only
+
+
 def test_a_strange_weight_needs_clearer_ink():
-    assert D._need("net", D.LIMITS) == D.LIMITS.weight and D._need("net", D.LIMITS, strange=2.0) == D.LIMITS.weight + 2
+    assert D._need("net", D.LIMITS) == D.LIMITS.weight and D._need("net", D.LIMITS, strange=2.0) == D.LIMITS.weight + 2 and D._need("gross", D.LIMITS, box=1.5) == D.LIMITS.weight + 1.5
     assert D._need("pieces", D.LIMITS, strange=2.0) == D.LIMITS.margin and D._need("size", D.LIMITS, strange=2.0) == D.LIMITS.size
