@@ -138,11 +138,17 @@ def test_a_bad_line_is_tried_again(erp, settings):
     assert erp.failures == 0 and erp.save_requests == 1
 
 
-def test_the_first_login_takes_over_and_signs_out_at_the_end(erp, settings):
-    """The ERP remembers a login whose window was only closed, and asks "User Already LogIn ... Relogin?"."""
+def test_a_login_that_someone_else_uses_is_never_taken_over(erp, settings):
+    """The ERP lets one person in per login and asks "User Already LogIn ... Relogin?". Saying yes would throw out a colleague at work."""
     erp.in_use = True
+    with pytest.raises(StopBatch, match="someone else is using the same credentials"):
+        run(settings, sheet())
+    assert erp.in_use and erp.logouts == 0 and erp.login_tries == 1
+
+
+def test_the_program_signs_out_at_the_end(erp, settings):
     assert run(settings, sheet()).state == "entered"
-    assert erp.logouts == 1 and not erp.in_use
+    assert erp.logouts == 1 and not erp.sessions
 
 
 def test_a_person_who_signs_in_during_the_batch_is_not_thrown_out(erp, settings):
@@ -150,7 +156,7 @@ def test_a_person_who_signs_in_during_the_batch_is_not_thrown_out(erp, settings)
         assert s.enter(sheet()).state == "entered"
         erp.sessions.clear()
         erp.in_use = True
-        with pytest.raises(StopBatch, match="Somebody else is using"):
+        with pytest.raises(StopBatch, match="someone else is using"):
             s.enter(copy.replace(sheet(), order="123457100", style="T50S15-ABC-LOTUS-51"))
         assert erp.in_use and erp.save_requests == 1
 

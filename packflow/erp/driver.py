@@ -29,6 +29,8 @@ FOUND = ["Ref No", "Job No", "Balance"]
 VIEWPORT = {"width": 1500, "height": 850}
 GRID = ["CTN From", "CTN To", "Size", "PCS/CTN", "NO CTN"]
 IN_USE = re.compile(r"already\s+log", re.I)            # "User Already LogIn - ..., Do you want to Relogin ?"
+IN_USE_TEXT = ("Failed to log in: someone else is using the same credentials. If nobody is, sign in to the ERP yourself once, log out there, "
+               "and try again")
 CHANGES = re.compile(r"/(Save|Update|Delete)JobPackingList\b", re.I)      # requests that change something in the ERP
 
 
@@ -76,11 +78,13 @@ class Session:
         self.messages: list[str] = []
         self.logins = 0
         self._in_use = False                     # the ERP says that this login is open somewhere else
+        self._inside = False                     # we are signed in, so we must sign out
         self._sheet: Sheet | None = None
         self._job = ""
         self._may_save = self._sent = False      # the gate is open for one save; a save went through
         self._stopped = ""                       # why the gate held a save back
         self._reply = None                       # the ERP's answer to the save
+        self.answer = "", ""                     # its status and message
         self.frame = None        # where we work: the page itself, or the frame inside it that shows one entry
 
     # --- opening and closing -------------------------------------------------------------------------------------
@@ -102,7 +106,7 @@ class Session:
 
     def __exit__(self, *exc) -> None:
         try:
-            if self.page.url.startswith(self.origin):      # else the ERP says "already logged in" the next time, to the person too
+            if self._inside:                       # else the ERP says "already logged in" the next time, to the person too
                 self.page.goto(self.origin + "/Login/Logout", wait_until="commit", timeout=10_000)
         except BrowserError:
             pass
@@ -114,11 +118,8 @@ class Session:
 
     def _on_message(self, box) -> None:
         if IN_USE.search(box.message):
-            # One login works in one place at a time, and a window that was only closed still counts. So the first login of a batch
-            # takes over. A later one does not: then a person has signed in meanwhile, and the batch waits for them.
-            self._in_use = not (box.type == "confirm" and self.logins == 1)
-            box.dismiss() if self._in_use and box.type == "confirm" else box.accept()
-            return
+            self._in_use = True                    # never "Relogin": it would throw out the person who is working there
+            return box.dismiss() if box.type == "confirm" else box.accept()
         self.messages.append(box.message)
         box.accept() if box.type in ("alert", "beforeunload") else box.dismiss()
 
@@ -245,7 +246,7 @@ class Session:
 
     def _login(self) -> None:
         self.logins += 1
-        self._in_use = False
+        self._in_use = self._inside = False
         if self.logins > 4:
             raise StopBatch("The ERP keeps signing out. Is this login open on another PC?")
         if not (self.s.user and self.s.password):
@@ -267,14 +268,16 @@ class Session:
             self._wait(lambda: self._in_use or "/login" not in self.page.url.lower() and not self._password_box().count(), "the start page")
         except SkipSheet:
             raise StopBatch("The ERP did not accept the user name or password. Check them in Settings") from None
+        self._inside = not self._in_use
         if self._in_use:
-            raise StopBatch("Somebody else is using this ERP login now. Sign out there, then press Resume")
+            raise StopBatch(IN_USE_TEXT)
 
     def _open_list(self) -> None:
         for _ in range(2):
             self._open(self.origin + LIST_PATH)
             try:
                 if self._wait(lambda: "list" if self._find("button", "ADD NEW") else "login" if self._password_box().count() else None, "the list") == "list":
+                    self._inside = True
                     return
             except SkipSheet:
                 pass                               # signed out in a way we do not know: sign in again
@@ -464,7 +467,7 @@ class Session:
         said = self._said()
         if not self._sent:
             return Outcome("skipped", self._stopped or (f'The ERP did not save it and said: "{said}"' if said else "SAVE did not react. Nothing was saved"))
-        status, message = self._answer()
+        status, message = self.answer = self._answer()      # now: it is gone when the page changes
         try:
             self._wait(self._said, "the ERP's message", 5)      # by then the page has also written its own log of the entry
         except (SkipSheet, BrowserError):

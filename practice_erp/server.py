@@ -96,9 +96,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/Login/SupplierLogin":
             return self.send((PAGES / "login.html").read_text(encoding="utf-8").replace("{{KIND}}", "supplier"))
         if path == "/Login/Logout":
+            self.server.logouts += self.signed_in()
             self.server.sessions.clear()
-            self.server.in_use = False
-            self.server.logouts += 1
             return self.go("/Login/LoginIndex")
         if not self.signed_in():
             return self.go("/Login/LoginIndex")
@@ -128,7 +127,9 @@ class Handler(BaseHTTPRequestHandler):
             if form.get("password", [""])[0] != self.server.password:
                 return self.send((PAGES / "login.html").read_text(encoding="utf-8").replace("{{KIND}}", form.get("kind", ["master"])[0])
                                  .replace("<!--error-->", "<p class=error>Invalid user name or password</p>"))
-            if self.server.in_use and "relogin" not in form:
+            if "relogin" in form:                        # the program must never get here: it throws out a person
+                self.server.in_use = False
+            if self.server.in_use:
                 again = """<script>if (confirm("User Already LogIn - 203.0.113.5, Do you want to Relogin ?")) {
                     const f = document.querySelector("form"), i = (name, value) => Object.assign(document.createElement("input"), {type: "hidden", name, value});
                     f.append(i("relogin", "1"), i("password", PASS)); f.submit() } else alert("User Already LogIn-203.0.113.5")</script>"""

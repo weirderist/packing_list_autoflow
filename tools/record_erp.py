@@ -22,7 +22,7 @@ from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import Page, sync_playwright
 
 from packflow.erp import ErpSettings, Session, StopBatch
-from packflow.erp.driver import IN_USE, LIST, TOOLS, VIEWPORT, SkipSheet
+from packflow.erp.driver import IN_USE, IN_USE_TEXT, LIST, TOOLS, VIEWPORT, SkipSheet
 from packflow.sheet import Sheet
 from tools import truth
 
@@ -90,7 +90,10 @@ class Recorder:
 
     def message(self, box) -> None:
         self.note(f"message  {box.type}: {box.message!r}")
-        if IN_USE.search(box.message):             # the owner is signing in and wants to get in
+        if IN_USE.search(box.message):             # saying yes would throw out a colleague at work
+            if box.type == "confirm":
+                print(f"{IN_USE_TEXT}.")
+                return box.dismiss()
             return box.accept()
         self.messages.append(box.message)
         box.accept() if box.type in ("alert", "beforeunload") else box.dismiss()
