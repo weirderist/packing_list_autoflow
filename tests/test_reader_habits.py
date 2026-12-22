@@ -184,6 +184,24 @@ def test_one_missing_line_total_is_a_lost_number():
     assert check(read(rows=rows))
 
 
+def test_the_size_before_the_carton_numbers():
+    """One of the 81 real sheets is written like this from the first line to the last."""
+    rows = ["36/38 - 1 - 3 - 3x15 = 45 = 7.700 8.700", '" 4 - 1x13 = 13 = 6.700 7.700', "40/42 5-12 8x15 = 120 = 8.200 9.200", '" - 13 1x12 = 12 = 6.600 - 7.600', "44/46 14 TO 22-9x14=126=8.000-9.000"]
+    sheet = read(rows=rows, below=[("total", "TOTAL = 316")])
+    assert check(sheet) == [] and [(r.first, r.last, r.size) for r in sheet.rows] == [(1, 3, "36/38"), (4, 4, "36/38"), (5, 12, "40/42"), (13, 13, "40/42"), (14, 22, "44/46")]
+
+
+def test_one_line_with_the_size_first_among_others_is_not_trusted():
+    """Carton 36 of size 38, or size 36 in carton 38? One hand writes one order."""
+    assert check(read(rows=[ROWS[0], "36/38 - 5 - 1x12 = 12 = 4.100 - 3.400", *ROWS[2:]]))
+
+
+def test_a_mark_in_the_margin_before_the_carton_number():
+    for mark in ("3 ", "x", "7"):
+        sheet = read(rows=[*ROWS[:2], mark + ROWS[2], *ROWS[3:]])
+        assert [(r.first, r.last) for r in sheet.rows] == [(1, 4), (5, 5), (6, 10), (11, 11), (12, 14), (15, 15)] and check(sheet) == [], mark
+
+
 def test_units_beside_the_numbers():
     rows = [re.sub(r"(\d\.\d00)", r"\1 KG", t) for t in ROWS]
     assert check(read(rows=rows)) == [] and check(read(rows=[t.replace(" = ", " PCS = ", 1) for t in ROWS])) == []

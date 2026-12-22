@@ -218,8 +218,8 @@ HABITS = {
     "a line again without a word": _then(_correction("")),
     "correction for the wrong carton": _then(_wrong_carton),
 }
-# Something is really missing, or nobody can know what counts. The two layouts are on none of the 81 real sheets.
-MAY_ASK = {"no page total", "a line again without a word", "correction for the wrong carton", "size first", "no count for one carton"}
+# Something is really missing, or nobody can know what counts. "1x" left out: on none of the 81 real sheets.
+MAY_ASK = {"no page total", "a line again without a word", "correction for the wrong carton", "no count for one carton"}
 
 
 def _split_box(paper: Paper) -> None:

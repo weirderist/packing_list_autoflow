@@ -427,7 +427,7 @@ def pages(seconds: float, seed: int, scheme: str) -> None:
     while time.time() < end:
         both, kinds, truth, kind = page(rng, patterns, signs)
         truth.order, truth.article = "990000001", "100200"
-        old, new, whole = [], [], []
+        old, new, whole, mended = [], [], [], []
         for who, (_, _, best) in READERS.items():
             lines = settle(HEAD + [Written(k, _reads(p), ()) for k, p in zip(kinds, both[who])])
             if len(out) % 8 == 0:                                           # the present way, only now and then: it takes longer than the decoder
@@ -437,12 +437,16 @@ def pages(seconds: float, seed: int, scheme: str) -> None:
             spent += time.perf_counter() - start
             found = D.explain(lines, HEAD_TABLES + both[who], WIDEST)
             new.append(found and found[0])
+            if found:                                                       # what join() asks about when both readers do it
+                plain = parse(lines)
+                mended.append({(k, f) for k, names in enumerate(D._mended(*found, plain, lines)) for f in names}
+                              | ({"total"} if found[0].costs[-1] > D.MENDED and plain.sheet.total != found[0].total else set()))
         now = join(old) if old else None
         fits = not check(truth)
         a, b = new
         done = join(whole)
         out.append(dict(kind=kind, program=(not check(done), same(done, truth)), lines=len(kinds) - 1, now=now and (not check(now), same(now, truth)), fits=fits, pages=[_numbers(p, truth) for p in new],
-                        agree=bool(a and b and a.rows == b.rows and a.total == b.total)))
+                        agree=bool(a and b and a.rows == b.rows and a.total == b.total), mended=len(mended) == 2 and bool(mended[0] & mended[1])))
     KEEP.mkdir(exist_ok=True)
     (KEEP / f"run_{Path(scheme).name}_{seed}.pkl").write_bytes(pickle.dumps(out))
     print(len(out), "pages,", f"{spent / 2 / len(out):.2f} s for one reader's page")
@@ -452,8 +456,9 @@ def _numbers(p, truth: Sheet) -> dict | None:
     if p is None:
         return None
     low = lambda *names: min(m[f] for m in p.margins for f in names)
+    strange = D.against_the_others(p.rows)                                  # as decode._need() has it
     return dict(line=max(p.costs), page=sum(p.costs), margin=min(p.total_margin, low("first", "last", "cartons", "pieces", "total")), bare=len(p.bare),
-                weight=low("gross", "net"), size=low("size"), odd=D.uneven(p.rows), checked=not check(Sheet(order="990000001", total=p.total, rows=p.rows)),
+                weight=min(min(m["gross"], m["net"]) - t ** 2 / 2 for m, t in zip(p.margins, strange)), size=low("size"), odd=D.uneven(p.rows), checked=not check(Sheet(order="990000001", total=p.total, rows=p.rows)),
                 right=same(Sheet(order=truth.order, article=truth.article, total=p.total, rows=p.rows), truth))
 
 
@@ -467,7 +472,7 @@ def curve(scheme: str) -> None:
         said = Counter((r["kind"], "right" if r["program"][1] else "WRONG") for r in runs if r["program"][0])
         print("the program, from the tables to the last check:", sum(n for (_, w), n in said.items() if w == "right"), "right", sum(n for (_, w), n in said.items() if w == "WRONG"), "WRONG",
               dict(said), "| pages of each kind", dict(Counter(r["kind"] for r in runs)))
-    through = [r for r in runs if r["agree"] and all(p and p["checked"] for p in r["pages"])]
+    through = [r for r in runs if r["agree"] and not r.get("mended") and all(p and p["checked"] for p in r["pages"])]
     even = lambda r: not any(v for p in r["pages"] for v in p["odd"].values())
     print("both readers the same page, no limits:", sum(r["pages"][0]["right"] for r in through), "right", sum(not r["pages"][0]["right"] for r in through), "WRONG;",
           "of the wrong ones uneven:", sum(not r["pages"][0]["right"] and not even(r) for r in through))

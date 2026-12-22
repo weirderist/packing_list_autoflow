@@ -19,8 +19,8 @@ import numpy as np
 
 from ..checks import CONFIRM, PAIRS, size_numbers, check
 from ..sheet import Row, Sheet
-from .parse import (CORRECTIONS, FIELDS, HEAD, HEADER, LINE, NAMES, TOTAL, Parsed, Written, _before, _cartons, _corrects, _counted, _doubt, _label, _mode, _plain, _weights,
-                    entries, parse, parts, settle, spare)
+from .parse import (CORRECTIONS, FIELDS, HEAD, HEADER, LINE, NAMES, TOTAL, Parsed, Written, _before, _cartons, _corrects, _counted, _doubt, _label, _mode, _plain, _size, _weights,
+                    entries, parse, parse_line, parts, settle, spare)
 from .recognise import ALPHABET
 
 
@@ -38,6 +38,7 @@ class Limits:
 LIMITS = Limits()
 DEPTH = 9.0                     # texts dearer than this are not looked at
 WIDTH = 120                     # texts kept at each step
+STRAY = 2.5                     # the price of leaving out one sign at the start of a line; the numbers of the other cartons prove the rest
 EDGES = 6000                    # a line that can go on in more ways than this is not a reading but a guess
 DITTO = "DITTO"
 SAME = {"=": "-", "X": "x", "O": "0", "I": "1"}         # signs that parse.py treats alike: their probabilities belong together
@@ -174,21 +175,24 @@ class Choice:
     gross_first: bool
     cost: float
     bare: bool = False          # no line total is written: "1x12 = 4.100 - 3.400"
+    size_first: bool = False    # "36/38 - 1-4 - 4x30": one of 81 real sheets is written so
+    stray: bool = False         # a sign before the carton number was left out
 
     @property
     def kind(self) -> tuple:
-        """What stays the same on the whole page: which weight comes first, the pair of boxes, and whether single cartons and ranges have their totals."""
+        """What stays the same on the whole page: which weight comes first, whether the size comes first, the pair of boxes, and whether single cartons
+        and ranges have their totals."""
         habit = (self.bare, None) if self.values[3] == 1 else (None, self.bare)
-        return self.gross_first, next(pair for pair in PAIRS if self.values[6] - self.values[7] in pair), *habit
+        return self.gross_first, self.size_first, next(pair for pair in PAIRS if self.values[6] - self.values[7] in pair), *habit
 
 
 def _together(page: tuple | None, line: tuple) -> tuple | None:
     """The kind of a page with one more line, or None when the line does not go with it."""
     if page is None:
         return line
-    if page[:2] != line[:2] or any(a is not None and b is not None and a != b for a, b in zip(page[2:], line[2:])):
+    if page[:3] != line[:3] or any(a is not None and b is not None and a != b for a, b in zip(page[3:], line[3:])):
         return None
-    return *page[:2], *(b if a is None else a for a, b in zip(page[2:], line[2:]))
+    return *page[:3], *(b if a is None else a for a, b in zip(page[3:], line[3:]))
 
 
 # The four parts of a line: carton numbers | size and count | x | pieces and total | weights. parse.py reads each; the rest is filled in for it.
@@ -203,6 +207,24 @@ def _numbers(text: str) -> tuple:
 def _size_count(text: str) -> tuple:
     t = "1" + _plain(text.rstrip("-"))                      # "3 x 20": the gap before the x
     return tuple({(v["size"], v["cartons"]) for v, _, at in _before(t, len(t), DITTO, None) if at["size"][0] == 1 and v["cartons"] > 0})
+
+
+@lru_cache(4096)
+def _size_alone(text: str) -> tuple:
+    t = _plain(text)
+    found = _size(t, 0, len(t), DITTO)
+    return (found[0],) if found else ()
+
+
+@lru_cache(4096)
+def _numbers_count(text: str) -> tuple:
+    """"5-12-8" is cartons 5 to 12, 8 of them; "13-1" is carton 13. The count may touch the number before it."""
+    groups = re.split(r"[ ~,.:]+", _plain(text.replace("-", " ")).strip(" ~,.:"))
+    if not 2 <= len(groups) <= 3 or not all(g.isdigit() for g in groups):
+        return ()
+    ways = [groups] if len(groups) == 3 else [[groups[0], groups[0], groups[1]], *([groups[0], groups[1][:k], groups[1][k:]] for k in range(1, len(groups[1])))]
+    ways = [tuple(map(int, w)) for w in ways]
+    return tuple({(a, b, n) for a, b, n in ways if a >= 1 and b - a + 1 == n})
 
 
 @lru_cache(1 << 14)
@@ -282,14 +304,26 @@ def choices(prob: np.ndarray) -> tuple[list[Choice], float]:
         q[a:b, X] = 0
         before, full = _pieces(q[:t], CARTON)
         after, full2 = _pieces(q[t + 1:], CARTON)
-        lefts, full3 = _parted(before, _numbers, _size_count)
         counted: dict[tuple, float] = {}
-        for numbers_, sizes in lefts:
-            for (first, last), cost in numbers_.items():
-                for (size, count), cost2 in sizes.items():
-                    if last - first + 1 == count and price + cost + cost2 <= DEPTH:
-                        key = first, last, size, count
-                        counted[key] = min(counted.get(key, math.inf), price + cost + cost2)
+        full3 = DEPTH
+        # A mark in the margin is often read as one more sign before the carton number.
+        stray = len(before) > 2 and all(len(text) <= 1 for text in before[0])
+        for pieces_, extra in [(before, price)] + [(before[1:], price + STRAY)] * stray:
+            lefts, full5 = _parted(pieces_, _numbers, _size_count)
+            for numbers_, sizes in lefts:
+                for (first, last), cost in numbers_.items():
+                    for (size, count), cost2 in sizes.items():
+                        if last - first + 1 == count and extra + cost + cost2 <= DEPTH:
+                            key = first, last, size, count, False, extra > price
+                            counted[key] = min(counted.get(key, math.inf), extra + cost + cost2)
+            lefts, full6 = _parted(pieces_, _size_alone, _numbers_count)
+            for sizes, numbers_ in lefts:
+                for size, cost in sizes.items():
+                    for (first, last, count), cost2 in numbers_.items():
+                        if extra + cost + cost2 <= DEPTH:
+                            key = first, last, size, count, True, extra > price
+                            counted[key] = min(counted.get(key, math.inf), extra + cost + cost2)
+            full3 = min(full3, full5, full6)
         if not counted:
             continue
         whole = min(whole, full, full2, full3)
@@ -301,9 +335,9 @@ def choices(prob: np.ndarray) -> tuple[list[Choice], float]:
                     for (gross, net, gross_first), cost2 in weights.items():
                         for key, cost3 in counted.items():
                             if key[3] == count and cost + cost2 + cost3 <= DEPTH:
-                                way = *key, pieces, total, gross, net, gross_first, bare
+                                way = *key[:4], pieces, total, gross, net, gross_first, bare, *key[4:]
                                 found[way] = min(found.get(way, math.inf), cost + cost2 + cost3)
-    return [Choice(way[:-2], way[-2], max(0.0, cost), way[-1]) for way, cost in found.items()], whole
+    return [Choice(way[:8], way[8], max(0.0, cost), *way[9:]) for way, cost in found.items()], whole
 
 
 def numbers(prob: np.ndarray, what: str = "pieces") -> tuple[dict[int, float], float]:
@@ -535,17 +569,23 @@ def _best(choice: tuple[list[Choice], float]) -> Choice | None:
     return min(choice[0], key=lambda c: c.cost, default=None)
 
 
+def _corrected(choice: tuple[list[Choice], float]) -> tuple[list[Choice], float]:
+    """What a correction can mean. Nothing proves its carton number, so no sign before it may be left out."""
+    return [c for c in choice[0] if not c.stray], choice[1]
+
+
 def _in_place(at: list[int], new: Sequence[int], meanings: dict, limits: Limits) -> Table | None:
     """`new` lines take the places of the lines with the same carton numbers. None when that is not certain."""
     rows, replaced = list(at), {}
     here = [b and b.values[:2] for b in (_best(meanings[old]) for old in at)]
     for i in new:
-        best = _best(meanings[i])
+        ways = _corrected(meanings[i])
+        best = _best(ways)
         if best is None or best.values[2] == DITTO:
             return None
         cartons = best.values[:2]
         # No sum says which line a correction belongs to: its carton numbers must be clear by themselves.
-        if min([meanings[i][1]] + [c.cost for c in meanings[i][0] if c.values[:2] != cartons]) - best.cost < limits.order:
+        if min([ways[1]] + [c.cost for c in ways[0] if c.values[:2] != cartons]) - best.cost < limits.order:
             return None
         same = [k for k, c in enumerate(here) if c == cartons]
         if not same:                                                    # the old line is crossed out: its place is beside its neighbours
@@ -572,7 +612,7 @@ def _table(lines: Sequence[Written], meanings: dict, limits: Limits) -> Table | 
 
 
 def _fits(table: Table, lines: Sequence[Written], tables: Sequence[np.ndarray], meanings: dict, limits: Limits) -> Page | None:
-    found = [meanings[i] if row not in table.replaced else ([c for c in meanings[i][0] if c.values[2] != DITTO], meanings[i][1]) for row, i in enumerate(table.at)]
+    found = [meanings[i] if row not in table.replaced else ([c for c in _corrected(meanings[i])[0] if c.values[2] != DITTO], meanings[i][1]) for row, i in enumerate(table.at)]
     if any(not ways for ways, _ in found):
         return None
     totals, whole = None, DEPTH
@@ -604,7 +644,13 @@ def explain(lines: Sequence[Written], tables: Sequence[np.ndarray], limits: Limi
 
 
 def _meanings(lines: Sequence[Written], tables: Sequence[np.ndarray]) -> dict[int, tuple[list[Choice], float]]:
-    return {i: choices(prob) for i, (line, prob) in enumerate(zip(lines, tables, strict=True)) if line.kind in ("carton", "correction")}
+    found = {i: choices(prob) for i, (line, prob) in enumerate(zip(lines, tables, strict=True)) if line.kind in ("carton", "correction")}
+    # "13 - 38 - 1x12" is carton 13 of size 38, or size 13 in carton 38. One hand writes one order, and the whole page shows which.
+    price = {way: sum(min((c.cost for c in ways if c.size_first == way), default=DEPTH) for ways, _ in found.values()) for way in (False, True)}
+    if abs(price[False] - price[True]) > DEPTH:
+        order = price[True] < price[False]
+        found = {i: ([c for c in ways if c.size_first == order], full) for i, (ways, full) in found.items()}
+    return found
 
 
 def decode_page(lines: Sequence[Written], tables: Sequence[np.ndarray], limits: Limits = LIMITS) -> Parsed:
@@ -636,7 +682,7 @@ def decode_page(lines: Sequence[Written], tables: Sequence[np.ndarray], limits: 
         for f, margin in margins.items():
             if margin < _need(f, limits, i in page.bare, strange[i]) or i in odd.get(f, ()):
                 _doubt(row.doubts, NAMES[f])
-    out.mended, out.mended_total = _mended(page, table, plain), page.costs[-1] > MENDED and plain.sheet.total != page.total
+    out.mended, out.mended_total = _mended(page, table, plain, lines), page.costs[-1] > MENDED and plain.sheet.total != page.total
     _size_changed(page.rows, table, meanings)
     _same_size_same_doubt(page.rows)
     return out
@@ -645,15 +691,19 @@ def decode_page(lines: Sequence[Written], tables: Sequence[np.ndarray], limits: 
 MENDED = 0.3                    # a line that costs more was changed to fit
 
 
-def _mended(page: Page, table: Table, plain: Parsed) -> list[set[str]]:
+def _mended(page: Page, table: Table, plain: Parsed, lines: Sequence[Written]) -> list[set[str]]:
     """The fields of each row where the page's rules won over the most probable text. When that happens to both readers, the paper itself is probably
-    wrong there (12 of 81 real sheets have a slip in a weight), and join() asks."""
+    wrong there (12 of 81 real sheets have a slip in a weight), and join() asks. Not for the carton numbers: the count and the lines around it leave
+    only one value, whatever is written."""
     read = dict(zip(plain.sources, plain.sheet.rows))
     out = []
     for row, i, cost in zip(page.rows, table.at, page.costs):
         old = read.get(i)
         known = old is not None and LINE not in old.doubts
-        out.append(set() if cost <= MENDED else {f for f in FIELDS if not known or getattr(old, f) != getattr(row, f)})
+        if not known and cost > MENDED:                                 # a sign too many before the carton number is no repair of the rest
+            old = parse_line(re.sub(r"^\W*\w[ .\-]*", "", lines[i].text), row.size)[0]
+            known = LINE not in old.doubts
+        out.append(set() if cost <= MENDED else {f for f in FIELDS[2:] if not known or getattr(old, f) != getattr(row, f)})
     return out
 
 
