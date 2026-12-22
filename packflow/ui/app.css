@@ -68,6 +68,15 @@ tr.wrong td:first-child { box-shadow: inset 6px 0 var(--bad); }
 .values td, .values th { padding: 5px 10px; white-space: nowrap; }
 th.number:first-child { width: 84px; }
 
+.quiet { color: var(--soft); margin-top: 12px; }
+.notice + .panel, .quiet + .panel { margin-top: 14px; }
+.code { background: #fff; border: 1px solid var(--line); padding: 24px; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 36px; align-items: center; margin-top: 12px; }
+.code img { width: min(460px, calc(100vh - 260px), 45vw); min-width: 320px; image-rendering: pixelated; border: 1px solid var(--line); }
+.code ol { margin: 0; padding-left: 1.3em; font-size: 22px; }
+.code li { padding: 0 0 16px 6px; }
+.code li::marker { font-weight: 600; color: var(--accent); }
+.code .buttons { margin-top: 24px; }
+
 .form { background: #fff; border: 1px solid var(--line); padding: 6px 24px 0; max-width: 900px; }
 .field { display: grid; grid-template-columns: 300px 1fr; gap: 20px; padding: 8px 0; border-bottom: 1px solid #dfe3e7; align-items: center; }
 .field small { display: block; font-size: 15px; color: var(--soft); }

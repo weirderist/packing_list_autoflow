@@ -25,6 +25,7 @@ from urllib.parse import parse_qs, urlsplit
 from . import __version__, checks, inbox, paths, settings
 from .engine import Engine, load_parts
 from .inbox import Refused
+from .phones import Phones, Stuck
 from .store import Store, to_sheet
 
 log = logging.getLogger("packflow")
@@ -48,10 +49,20 @@ class App:
         self.engine = Engine(self.store, self.inbox, parts)
         self.token, self.secret = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         self.active = threading.Event()      # a window asked for something since the last look
+        self._seen = 0.0                     # when a window was last there
         self.ended = threading.Event()
         self.next_key = ""                   # set when the program must start again
         self._keys: dict[str, float] = {}
         self._key_lock = threading.Lock()
+        self.phones = Phones(self.in_use)
+
+    def window_is_here(self) -> None:
+        self._seen = time.monotonic()
+        self.active.set()
+
+    def in_use(self) -> bool:
+        """An open window is heard at least every 5 seconds."""
+        return self.engine.mode not in ("idle", "paused", "closed") or bool(self._seen) and time.monotonic() - self._seen < 15
 
     # --- one-time links
 
@@ -78,6 +89,7 @@ class App:
             shown = engine.batch if any(b["id"] == engine.batch for b in batches) else batches[0]["id"] if batches else None
             chosen = settings.load()
             return {"version": __version__, "practice": chosen.practice, "mode": engine.mode, "stopped_by": engine.stopped_by,
+                    "missing": chosen.missing(), "phone": self.phones.status(),
                     "inbox": {"ready": len(ready), "copying": copying, "other": other[:20]},
                     "waiting": len(self.store.in_state("waiting")), "batch": self.batch(shown) if shown else None,
                     "unsure": [_short(s) for s in self.store.in_state("unsure") if s["batch"] != shown]}
@@ -134,7 +146,8 @@ class App:
         with self.engine.changed:
             if self.engine.mode not in ("idle", "paused"):
                 raise Refused("Settings can be changed when no batch is running. Press Pause or Stop first.")
-            settings.save(settings.changed(settings.load(), form))
+            with settings.LOCK:
+                settings.save(settings.changed(settings.load(), form))
         return settings.load().public()
 
     def new_photo(self, number: int, name: str, data: bytes) -> None:
@@ -150,6 +163,7 @@ class App:
         return {"next": self.next_key}
 
     def close(self) -> None:
+        self.phones.close()
         self.engine.close()
         self.store.close()
 
@@ -198,13 +212,13 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/" and "key" in ask:
             if not app.key_is_good(ask["key"], use=True):
                 return self._send(403, b"This link was already used. Start the program again from its icon.", "text/plain")
-            app.active.set()
+            app.window_is_here()
             return self._send(303, extra={"Location": "/", "Set-Cookie": f"{self._cookie()}={app.token}; HttpOnly; SameSite=Strict; Path=/"})
         if url.path == "/up":                  # after a restart the page waits for the new program
             return self._send(204 if app.key_is_good(ask.get("key", ""), use=False) else 403)
         if not self._allowed(app, writing=False):
             return self._send(403, b"Start the program from its icon.", "text/plain")
-        app.active.set()
+        app.window_is_here()
         if url.path in FILES:
             file = UI / FILES[url.path]
             return self._send(200, file.read_bytes(), TYPES[file.suffix])
@@ -224,7 +238,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"key": app.add_key()}) if good else self._send(403)
         if not self._allowed(app, writing=True):
             return self._send(403)
-        app.active.set()
+        app.window_is_here()
         if not 0 <= length <= LARGEST_PHOTO:
             return self._json({"error": "This photo is larger than 40 MB"}, 413)
         body = self.rfile.read(length)
@@ -241,6 +255,7 @@ class Handler(BaseHTTPRequestHandler):
             case "/api/photo" | "/api/page":
                 file = app.picture(number, page=path == "/api/page")
                 return self._send(200, file.read_bytes(), TYPES[file.suffix.lower()])
+            case "/api/phone_code": return self._send(200, app.phones.picture(), "image/png")
             case "/api/csv":
                 return self._send(200, app.table(number), "text/csv; charset=utf-8", {"Content-Disposition": f'attachment; filename="batch {number}.csv"'})
         return self._send(404)
@@ -261,6 +276,9 @@ class Handler(BaseHTTPRequestHandler):
             case "/api/add": inbox.keep(paths.inbox(), ask.get("name", ""), body)
             case "/api/new_photo": app.new_photo(number, ask.get("name", ""), body)
             case "/api/settings": return app.save_settings(json.loads(body))
+            case "/api/phone_first": app.phones.first_code()
+            case "/api/phone_new": app.phones.new_code(give_up="give_up" in ask)
+            case "/api/phone_ok": app.phones.forget_problems()
             case "/api/shortcut": inbox.make_shortcut()
             case "/api/open_inbox": os.startfile(paths.inbox())
             case "/api/restart": return app.restart()
@@ -272,6 +290,8 @@ class Handler(BaseHTTPRequestHandler):
             result = work()
             if result is not None:
                 self._json(result)
+        except Stuck as no:
+            self._json({"stuck": str(no)})
         except (Refused, settings.Invalid) as no:
             self._json({"error": str(no)}, 409)
         except ConnectionError:
@@ -292,7 +312,7 @@ class Handler(BaseHTTPRequestHandler):
             while not app.ended.wait(5):
                 self.wfile.write(b": here\n\n")
                 self.wfile.flush()
-                app.active.set()
+                app.window_is_here()
         except OSError:
             pass
 

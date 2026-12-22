@@ -118,6 +118,8 @@ def test_wrong_settings_and_refusals_are_explained(page):
     for change in ({"erp_url": "ftp://x"}, {"over_percent": "abc"}, {"login": "boss"}, {"practice": "yes"}):
         status, data, _ = page.ask("POST", "/api/settings", json.dumps(FORM | change).encode())
         assert status == 409 and json.loads(data)["error"]
+    assert "user name" in json.loads(page.ask("POST", "/api/start", b"")[1])["error"]
+    page.post("/api/settings", json.dumps(FORM))
     status, data, _ = page.ask("POST", "/api/start", b"")
     assert status == 409 and json.loads(data)["error"] == "There are no new photos"
     assert page.ask("POST", "/api/settings", b"{")[0] == 400

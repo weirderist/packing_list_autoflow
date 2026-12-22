@@ -170,7 +170,7 @@ class Engine:
     def _prepare(self) -> None:
         self._parts = self._load_parts()
         chosen = self._load_settings()
-        if not chosen.practice and chosen.missing():
+        if chosen.missing():
             raise Refused(f"Fill in the {' and the '.join(chosen.missing())} in Settings first")
 
     def _take(self, photo: Path, batch: int) -> bool:

@@ -251,7 +251,7 @@ def _request(pairing: Pairing, method: str, path: str = "") -> bytes:
     except urllib.error.HTTPError as error:
         error.close()
         if error.code == 410:
-            raise Replaced("This phone code is no longer in use. Make a new one in Settings.") from None
+            raise Replaced("This phone code is no longer in use. Make a new one on the Phones page.") from None
         if error.code == 429:
             raise RelayError("The daily limit for phone photos is reached. Photos sent now are collected tomorrow.") from None
         if error.code >= 500:

@@ -93,10 +93,11 @@ async function refresh() {
     if (here.name === "history") data = await api("batches");
     if (here.name === "batch") data = await api("batch?id=" + here.id);
     if (here.name === "sheet") data = await api("sheet?id=" + here.id);
+    if (here.name === "phones") data = state.phone;
     if (here.name === "settings") data = drawn ? null : await api("settings");
     if (here !== place) return;
     $("practice").hidden = !state.practice;
-    for (const name of ["main", "history", "settings"]) $("nav-" + name).classList.toggle("here", name === here.name);
+    for (const name of ["main", "history", "phones", "settings"]) $("nav-" + name).classList.toggle("here", name === here.name);
     const text = data && JSON.stringify(here.name === "main" ? data : [data, state.practice, state.mode]);
     if (data === null || text === drawn || pressed) return;
     drawn = text;
@@ -112,7 +113,7 @@ async function refresh() {
 
 const SCREENS = {
   main(s) {
-    draw(s.mode === "idle" ? idlePanel(s) : runPanel(s),
+    draw(s.mode !== "idle" ? runPanel(s) : s.missing.length ? firstPanel(s) : idlePanel(s), ...phoneNotes(s.phone),
       s.inbox.other.length > 0 && el("p", { class: "notice" }, "Not used, because only JPG and PNG photos can be read: " + s.inbox.other.join(", ")),
       s.unsure.length > 0 && el("div", { class: "notice" },
         el("span", {}, `${count(s.unsure.length, "sheet")} from an earlier batch must be looked up in the ERP.`),
@@ -135,8 +136,18 @@ const SCREENS = {
       el("div", { class: "buttons" }, forReal(b), csvLink(b.id), button("Back", () => go("history")))), ...sheetTables(b));
   },
   sheet: sheetScreen,
+  phones: phonesScreen,
   settings: settingsScreen,
 };
+
+function firstPanel(s) {
+  const photos = s.inbox.ready + s.waiting;
+  return el("section", { class: "panel" },
+    el("div", { class: "grow" }, el("h2", {}, "Fill in the ERP login"),
+      el("p", {}, `Missing: ${s.missing.join(", ")}. After this, packing lists can be entered.`),
+      photos > 0 && el("p", {}, `${count(photos, "photo")} ${photos === 1 ? "waits" : "wait"} until then.`)),
+    el("div", { class: "buttons" }, button("Open Settings", () => go("settings"), "main big")));
+}
 
 function idlePanel(s) {
   const { ready, copying } = s.inbox, all = ready + s.waiting;
@@ -290,6 +301,57 @@ $("file").addEventListener("change", () => {
   if (file) act(`new_photo?id=${newPhotoFor}&name=${encodeURIComponent(file.name)}`, file, () => go("main"));
 });
 
+// --- phones
+
+function phoneNotes(p) {
+  return [p.error && el("p", { class: "quiet" }, "Phone photos: " + p.error),
+    p.problems.length > 0 && el("div", { class: "notice" }, el("div", {}, p.problems.map(t => el("p", {}, t))),
+      button("Close message", () => act("phone_ok"), "small"))].filter(Boolean);
+}
+
+let codeShown = false;
+let codeNumber = 0;             // a new number makes the browser ask for the picture again
+
+function phonesScreen(p) {
+  const title = el("div", { class: "title" }, el("h2", {}, "Phones"));
+  if (!p.address) return draw(title, el("section", { class: "panel" },
+    el("div", { class: "grow" }, el("h2", {}, "Phone photos are not set up"), el("p", {}, "Fill in the address for phone photos in Settings first.")),
+    button("Open Settings", () => go("settings"), "main big")));
+  const again = () => { drawn = ""; };
+  const show = () => act("phone_first", "", () => { codeShown = true; codeNumber++; again(); });
+  const fresh = button("Make a new code", async () => {
+    if (!await ask("Phones that use the old code stop working and must scan the new one.", "Make a new code")) return;
+    let answer = await newCode("phone_new");
+    if (answer?.stuck && await ask(`The old code could not be closed. ${answer.stuck} If you go on, photos that were sent but are not here yet are lost.`, "Make it anyway"))
+      answer = await newCode("phone_new?give_up=1");
+    if (answer && !answer.stuck) { codeShown = true; codeNumber++; again(); }
+    await refresh();
+    if (answer && !answer.stuck) say("The new code is ready.");
+  });
+  const visible = codeShown && p.paired && !p.old;
+  const steps = ["Open the camera of the phone and point it at this code.", "Open the link that appears.", "Take photos of the sheets. They appear on the Batch page as new photos."];
+  draw(title, ...phoneNotes(p),
+    p.old ? el("section", { class: "panel" }, el("div", { class: "grow" }, el("h2", {}, "A new code is needed"),
+      el("p", {}, "The present code does not fit the address in Settings.")), fresh)
+    : visible ? el("section", { class: "code" }, el("img", { src: "/api/phone_code?n=" + codeNumber, alt: "Phone code" }),
+      el("div", {}, el("ol", {}, steps.map(t => el("li", {}, t))), el("p", { class: "quiet" }, "Whoever scans this code can send photos to this PC."),
+        el("div", { class: "buttons" }, button("Hide phone code", () => { codeShown = false; again(); refresh(); }), fresh)))
+    : el("section", { class: "panel" }, el("div", { class: "grow" }, el("h2", {}, "Send photos from a phone"),
+      el("p", {}, "A phone scans the code once and stays linked to this PC.")),
+      el("div", { class: "buttons" }, p.paired && fresh, button("Show phone code", show, "main big"))));
+}
+
+async function newCode(path) {
+  say("Collecting the last photos of the old code. This can take a minute.");
+  try {
+    const answer = await api(path, "");
+    say("");
+    return answer;
+  } catch (error) {
+    say(error.message, true);
+  }
+}
+
 // --- settings
 
 function settingsScreen(s) {
@@ -301,6 +363,7 @@ function settingsScreen(s) {
   const save = () => act("settings", JSON.stringify({
     erp_url: $("erp_url").value, user: $("user").value, password: $("password").value, over_percent: $("over_percent").value,
     login: picked("login"), browser: picked("browser"), ship: picked("ship"), practice: picked("practice") === "on",
+    phone_address: $("phone_address").value,
   }), () => { drawn = ""; say("Settings saved."); });
   draw(el("div", { class: "title" }, el("h2", {}, "Settings")), el("section", { class: "form" },
     field("ERP address", "Starts with http://", text("erp_url", s.erp_url), "erp_url"),
@@ -312,6 +375,7 @@ function settingsScreen(s) {
     field("Practice mode", "On: everything is typed, nothing is saved.", choice("practice", s.practice ? "on" : "off", { on: "On", off: "Off, save in the ERP" })),
     field("Allowed difference from the ordered quantity, in percent", "", text("over_percent", s.over_percent, { type: "number", min: 0, max: 100 }), "over_percent"),
     field("When the sheet does not say Sea or Air", "", choice("ship", s.ship, { ask: "Skip the sheet", sea: "Use Sea", air: "Use Air" })),
+    field("Address for phone photos", "Starts with https://. Leave empty if phones are not used.", text("phone_address", s.phone_address), "phone_address"),
     field("Inbox shortcut on the desktop", "Photos put in this folder become the next batch.", el("div", {}, button("Create shortcut", () => act("shortcut", "", () => say("The shortcut Inbox is on the desktop."))))),
     el("div", { class: "buttons" }, button("Save settings", save, "main"), button("Cancel", () => go("main")))));
 }
@@ -320,6 +384,7 @@ function settingsScreen(s) {
 
 $("nav-main").addEventListener("click", () => go("main"));
 $("nav-history").addEventListener("click", () => go("history"));
+$("nav-phones").addEventListener("click", () => { codeShown = false; go("phones"); });
 $("nav-settings").addEventListener("click", () => go("settings"));
 $("nav-update").addEventListener("click", () => say("Updates are not set up yet."));
 $("nav-restart").addEventListener("click", async () => {

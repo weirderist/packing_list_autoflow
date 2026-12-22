@@ -6,6 +6,7 @@ import ctypes
 import json
 import logging
 import os
+import threading
 from ctypes import wintypes
 from dataclasses import asdict, dataclass, field, replace
 from urllib.parse import urlsplit
@@ -13,6 +14,7 @@ from urllib.parse import urlsplit
 from . import paths
 
 CHOICES = {"login": ("supplier", "master"), "browser": ("chrome", "edge"), "ship": ("ask", "sea", "air")}
+LOCK = threading.RLock()          # held from load() to save() by whoever changes something
 
 
 class Invalid(Exception):
@@ -29,6 +31,8 @@ class Settings:
     practice: bool = True
     over_percent: int = 10           # allowed difference from the ordered quantity
     ship: str = "ask"                # when the sheet does not say: "ask" (skip the sheet), "sea" or "air"
+    phone_address: str = ""          # the relay for phone photos, https://...
+    phone_pairing: str = field(default="", repr=False)   # Pairing.text() of relay_client, sealed
 
     @property
     def password(self) -> str:
@@ -39,9 +43,10 @@ class Settings:
         return [text for key, text in names.items() if not getattr(self, key)]
 
     def public(self) -> dict:
-        """What the page may see: everything except the password."""
+        """What the page may see: everything except the password and the phone code."""
         out = asdict(self)
         out["password_saved"] = bool(out.pop("sealed"))
+        del out["phone_pairing"]
         return out
 
     def scrub(self, text: str) -> str:
@@ -90,8 +95,15 @@ def changed(old: Settings, form: dict) -> Settings:
     percent = str(form.get("over_percent", "")).strip()
     if not (percent.isascii() and percent.isdigit() and int(percent) <= 100):
         raise Invalid("The allowed difference must be a whole number from 0 to 100")
+    phone = str(form.get("phone_address", old.phone_address)).strip()
+    if phone and phone != old.phone_address:
+        from .relay_client import make_pairing        # only here: it needs the picture library
+        try:
+            phone = make_pairing(phone).relay
+        except ValueError as error:
+            raise Invalid(str(error)) from None
     password = str(form.get("password") or "")
-    return replace(old, erp_url=url, user=str(form.get("user", "")).strip(), practice=form["practice"], over_percent=int(percent),
+    return replace(old, erp_url=url, user=str(form.get("user", "")).strip(), phone_address=phone, practice=form["practice"], over_percent=int(percent),
                    sealed=seal(password) if password else old.sealed, **{key: form[key] for key in CHOICES})
 
 
