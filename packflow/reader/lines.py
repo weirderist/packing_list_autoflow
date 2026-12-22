@@ -110,7 +110,7 @@ def _is_bar(labels: np.ndarray, stats: np.ndarray, i: int) -> bool:
         return False
     part = labels[y:y + h, x:x + w] == i
     height = h - part[::-1].argmax(0) - part.argmax(0)
-    return float(np.percentile(height, 85)) < 0.2 * PITCH
+    return float(np.percentile(height, 85)) < 0.2 * PITCH and height.max() < 0.4 * PITCH      # a digit on it: not only a bar
 
 
 def _is_straight(labels: np.ndarray, stats: np.ndarray, i: int) -> bool:
@@ -304,8 +304,8 @@ def _totals(ink: np.ndarray, labels: np.ndarray, stats: np.ndarray, ids: np.ndar
         parts = [i for i in below if group[labels == i][0] == k]
         w, h = stats[parts, 2], stats[parts, 3]
         digits = np.count_nonzero((h > 0.2 * PITCH) & (w < 1.5 * h)) + 2 * np.count_nonzero((w > 0.9 * PITCH) & (h > 0.35 * PITCH))
-        if digits < 2 or all(_is_straight(labels, stats, i) for i in parts):
-            continue                        # a speck or a tick
+        if digits < 2 or box[k, 0] + box[k, 2] / 2 < 0.3 * ink.shape[1] or all(_is_straight(labels, stats, i) for i in parts):
+            continue                        # a speck, a tick, or something under the carton numbers
         got = _crop(ink, mask & (group == k), 0, 0, angle)
         if got:
             out.append(Line("total", *got))

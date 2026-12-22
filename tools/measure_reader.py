@@ -1,5 +1,6 @@
 """Measures the photo reader on the private samples. Prints numbers only, no values from the sheets.
-`python -m tools.measure_reader` does everything; add a, b or c for one part (upright, lines, ready-made recogniser)."""
+`python -m tools.measure_reader` does everything; add a, b, c or d for one part (upright, lines, ready-made recogniser, our own
+recognisers on sheets they never saw, from the predictions that training left in data/work/folds and folds_b)."""
 from __future__ import annotations
 
 import ctypes
@@ -54,11 +55,14 @@ class Recogniser:
             chars.append(c[1:-1].replace("''", "'") if len(c) > 2 and c[0] == c[-1] == "'" else c)
         self.chars = [""] + chars + [" "]
 
-    def read(self, crop: np.ndarray) -> str:
+    def log_probs(self, crop: np.ndarray) -> np.ndarray:
         h, w = crop.shape
         img = cv2.resize(crop, (max(48, round(w * 48 / h)), 48), interpolation=cv2.INTER_AREA)
         x = np.repeat((img.astype(np.float32) / 127.5 - 1)[None, None], 3, axis=1)
-        best = self.session.run(None, {self.session.get_inputs()[0].name: x})[0][0].argmax(1)
+        return np.log(self.session.run(None, {self.session.get_inputs()[0].name: x})[0][0] + 1e-9)
+
+    def read(self, crop: np.ndarray) -> str:
+        best = self.log_probs(crop).argmax(1)
         return "".join(self.chars[c] for i, c in enumerate(best) if c and (i == 0 or c != best[i - 1]) and c < len(self.chars))
 
 
@@ -143,8 +147,84 @@ def recognise(crops: dict[str, list[np.ndarray]]) -> None:
         print(f"  peak memory of the process {peak_memory_mb():.0f} MB")
 
 
+def digits_with_confidence(text: str, confidence: list[float]) -> list[tuple[str, float]]:
+    return [(c, p) for c, p in zip(text, confidence) if c.isdigit()]
+
+
+def misread(truth: str, read: list[tuple[str, float]]) -> tuple[list[float], int]:
+    """Confidence of each wrong or extra digit, and how many digits are missing, by the cheapest alignment."""
+    n, m = len(truth), len(read)
+    cost = np.zeros((n + 1, m + 1), int)
+    cost[:, 0], cost[0] = np.arange(n + 1), np.arange(m + 1)
+    for i in range(1, n + 1):
+        for j in range(1, m + 1):
+            cost[i, j] = min(cost[i - 1, j] + 1, cost[i, j - 1] + 1, cost[i - 1, j - 1] + (truth[i - 1] != read[j - 1][0]))
+    wrong, missing, i, j = [], 0, n, m
+    while i or j:
+        if i and j and cost[i, j] == cost[i - 1, j - 1] + (truth[i - 1] != read[j - 1][0]):
+            if truth[i - 1] != read[j - 1][0]:
+                wrong.append(read[j - 1][1])
+            i, j = i - 1, j - 1
+        elif j and cost[i, j] == cost[i, j - 1] + 1:
+            wrong.append(read[j - 1][1])
+            j -= 1
+        else:
+            missing, i = missing + 1, i - 1
+    return wrong, missing
+
+
+def unseen(folder: Path) -> None:
+    """Our own recogniser, only on sheets held out of its training. A line counts as right when all its digits are."""
+    from tools.label_lines import load_labels
+    labels = load_labels()
+    for scheme in ("sheets", "writer"):
+        files = sorted(folder.glob(f"{scheme}?.tsv"))
+        if not files:
+            continue
+        print(f"(d) {folder.name}: held out by {scheme.rstrip('s')} ({', '.join(f.stem for f in files)})")
+        print("  fold      digits right  carton lines right  order numbers  totals   sheets fully right")
+        wrong, missing, lines, total = [], 0, [], np.zeros(10, int)
+        for file in files:
+            part, whole = np.zeros(10, int), {}
+            for row in file.read_text(encoding="utf-8").splitlines()[1:]:
+                sheet, index, kind, text, sure = row.split("\t")
+                as_written = labels[sheet][int(index)][1]
+                order = kind == "header" and as_written.startswith("ORD")
+                if kind == "header" and not order:
+                    continue
+                truth = re.sub(r"\D", "", as_written)
+                read = digits_with_confidence(text, [float(c) for c in sure.split()])
+                w, m = misread(truth, read)
+                right = not w and not m
+                whole[sheet] = whole.get(sheet, True) and right
+                k = {"carton": 2, "header": 4, "total": 6}[kind]
+                part[k:k + 2] += right, 1
+                if kind == "carton":
+                    part[:2] += len(truth) - min(len(truth), len(w) + m), len(truth)
+                wrong, missing = wrong + w, missing + m
+                lines.append((right, min((c for _, c in read), default=0.0)))
+            part[8:] = sum(whole.values()), len(whole)
+            total += part
+            show(file.stem, part)
+        show("all", total)
+        print(f"  {len(wrong)} digits wrong or extra, {missing} missed out")
+        for limit in (0.5, 0.8, 0.9, 0.95, 0.98, 0.99):
+            sure = [r for r, c in lines if c >= limit]
+            print(f"  limit {limit:4}: {sum(c >= limit for c in wrong):3} wrong digits pass; of {len(lines)} lines {len(sure)} pass, "
+                  f"{sure.count(False)} of them wrong")
+
+
+def show(name: str, n: np.ndarray) -> None:
+    print(f"  {name:8} {n[0] / max(1, n[1]):8.1%}  {n[2]:10} of {n[3]:3} {n[4]:8} of {n[5]:2} {n[6]:5} of {n[7]:2} {n[8]:10} of {n[9]:2}")
+
+
 def main() -> None:
-    parts = set(sys.argv[1:]) or set("abc")
+    parts = set(sys.argv[1:]) or set("abcd")
+    if "d" in parts:
+        for folder in (Path("data/work/folds"), Path("data/work/folds_b")):
+            unseen(folder)
+    if not parts & set("abc"):
+        return
     photos = {p.stem: load(p) for p in sorted(PHOTOS.glob("s*.jpg"))}
     if "a" in parts:
         upright(photos)
