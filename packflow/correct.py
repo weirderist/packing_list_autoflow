@@ -1,0 +1,139 @@
+"""A person puts right what the reader could not read or the writer got wrong. The page sends the whole table as text; the rules are the same as
+for a sheet that was read. A person can answer only for what can be seen by looking into the carton, never for a sum or a carton number."""
+from __future__ import annotations
+
+import re
+
+from . import checks
+from .sheet import Problem, Row, Sheet
+from .store import to_sheet
+
+TOP = ("order", "style", "article", "colour", "ship")
+ABOUT_LINES = ("carton lines", "second reading", "corrections")         # doubts that concern every line
+ROWS = 300
+
+
+def as_form(record: dict) -> dict:
+    """What the reader found, as text for the page. An unclear line has to be ticked by the person before it counts."""
+    if not record["sheet"]:
+        return {"rows": [], "total": "", "unclear": [], "confirmed": [], "seen": False} | dict.fromkeys(TOP, "")
+    sheet = to_sheet(record)
+    every = any(d in ABOUT_LINES for d in sheet.doubts)
+    kg = lambda grams: checks.kg(grams) if grams else ""
+    rows = [{"first": str(r.first), "last": str(r.last), "size": r.size, "pieces": str(r.pieces or ""), "net": kg(r.net), "gross": kg(r.gross),
+             "doubts": r.doubts, "unclear": every or bool(r.doubts), "seen": False, "line": i} for i, r in enumerate(sheet.rows)]
+    return {k: getattr(sheet, k) for k in TOP} | {"total": "" if sheet.total is None else str(sheet.total), "rows": rows,
+                                                  "unclear": [d for d in sheet.doubts if d not in ABOUT_LINES], "seen": False,
+                                                  "confirmed": record["confirmed"]}
+
+
+def judge(record: dict, form: dict) -> tuple[Sheet | None, dict]:
+    """The sheet, or None while something is wrong, and what the page shows: problems, line totals and sums."""
+    sheet, problems = _read(form)
+    said = {str(t) for t in form.get("confirmed", [])}
+    if not problems:
+        problems = checks.check(sheet)
+        if not sheet.ship:
+            problems.insert(0, Problem("ship", "Choose Sea or Air"))
+        problems += checks.too_heavy(sheet) + _against_paper(record, form, sheet) + _asked_by_erp(record, sheet)
+    if form.get("unclear") and not form.get("seen"):
+        problems.insert(0, Problem("look", "Compare the top of the page with the paper, then tick it"))
+    for i, row in enumerate(form["rows"]):
+        if row.get("unclear") and not row.get("seen"):
+            problems.append(Problem("look", f"{_name(row, i)}: compare this line with the paper, then tick it", i))
+    left = checks.unanswered(problems, said)
+    shown = [{"code": p.code, "text": p.text, "row": p.row, "confirm": p.code in checks.CONFIRM, "confirmed": p not in left} for p in problems]
+    rows = sheet.rows
+    sums = {"cartons": sum(r.cartons for r in rows), "pieces": sum(r.total for r in rows),
+            "net": checks.kg(sum(r.net * r.cartons for r in rows)), "gross": checks.kg(sum(r.gross * r.cartons for r in rows))}
+    lines = [f"{r.cartons} x {r.pieces} = {r.total}" if r.cartons > 0 and r.pieces else "" for r in rows]
+    return None if left else sheet, {"ok": not left, "problems": shown, "sums": sums, "lines": lines,
+                                     "confirmed": [p.text for p in problems if p.code in checks.CONFIRM and p.text in said]}
+
+
+def _against_paper(record: dict, form: dict, sheet: Sheet) -> list[Problem]:
+    """The table shows no line totals of the paper, so a line that contradicted itself there stays a question until its numbers change."""
+    if record["by_hand"] or not record["sheet"]:
+        return []
+    old, out = to_sheet(record).rows, []
+    for i, (row, new) in enumerate(zip(form["rows"], sheet.rows)):
+        line = _line(row, len(old))
+        if line is not None and (old[line].first, old[line].last, old[line].pieces) == (new.first, new.last, new.pieces):
+            out += [Problem("paper", p["text"], i) for p in record["problems"] if p["row"] == line and p["code"] in ("product", "carton_count")]
+    return out
+
+
+def _line(row: dict, lines: int) -> int | None:
+    """Which line of the photo this row came from."""
+    line = row.get("line")
+    return line if type(line) is int and 0 <= line < lines else None
+
+
+def boxes(record: dict, form: dict) -> list:
+    """Where the corrected lines are in the photo. A line that the person added has no place."""
+    known = [_line(row, len(record["boxes"])) for row in form["rows"]]
+    return [None if line is None else record["boxes"][line] for line in known]
+
+
+def _asked_by_erp(record: dict, sheet: Sheet) -> list[Problem]:
+    """The ERP part found other pieces ordered than packed. That stays a question until it is answered or the pieces of that size change."""
+    out = []
+    for p in record["problems"]:
+        found = p["code"] == "quantity" and re.match(r"Size (\S+): (\d+) packed", p["text"])
+        if found and sum(r.total for r in sheet.rows if checks.size_numbers(r.size) == checks.size_numbers(found[1])) == int(found[2]):
+            out.append(Problem("quantity", p["text"]))
+    return out
+
+
+def _name(row: dict, i: int) -> str:
+    first, last = _text(row, "first"), _text(row, "last")
+    return f"Line {i + 1}" if not first else f"Carton {first}" if last in ("", first) else f"Cartons {first} to {last}"
+
+
+def _text(form: dict, key: str) -> str:
+    return re.sub(r"\s+", " ", str(form.get(key) or "")).strip()[:80]
+
+
+def _read(form: dict) -> tuple[Sheet, list[Problem]]:
+    """The typed text as values. What cannot be a value is a problem of its own, and the other rules wait until it is put right."""
+    wrong: list[Problem] = []
+    if not isinstance(form.get("rows"), list) or len(form["rows"]) > ROWS:
+        raise ValueError("rows")
+    sheet = Sheet(**{k: _text(form, k) for k in TOP})
+    sheet.order, sheet.ship = sheet.order.replace(" ", ""), sheet.ship.upper() if sheet.ship.upper() in ("SEA", "AIR") else ""
+    total = _text(form, "total")
+    sheet.total = int(total) if re.fullmatch(r"\d{1,6}", total, re.ASCII) else None
+    if total and sheet.total is None:
+        wrong.append(Problem("typed", "Page total: write a whole number"))
+    size = ""
+    for i, row in enumerate(form["rows"]):
+        name = _name(row, i)
+        bad = lambda what: wrong.append(Problem("typed", f"{name}: {what}", i))
+
+        def number(key: str, what: str) -> int:
+            text = _text(row, key)
+            if not re.fullmatch(r"\d{1,4}", text, re.ASCII) or int(text) == 0:
+                bad(f"write the {what}" if not text else f"the {what} must be a whole number")
+                return 0
+            return int(text)
+
+        def grams(key: str) -> int:
+            text = _text(row, key).replace(",", ".")
+            if not re.fullmatch(r"\d{1,2}(\.\d{1,3})?", text, re.ASCII):
+                bad(f"write the {key} weight" if not text else f"write the {key} weight in kg, for example 9.300")
+                return 0
+            whole, _, part = text.partition(".")
+            return int(whole) * 1000 + int(part.ljust(3, "0"))
+
+        first = number("first", "carton number")
+        last = number("last", "last carton number") if _text(row, "last") else first
+        if last < first:
+            bad("the last carton number is smaller than the first")
+        pieces, net, gross = number("pieces", "pieces in each carton"), grams("net"), grams("gross")
+        written = _text(row, "size").replace(" ", "")
+        size = size if written in ('"', "''") else written
+        if not re.fullmatch(r"\d{1,3}(/\d{1,3})?", size, re.ASCII):
+            bad("write the size, for example 44 or 44/46")
+        cartons = max(last - first + 1, 0)
+        sheet.rows.append(Row(first, last, size, cartons, pieces, cartons * pieces, gross, net))
+    return sheet, wrong

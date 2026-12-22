@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -17,9 +17,9 @@ from urllib.parse import urlsplit
 from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import sync_playwright
 
-from ..checks import cartons_of, check
+from ..checks import cartons_of, check, too_heavy, unanswered
 from ..sheet import Sheet
-from .plan import TYPED, line_for, quantity_problems, same_style, size_key, too_heavy, totals_for, wrong_in_request
+from .plan import NOT_ORDERED, TYPED, line_for, quantity_problems, same_style, size_key, totals_for, wrong_in_request
 
 TOOLS = (Path(__file__).with_name("page_tools.js")).read_text(encoding="utf-8")
 LIST_PATH = "/JobPackingListMain/JobPackingListMainIndex"
@@ -51,6 +51,7 @@ class Outcome:
     state: str                       # "entered", "practised", "skipped" or "unsure"
     reason: str = ""
     erp_no: str = ""
+    questions: tuple[str, ...] = ()  # unusual, but a person may confirm exactly these
 
 
 class StopBatch(Exception):
@@ -59,6 +60,9 @@ class StopBatch(Exception):
 
 class SkipSheet(Exception):
     """This sheet cannot be entered. Nothing was saved."""
+    def __init__(self, text: str, questions: Sequence[str] = ()):
+        super().__init__(text)
+        self.questions = tuple(questions)
 
 
 def _number(text: str) -> Decimal | None:
@@ -77,6 +81,7 @@ class Session:
         self.origin, self.start_url = f"{parts.scheme}://{parts.netloc}", parts.geturl()
         self.messages: list[str] = []
         self.logins = 0
+        self._confirmed: set[str] = set()        # what a person has answered for in this sheet
         self._in_use = False                     # the ERP says that this login is open somewhere else
         self._inside = False                     # we are signed in, so we must sign out
         self._sheet: Sheet | None = None
@@ -308,8 +313,10 @@ class Session:
             self.page.wait_for_timeout(150)
 
     # --- one sheet --------------------------------------------------------------------------------------------------
-    def enter(self, sheet: Sheet, saving: Callable[[], None] | None = None) -> Outcome:
-        problems = [p.text for p in check(sheet)] or too_heavy(sheet)
+    def enter(self, sheet: Sheet, saving: Callable[[], None] | None = None, confirmed: Sequence[str] = ()) -> Outcome:
+        """`confirmed`: the exact texts of unusual things that a person has looked at and found right."""
+        self._confirmed = set(confirmed)
+        problems = [p.text for p in unanswered(check(sheet), confirmed) or too_heavy(sheet)]
         if problems:
             return Outcome("skipped", problems[0])
         self.messages.clear()
@@ -327,7 +334,7 @@ class Session:
                 return Outcome("practised", "Everything fitted. Practice mode is on, so nothing was saved")
         except SkipSheet as e:
             said = self._said()
-            return Outcome("skipped", str(e) + (f'. The ERP said: "{said}"' if said and said not in str(e) else ""))
+            return Outcome("skipped", str(e) + (f'. The ERP said: "{said}"' if said and said not in str(e) else ""), questions=e.questions)
         except BrowserError as e:
             if self.page.is_closed():
                 raise StopBatch("The ERP window was closed") from e
@@ -384,7 +391,9 @@ class Session:
                 raise SkipSheet(f"The ERP lists size {r['size']} twice. Enter it by hand")
             ordered[size_key(r["size"])] = int(_number(r["qty"]) or 0)
         if wrong := quantity_problems(sheet, ordered, self.s.difference_percent):
-            raise SkipSheet("; ".join(wrong))
+            left = [w for w in wrong if w not in self._confirmed or w.endswith(NOT_ORDERED)]
+            if left:
+                raise SkipSheet("; ".join(left), () if any(w.endswith(NOT_ORDERED) for w in left) else left)
 
         want = [line_for(r) for r in sheet.rows]
         self._match_lines([w.size for w in want])

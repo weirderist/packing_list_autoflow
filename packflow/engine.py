@@ -6,6 +6,7 @@ idle -> running -> finishing -> idle, running -> pausing -> paused -> running, a
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import threading
@@ -13,7 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import checks, inbox, paths, settings
+from . import checks, correct, inbox, paths, settings
 from .inbox import Refused
 from .reader import ReaderError
 from .store import Store, reason, to_sheet
@@ -130,21 +131,47 @@ class Engine:
         self._again([sheet], ["skipped", "retake"], "Only a skipped sheet can be tried again",
                     {"path": str(photo), "name": photo.name, "hash": ""} if photo else {})
 
+    def correct(self, sheet: int, form: dict) -> dict:
+        """The person has corrected a skipped sheet. When every rule is satisfied it is entered without reading the photo again."""
+        self._load()
+        with self.changed:
+            record = self.store.sheet(sheet)
+            if not record or record["state"] not in ("skipped", "retake"):
+                raise Refused("Only a skipped sheet can be corrected")
+            if self.mode == "closed":
+                raise Refused(STARTING)
+            fixed, answer = correct.judge(record, form)
+            if fixed is None:
+                return answer
+            if self.mode == "idle":
+                self._prepare()
+            first = record["by_hand"] or json.dumps(record["sheet"] or {})
+            self.store.move(sheet, ["skipped", "retake"], "waiting", sheet=fixed, boxes=correct.boxes(record, form),
+                            confirmed=answer["confirmed"], by_hand=first, problems=[], erp_no="")
+            if self.mode == "idle":
+                self._go(record["batch"])
+            else:
+                self.store.put_in_batch(sheet, self.batch)
+                self.changed.notify_all()
+            return answer
+
     def enter_for_real(self, batch: int) -> None:
         """Sheets that were only practised go through again, now with SAVE."""
         if self._load_settings().practice:
             raise Refused("Turn practice mode off in Settings first")
-        self._again([s["id"] for s in self.store.in_state("practised", batch=batch)], ["practised"], "This batch has no practised sheets", {})
+        self._again([s["id"] for s in self.store.in_state("practised", batch=batch)], ["practised"], "This batch has no practised sheets", {}, keep=True)
 
-    def _again(self, sheets: list[int], before: list[str], refusal: str, values: dict) -> None:
+    def _again(self, sheets: list[int], before: list[str], refusal: str, values: dict, keep: bool = False) -> None:
         self._load()
         with self.changed:
             if self.mode == "closed":
                 raise Refused(STARTING)
             if self.mode == "idle":
                 self._prepare()
-            fresh = {"problems": [], "boxes": [], "page": "", "sheet": "", "order_no": "", "erp_no": ""}
-            moved = [s for s in sheets if self.store.move(s, before, "waiting", **fresh, **values)]
+            fresh = {"problems": [], "erp_no": ""}
+            read_again = {"boxes": [], "page": "", "sheet": "", "order_no": "", "confirmed": [], "by_hand": ""}
+            new = lambda s: fresh if keep and self.store.sheet(s)["by_hand"] else fresh | read_again
+            moved = [s for s in sheets if self.store.move(s, before, "waiting", **new(s), **values)]
             if not moved:
                 raise Refused(refusal)
             if self.mode == "idle":
@@ -324,12 +351,12 @@ class Engine:
                     raise Cancelled
                 self.changed.notify_all()
 
-        good, state, text, erp_no = True, "", "", ""
+        good, state, text, erp_no, asks = True, "", "", "", ()
         try:
-            outcome = session.enter(to_sheet(record), saving)
+            outcome = session.enter(to_sheet(record), saving, record["confirmed"])
             if outcome.state not in RESULTS:
                 raise ValueError("unknown outcome")
-            state, text, erp_no = outcome.state, outcome.reason, outcome.erp_no
+            state, text, erp_no, asks = outcome.state, outcome.reason, outcome.erp_no, outcome.questions
         except Cancelled:
             good = False
         except self._parts.stop_batch as stop:
@@ -346,6 +373,8 @@ class Engine:
             elif not pressed and self.cancelled and state not in ("entered", "unsure"):
                 state, text = "skipped", "Skipped by you"
             problems = [reason(chosen.scrub(text))] if text and state in ("skipped", "unsure") else []
+            if asks and state == "skipped" and not self.cancelled:
+                problems = [{"code": "quantity", "text": t, "row": None} for t in asks]
             self.store.move(sheet, ["entering", "saving"], state or "waiting", problems=problems, erp_no=erp_no or "")
             self.typing = None
             self.changed.notify_all()
@@ -390,6 +419,9 @@ class Engine:
 
     def _read(self, record: dict) -> tuple[str, dict]:
         """The next state of the sheet and the values to keep with it."""
+        if record["by_hand"]:
+            left = checks.unanswered(checks.check(to_sheet(record)), record["confirmed"])
+            return ("skipped" if left else "ready"), {"problems": [{"code": p.code, "text": p.text, "row": p.row} for p in left]}
         chosen, photo = self._load_settings(), Path(record["path"])
         try:
             with open(photo, "rb") as file:

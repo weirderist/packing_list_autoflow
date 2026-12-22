@@ -1,10 +1,15 @@
 """Rules a sheet must pass before anything is typed into the ERP. A sheet with any problem is never entered."""
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from .sheet import Problem, Row, Sheet
 
 # Gross minus net tells which box was used (seen in the ERP recording and on the sample sheets).
 BOXES = {1000: (40, 30, 40), 700: (40, 30, 20)}
+HEAVIEST = 12000       # grams per carton; the ERP refuses more and sets the weight to 0
+# Unusual, but it can be true: a person who has looked into the carton may say so. "paper": the paper contradicts itself on this line.
+CONFIRM = ("piece_weight", "quantity", "paper")
 
 
 def kg(grams: int) -> str:
@@ -20,7 +25,13 @@ def box_of(row: Row) -> tuple[int, int, int] | None:
     return BOXES.get(row.gross - row.net)
 
 
-def _size_key(size: str) -> list[int]:
+def unanswered(problems: list[Problem], confirmed: Iterable[str]) -> list[Problem]:
+    """Without those that a person has confirmed. The exact text counts, so with any other number the question comes back."""
+    said = set(confirmed)
+    return [p for p in problems if p.code not in CONFIRM or p.text not in said]
+
+
+def size_numbers(size: str) -> list[int]:
     return [int(p) for p in size.split("/") if p.isdigit()]
 
 
@@ -52,9 +63,9 @@ def check(sheet: Sheet) -> list[Problem]:
         expected = r.last + 1
         if min(r.cartons, r.pieces) < 1 or r.cartons * r.pieces != r.total:
             add("product", f"{name}: {r.cartons} x {r.pieces} is {r.cartons * r.pieces}, the page says {r.total}", i)
-        if not _size_key(r.size):
+        if not size_numbers(r.size):
             add("size", f"{name}: the size is missing", i)
-        elif above and _size_key(above.size) > _size_key(r.size):
+        elif above and size_numbers(above.size) > size_numbers(r.size):
             add("size_order", f"{name}: size {r.size} comes after a larger size", i)
         above = r
         if box_of(r) is None:
@@ -71,15 +82,28 @@ def check(sheet: Sheet) -> list[Problem]:
     return out
 
 
+def too_heavy(sheet: Sheet) -> list[Problem]:
+    return [Problem("heavy", f"{cartons_of(r)}: gross {kg(r.gross)}. The ERP accepts at most {kg(HEAVIEST)}", i)
+            for i, r in enumerate(sheet.rows) if r.gross > HEAVIEST]
+
+
 def _piece_weights(rows: list[Row]) -> list[Problem]:
     """Garments of one size weigh the same, whatever the box. Weights are written to 100 g, so a small box may differ more."""
-    out = []
+    odd: dict[int, tuple[int, float]] = {}                 # line -> the line it was compared with, and the weight that would fit
     for i, r in enumerate(rows):
-        same = [o for o in rows if o is not r and o.size == r.size and o.pieces > 0]
+        same = [k for k, o in enumerate(rows) if k != i and o.size == r.size and o.pieces > 0]
         if not same or r.pieces < 1:
             continue
-        ref = max(same, key=lambda o: o.net)
-        want = ref.net / ref.pieces * r.pieces
+        ref = max(same, key=lambda k: rows[k].net)
+        want = rows[ref].net / rows[ref].pieces * r.pieces
         if abs(r.net - want) > 0.10 * want + 150:
-            out.append(Problem("piece_weight", f"{cartons_of(r)}: net {kg(r.net)} is not usual for {r.pieces} pieces of size {r.size}", i))
+            odd[i] = ref, want
+    out = []
+    for i, (ref, want) in odd.items():
+        r, other = rows[i], rows[ref]
+        if ref in odd and odd[ref][0] == i and r.cartons > other.cartons:
+            continue                                       # the two only contradict each other: the line with fewer cartons is named
+        name = cartons_of(other)
+        out.append(Problem("piece_weight", f"{cartons_of(r)}: net {kg(r.net)} is not usual for {r.pieces} pieces of size {r.size}. "
+                                           f"About {kg(int(round(want, -2)))} would fit {name[0].lower() + name[1:]}", i))
     return out

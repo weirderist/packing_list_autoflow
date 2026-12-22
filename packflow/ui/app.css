@@ -69,6 +69,28 @@ tr.wrong td:first-child { box-shadow: inset 6px 0 var(--bad); }
 .values td, .values th { padding: 5px 10px; white-space: nowrap; }
 th.number:first-child { width: 84px; }
 
+.sheet.correct { grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); }
+.reasons .told { color: var(--soft); font-weight: 400; }
+.reasons .done { color: var(--soft); }
+.reasons .good { color: var(--good); }
+.reasons.fits { border-left-color: var(--good); }
+.tick { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; margin-left: 14px; white-space: nowrap; cursor: pointer; }
+.tick input { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
+.edit input[type=text], .edit select { font: inherit; width: 100%; padding: 4px 7px; min-height: 34px; border: 1px solid #7d8791; border-radius: 3px; background: #fff; color: inherit; }
+.edit input.unclear { border: 2px solid var(--bad); }
+.facts.edit { align-items: center; }
+.values.edit td { padding: 3px 4px; }
+.values.edit th { padding: 6px 4px; }
+.values.edit td:first-child { padding-left: 12px; }
+.values.edit .first, .values.edit .last, .values.edit .pieces { width: 56px; }
+.values.edit .size { width: 78px; }
+.values.edit .net, .values.edit .gross { width: 80px; }
+.values.edit .tick { margin: 0 8px 0 0; }
+.top { display: flex; align-items: center; margin-bottom: 12px; font-weight: 600; color: var(--bad); }
+.top .tick { color: var(--ink); }
+.finish { position: sticky; bottom: 0; background: var(--back); padding: 12px 0; display: flex; justify-content: space-between; align-items: center; gap: 16px; border-top: 1px solid var(--line); }
+.sums { font-weight: 600; }
+
 .quiet { color: var(--soft); margin-top: 12px; }
 .notice + .panel, .quiet + .panel { margin-top: 14px; }
 .code { background: #fff; border: 1px solid var(--line); padding: 24px; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 36px; align-items: center; margin-top: 12px; }

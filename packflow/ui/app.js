@@ -79,7 +79,7 @@ const nameOf = node => (node.getAttribute("aria-label") || node.textContent) + n
 function draw(...nodes) {
   const old = $("view").contains(document.activeElement) ? nameOf(document.activeElement) : null;
   $("view").replaceChildren(...nodes.filter(Boolean));
-  if (old) [...$("view").querySelectorAll("button, a, input")].find(n => nameOf(n) === old)?.focus({ preventScroll: true });
+  if (old) [...$("view").querySelectorAll("button, a, input, select")].find(n => nameOf(n) === old)?.focus({ preventScroll: true });
 }
 let pressed = false;            // a redraw between mouse down and mouse up would lose the click
 addEventListener("pointerdown", () => { pressed = true; });
@@ -100,7 +100,7 @@ async function refresh() {
     if (here !== place) return;
     $("practice").hidden = !state.practice;
     for (const name of ["main", "history", "phones", "settings", "update"]) $("nav-" + name).classList.toggle("here", name === here.name);
-    const text = data && JSON.stringify(here.name === "main" ? data : [data, state.practice, state.mode]);
+    const text = data && JSON.stringify(["main", "sheet"].includes(here.name) ? data : [data, state.practice, state.mode]);
     if (data === null || text === drawn || pressed) return;
     drawn = text;
     SCREENS[here.name](data);
@@ -225,7 +225,7 @@ function sheetTables(b) {
     TROUBLE.includes(s.state) ? null : [el("td", { class: "number" }, s.pieces ?? ""), el("td", {}, s.erp_no)],
     el("td", { class: "act" }, ["waiting", "ready"].includes(s.state)
       ? button("Skip", () => act("skip?id=" + s.id), "small", { "aria-label": `Skip sheet ${s.pos}` })
-      : button("Open", () => go("sheet", s.id, place), "small", { "aria-label": `Open sheet ${s.pos}` })));
+      : button(["skipped", "retake"].includes(s.state) ? "Correct" : "Open", () => go("sheet", s.id, place), "small", { "aria-label": `Open sheet ${s.pos}` })));
   return [
     bad.length > 0 && el("h3", {}, "Needs attention"),
     bad.length > 0 && table(["#Sheet", "State", "Order", "Reason", ""], bad.map(row)),
@@ -256,34 +256,21 @@ function sheetScreen(s) {
     button("It is not in the ERP", async () => {
       if (await ask(`The sheet will be entered again at the next start. Is order ${s.order} really not in the ERP list?`, "It is not in the ERP")) act("not_in_erp?id=" + s.id, "", leave);
     }));
-  if (["skipped", "retake"].includes(s.state)) actions.push(
+  if (s.form) actions.push(
     button("Remove from list", () => act("remove?id=" + s.id, "", leave)),
     button("Try again", () => act("retry?id=" + s.id, "", () => go("main"))),
-    button("Choose a new photo", () => pickNewPhoto(s.id), "main"));
+    button("Choose a new photo", () => pickNewPhoto(s.id)));
   actions.push(button("Back", leave));
 
+  const title = el("div", { class: "title" }, el("div", {}, el("h2", {}, `Sheet ${s.pos}: ${NAMES[s.state].toLowerCase().replace("erp", "ERP")}`),
+    el("p", {}, `Batch ${s.batch}, ${s.name}` + (s.erp_no ? `, ERP number ${s.erp_no}` : "") + (s.by_hand ? ", corrected by hand" : ""))), el("div", { class: "buttons" }, actions));
+  if (s.form) return correctScreen(s, title);
   const wrong = new Set(s.problems.map(p => p.row).filter(r => r !== null));
-  const paper = el("div", { class: "paper" });
-  const photo = el("div", { class: "photo", tabIndex: 0 }, paper);
-  const image = el("img", { alt: `Photo of sheet ${s.pos}`, src: `/api/page?id=${s.id}&v=${encodeURIComponent(s.name + s.straight)}`, onload() {
-    for (const row of wrong) if (s.boxes[row]) {
-      const [x, y, w, h] = s.boxes[row], mark = el("div", { class: "mark" });
-      mark.style.left = 100 * x / image.naturalWidth + "%";
-      mark.style.top = 100 * y / image.naturalHeight + "%";
-      mark.style.width = 100 * w / image.naturalWidth + "%";
-      mark.style.height = 100 * h / image.naturalHeight + "%";
-      paper.append(mark);
-      if (row === Math.min(...wrong)) photo.scrollTop = Math.max(0, mark.offsetTop - photo.clientHeight / 2);
-    }
-  } });
-  paper.append(image);
-  const larger = button("Larger photo", () => { larger.textContent = photo.classList.toggle("large") ? "Smaller photo" : "Larger photo"; }, "small");
+  const photo = photoOf(s);
+  photo.mark(wrong);
 
   const v = s.values, facts = v && [["Order", v.order], ["Style", v.style], ["Article", v.article], ["Colour", v.colour], ["Ship", v.ship], ["Page total", v.total ?? ""]];
-  draw(el("div", { class: "title" }, el("div", {}, el("h2", {}, `Sheet ${s.pos}: ${NAMES[s.state].toLowerCase().replace("erp", "ERP")}`),
-      el("p", {}, `Batch ${s.batch}, ${s.name}` + (s.erp_no ? `, ERP number ${s.erp_no}` : ""))), el("div", { class: "buttons" }, actions)),
-    el("div", { class: "sheet" },
-      el("div", {}, photo, el("div", { class: "under" }, el("span", {}, wrong.size && s.boxes.length ? "The wrong lines are marked in red." : ""), larger)),
+  draw(title, el("div", { class: "sheet" }, photo.node,
       el("div", {},
         s.problems.length > 0 && el("ul", { class: "reasons" }, s.problems.map(p => el("li", {}, p.text))),
         v ? el("dl", { class: "facts" }, facts.map(([name, value]) => [el("dt", {}, name), el("dd", {}, value === "" ? "-" : value)]))
@@ -291,6 +278,125 @@ function sheetScreen(s) {
         v && table(["Cartons", "Size", "Cartons x pieces", "#Total", "#Gross kg", "#Net kg", ""], v.rows.map((r, i) =>
           el("tr", { class: wrong.has(i) ? "wrong" : "" }, el("td", {}, r.cartons), el("td", {}, r.size), el("td", {}, r.count),
             ...[r.total, r.gross, r.net].map(n => el("td", { class: "number" }, n)), el("td", {}, wrong.has(i) ? el("strong", {}, "Wrong") : ""))), "values"))));
+}
+
+// The photo with a frame around the lines given to mark().
+function photoOf(s) {
+  const paper = el("div", { class: "paper" }), photo = el("div", { class: "photo", tabIndex: 0 }, paper), note = el("span", {});
+  let lines = new Set(), loaded = false, moved = false;
+  const show = () => {
+    if (!loaded) return;
+    for (const old of paper.querySelectorAll(".mark")) old.remove();
+    for (const line of lines) if (s.boxes[line]) {
+      const [x, y, w, h] = s.boxes[line], mark = el("div", { class: "mark" });
+      mark.style.left = 100 * x / image.naturalWidth + "%";
+      mark.style.top = 100 * y / image.naturalHeight + "%";
+      mark.style.width = 100 * w / image.naturalWidth + "%";
+      mark.style.height = 100 * h / image.naturalHeight + "%";
+      paper.append(mark);
+      if (!moved) photo.scrollTop = Math.max(0, mark.offsetTop - photo.clientHeight / 2);
+      moved = true;
+    }
+    note.textContent = paper.querySelector(".mark") ? "The lines to look at are marked in red." : "";
+  };
+  const image = el("img", { alt: `Photo of sheet ${s.pos}`, src: `/api/page?id=${s.id}&v=${encodeURIComponent(s.name + s.straight)}`, onload() { loaded = true; show(); } });
+  paper.append(image);
+  const larger = button("Larger photo", () => { larger.textContent = photo.classList.toggle("large") ? "Smaller photo" : "Larger photo"; }, "small");
+  return { node: el("div", {}, photo, el("div", { class: "under" }, note, larger)), mark(wanted) { lines = new Set([...wanted].sort((a, b) => a - b)); show(); } };
+}
+
+// --- correcting a sheet by hand
+
+const drafts = new Map();       // what the person has typed, kept while the program is open
+const UNCLEAR = { "carton numbers": ["first", "last"], "number of cartons": ["first", "last", "pieces"], pieces: ["pieces"], "line total": ["pieces"], size: ["size"],
+  "gross weight": ["gross"], "net weight": ["net"], line: ["first", "last", "size", "pieces", "net", "gross"] };
+const TOP = [["order", "Order"], ["style", "Style"], ["article", "Article"], ["colour", "Colour"]];
+
+function correctScreen(s, title) {
+  const key = s.id + " " + s.changed;
+  if (!drafts.has(key)) drafts.set(key, structuredClone(s.form));
+  const form = drafts.get(key), photo = photoOf(s);
+  const list = el("ul", { class: "reasons" }), body = el("tbody", {}), sums = el("p", { class: "sums" });
+  const send = button("Check and enter", async () => {
+    clearTimeout(timer);
+    await act("correct?id=" + s.id, JSON.stringify(form), answer => {
+      if (!answer.ok) { judge(answer); return say("Not entered yet. Put right what is marked in red first.", true); }
+      drafts.delete(key);
+      const mode = state.mode;
+      go("main");
+      say(mode === "paused" || mode === "pausing" ? `Sheet ${s.pos} is typed into the ERP when you press Resume.` : `Sheet ${s.pos} is typed into the ERP next.`);
+    });
+  }, "main big");
+
+  let timer = 0, asked = 0;
+  const changed = () => { clearTimeout(timer); timer = setTimeout(look, 250); };
+  async function look() {
+    const mine = ++asked;
+    try {
+      const answer = await api("check?id=" + s.id, JSON.stringify(form));
+      if (mine === asked && list.isConnected) judge(answer);
+    } catch (error) { say(error.message, true); }
+  }
+
+  function judge(answer) {
+    form.confirmed = answer.confirmed;
+    const open = answer.problems.filter(p => !p.confirmed), wrong = new Set(open.map(p => p.row).filter(r => r !== null));
+    const told = s.problems.filter(p => !p.code && p.text);      // what the ERP said, or what was wrong with the photo
+    list.replaceChildren(...told.map(p => el("li", { class: "told" }, p.text)), ...answer.problems.map(p => el("li", { class: p.confirmed ? "done" : "" }, p.text,
+      p.confirm && el("label", { class: "tick" }, el("input", { type: "checkbox", checked: p.confirmed, onchange(e) {
+        form.confirmed = e.target.checked ? [...form.confirmed, p.text] : form.confirmed.filter(t => t !== p.text);
+        look();
+      } }), "This is right. We counted again."))));
+    if (!open.length) list.append(el("li", { class: "good" }, "Everything fits."));
+    list.classList.toggle("fits", !open.length);
+    [...body.rows].forEach((row, i) => { row.classList.toggle("wrong", wrong.has(i)); row.querySelector(".product").textContent = answer.lines[i] || ""; });
+    sums.textContent = `${count(answer.sums.cartons, "carton")}, ${count(answer.sums.pieces, "piece")}, net ${answer.sums.net} kg, gross ${answer.sums.gross} kg`;
+    photo.mark([...wrong].map(i => form.rows[i]?.line).filter(line => line !== undefined));
+  }
+
+  const field = (from, name, label, more = {}) => el("input", { type: "text", value: from[name] ?? "", "aria-label": label, autocomplete: "off", spellcheck: false,
+    oninput(e) { from[name] = e.target.value; changed(); }, ...more });
+  const tick = (from, label) => el("label", { class: "tick" }, el("input", { type: "checkbox", checked: from.seen, "aria-label": label,
+    onchange(e) { from.seen = e.target.checked; look(); } }), "Compared");
+
+  function lines() {
+    body.replaceChildren(...form.rows.map((r, i) => {
+      const doubt = new Set((r.doubts || []).flatMap(d => UNCLEAR[d] || []));
+      const cell = (name, label, more = {}) => el("td", {}, field(r, name, `Line ${i + 1} ${label}`, { class: name + (doubt.has(name) ? " unclear" : ""), inputMode: "decimal", ...more }));
+      return el("tr", {}, cell("first", "first carton", { onchange: sort }), cell("last", "last carton"), cell("size", "size", { inputMode: "text" }), cell("pieces", "pieces"),
+        el("td", { class: "number product" }), cell("net", "net"), cell("gross", "gross"),
+        el("td", { class: "act" }, r.unclear && tick(r, `Line ${i + 1} compared`),
+          button("Delete", () => { form.rows.splice(i, 1); lines(); look(); }, "small", { "aria-label": `Delete line ${i + 1}` })));
+    }));
+  }
+  function sort(event) {        // a line that was added at the end goes to its place
+    const moved = form.rows[event.target.closest("tr").rowIndex - 1];
+    const number = r => Number(r.first) || Infinity, before = form.rows.map(number).join();
+    form.rows.sort((a, b) => number(a) - number(b) || 0);
+    if (form.rows.map(number).join() === before) return;
+    lines();
+    look();
+    setTimeout(() => body.rows[form.rows.indexOf(moved)].querySelector(".last").focus());
+  }
+  const more = button("Add a line", () => {
+    const last = form.rows.at(-1), next = last ? Number(last.last || last.first) + 1 : 1;
+    form.rows.push({ first: next ? String(next) : "", last: "", size: "", pieces: "", net: "", gross: "" });
+    lines();
+    look();
+    body.rows[body.rows.length - 1].querySelector(".size").focus();
+  });
+
+  const ship = el("select", { "aria-label": "Ship", onchange(e) { form.ship = e.target.value; look(); } },
+    [["", "Choose"], ["SEA", "Sea"], ["AIR", "Air"]].map(([value, text]) => el("option", { value, selected: form.ship === value }, text)));
+  lines();
+  draw(title, el("div", { class: "sheet correct" }, photo.node, el("div", {}, list,
+    el("dl", { class: "facts edit" }, TOP.map(([name, label]) => [el("dt", {}, label), el("dd", {}, field(form, name, label))]),
+      el("dt", {}, "Ship"), el("dd", {}, ship), el("dt", {}, "Page total"), el("dd", {}, field(form, "total", "Page total", { inputMode: "numeric" }))),
+    form.unclear.length > 0 && el("p", { class: "top" }, `Not clear in the photo: ${form.unclear.join(", ")}.`, tick(form, "Top of the page compared")),
+    el("table", { class: "values edit" }, el("thead", {}, el("tr", {}, ["Carton", "to", "Size", "Pieces", "#Cartons x pieces", "Net kg", "Gross kg", ""].map(h =>
+      el("th", { class: h.startsWith("#") ? "number" : "", scope: "col" }, h.replace("#", ""))))), body),
+    el("div", { class: "finish" }, sums, el("div", { class: "buttons" }, more, send)))));
+  look();
 }
 
 let newPhotoFor = 0;

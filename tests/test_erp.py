@@ -4,8 +4,9 @@ from dataclasses import replace
 
 import pytest
 
+from packflow.checks import too_heavy
 from packflow.erp import ErpSettings, Session, StopBatch
-from packflow.erp.plan import quantity_problems, same_style, too_heavy, totals_for
+from packflow.erp.plan import quantity_problems, same_style, totals_for
 from packflow.sheet import Row, Sheet
 from practice_erp.server import PracticeErp
 
@@ -63,6 +64,20 @@ def test_an_entered_order_is_found_in_a_slow_or_long_list(erp, settings, mode):
     erp.saved = [row | {"no": f"DEMO-IPL-{i:05}", "ref": f"{200000000 + i}-DEMO"} for i in range(30)] + [row | {"no": "DEMO-IPL-00077", "ref": "123456700-DEMO-X"}]
     got = run(settings, sheet())
     assert got.state == "skipped" and "DEMO-IPL-00077" in got.reason and erp.save_requests == 0
+
+
+def test_a_person_can_confirm_a_quantity_but_never_a_size_that_is_not_ordered(erp, settings):
+    few = copy.deepcopy(sheet())
+    few.rows, few.total = few.rows[:3] + [Row(11, 14, "40", 4, 24, 96, 7900, 6900)], 324
+    got = run(settings, few)
+    assert got.state == "skipped" and len(got.questions) == 1 and got.questions[0].startswith("Size 40: 96 packed"), got
+    assert run(settings, few, confirmed=["Size 40: 97 packed, 190 ordered"]).questions == got.questions        # only exactly this answer counts
+    strange = copy.deepcopy(few)
+    strange.rows[3].size = "42"
+    refused = run(settings, strange)
+    assert refused.state == "skipped" and "Size 42 is not in this order" in refused.reason and refused.questions == ()
+    assert run(settings, strange, confirmed=refused.reason.split("; ")).state == "skipped" and erp.save_requests == 0
+    assert run(settings, few, confirmed=got.questions).state == "entered" and erp.saved[0]["quantity"] == 324
 
 
 def test_sheets_that_do_not_fit_the_order_are_skipped_and_the_next_one_goes_in(erp, settings):
@@ -172,5 +187,5 @@ def test_rules_without_a_browser():
     assert quantity_problems(sheet(), {(36,): 75, (38,): 100}, 10) == ["Size 38: 150 packed, 100 ordered", "Size 40 is not in this order"]
     heavy = sheet()
     heavy.rows[0].gross = 12500
-    assert too_heavy(sheet()) == [] and "at most 12.000" in too_heavy(heavy)[0]
+    assert too_heavy(sheet()) == [] and "at most 12.000" in too_heavy(heavy)[0].text
     assert [str(v) for v in totals_for(sheet()).values()] == ["426", "116.7", "135.1", "19"]

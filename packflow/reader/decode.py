@@ -16,7 +16,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from ..checks import BOXES, _size_key, check
+from ..checks import BOXES, size_numbers, check
 from ..sheet import Row
 from .parse import FIELDS, HEAD, HEADER, LINE, NAMES, TOTAL, Parsed, Written, _after, _before, _cartons, _doubt, _is_corrections, _label, _plain, _total, _weights, parse
 from .recognise import ALPHABET
@@ -302,7 +302,7 @@ def search(lines: Sequence[tuple[list[Choice], float]], totals: dict[int, float]
                 both = cost + c.cost
                 size = above if c.values[2] == DITTO else c.values[2]
                 if (both + rest[i + 1] > budget or not size or pieces + c.values[5] > most or gross_first not in (None, c.gross_first)
-                        or above and _size_key(above) > _size_key(size)):
+                        or above and size_numbers(above) > size_numbers(size)):
                     continue
                 to = (c.values[1], size, pieces + c.values[5], c.gross_first)
                 edges.append((state, to, (*c.values[:2], size, *c.values[3:]), c.cost))
@@ -466,7 +466,7 @@ def _refused(plain: Parsed) -> Parsed:
 
 def uneven(rows: list[Row]) -> dict[str, set[int]]:
     """Rows whose size breaks the even steps of the page (38, 40, 44), or whose weight does not follow from the pieces of the other rows."""
-    keys = [_size_key(r.size) for r in rows]
+    keys = [size_numbers(r.size) for r in rows]
     jumps = {i: tuple(b - a for a, b in zip(keys[i - 1], k)) + (len(k),) for i, k in enumerate(keys) if i and keys[i - 1] != k}
     kinds = list(jumps.values())
     usual = max(kinds, key=kinds.count, default=None)

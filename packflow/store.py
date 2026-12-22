@@ -13,6 +13,7 @@ from .sheet import Row, Sheet
 
 # waiting -> reading -> ready -> entering -> saving -> entered, or practised (practice mode, nothing saved),
 # skipped, retake (new photo needed), unsure (a person must look in the ERP), removed (from the list)
+# `by_hand`: a person corrected the sheet; it holds what the reader had found, "{}" for nothing. Such a sheet is never read from its photo again.
 IN_WORK = ("reading", "ready", "entering", "saving")
 
 TABLES = """
@@ -22,7 +23,8 @@ create table if not exists sheets (
     id integer primary key autoincrement, batch integer not null references batches(id), pos integer not null, name text not null,
     path text not null, hash text not null default '', state text not null default 'waiting', order_no text not null default '',
     sheet text not null default '', page text not null default '', boxes text not null default '[]',
-    problems text not null default '[]', erp_no text not null default '', updated text not null);
+    problems text not null default '[]', erp_no text not null default '', updated text not null,
+    confirmed text not null default '[]', by_hand text not null default '');
 create index if not exists sheets_batch on sheets(batch, state);
 create index if not exists sheets_state on sheets(state);
 create index if not exists sheets_hash on sheets(hash);
@@ -47,6 +49,10 @@ class Store:
         self._db.execute("pragma journal_mode = wal")
         self._db.execute("pragma synchronous = full")     # a power cut must not lose "saving"
         self._db.executescript(TABLES)
+        have = {r["name"] for r in self._db.execute("pragma table_info(sheets)")}
+        for name, start in (("confirmed", "[]"), ("by_hand", "")):          # databases from before version 0.1
+            if name not in have:
+                self._db.execute(f"alter table sheets add column {name} text not null default '{start}'")
 
     def close(self) -> None:
         with self._lock:
@@ -110,7 +116,7 @@ class Store:
     def move(self, sheet: int, before: Iterable[str], state: str, /, **values) -> bool:
         """Change the state, but only from one of the states in `before`. False when the sheet was in another state."""
         before = tuple(before)
-        for key in ("problems", "boxes"):
+        for key in ("problems", "boxes", "confirmed"):
             if key in values:
                 values[key] = json.dumps(values[key])
         if isinstance(values.get("sheet"), Sheet):
@@ -165,4 +171,5 @@ def _marks(values: tuple) -> str:
 
 
 def _unpacked(row: dict) -> dict:
-    return row | {"sheet": json.loads(row["sheet"]) if row["sheet"] else None, "boxes": json.loads(row["boxes"]), "problems": json.loads(row["problems"])}
+    return row | {"sheet": json.loads(row["sheet"]) if row["sheet"] else None, "boxes": json.loads(row["boxes"]), "problems": json.loads(row["problems"]),
+                  "confirmed": json.loads(row["confirmed"])}

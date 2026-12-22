@@ -121,3 +121,51 @@ def test_phone_code_and_phone_photos(page):
     relay.shutdown()
     relay.server_close()
     expect(page.get_by_text("Phone photos: No internet connection.")).to_be_visible(timeout=9000)
+
+
+def test_a_skipped_sheet_is_corrected_in_its_table(page):
+    login(page, practice=False)
+    page.set_input_files("#files", [photo(page, "a.jpg", A + " wrong"), photo(page, "b.jpg", B + " blurred")])
+    page.get_by_role("button", name="Start", exact=True).click()
+    expect(page.get_by_text("New photo needed")).to_be_visible()
+    until(lambda: page.evaluate("fetch('/api/state').then(r => r.json())")["mode"] == "idle")
+    page.get_by_role("button", name="Open sheet 1").click()
+    problems, send = page.locator(".reasons"), page.get_by_role("button", name="Check and enter")
+    expect(problems).to_contain_text("Carton 4: gross 9.000 and net 7.400 do not fit a known box")
+    expect(page.locator(".values tr.wrong")).to_have_count(1)
+    send.click()
+    expect(page.get_by_text("Not entered yet.")).to_be_visible()
+    assert page.world.saved == []
+
+    page.get_by_label("Line 2 net").fill("8.0")
+    expect(problems).to_have_text("Everything fits.")
+    page.get_by_role("button", name="Add a line").click()                 # a line that was missed between the others
+    page.get_by_label("Line 2 first carton").fill("5")
+    page.get_by_label("Line 2 last carton").fill("5")
+    page.get_by_label("Line 3 first carton").fill("4")
+    page.get_by_label("Line 3 first carton").press("Tab")
+    expect(page.get_by_label("Line 2 first carton")).to_have_value("4")
+    expect(page.get_by_label("Line 2 last carton")).to_be_focused()
+    page.get_by_role("button", name="Delete line 2").click()
+    page.get_by_label("Line 2 first carton").fill("4")
+    page.get_by_label("Line 2 last carton").fill("4")
+    page.get_by_role("button", name="Back").click()                      # what was typed is kept
+    page.get_by_role("button", name="Open sheet 1").click()
+    expect(page.get_by_label("Line 2 net")).to_have_value("8.0")
+    expect(page.get_by_text("4 cartons, 90 pieces, net 23.000 kg, gross 27.000 kg")).to_be_visible()
+    send.click()
+    expect(page.get_by_text("Entered", exact=True)).to_be_visible()
+    assert page.world.saved == [A] and page.world.typed[-1][0].rows[1].net == 8000
+
+    page.get_by_role("button", name="Open sheet 2").click()                # nothing was read: the table starts empty
+    expect(problems).to_contain_text("The photo is blurred.")
+    for label, value in {"Order": B, "Style": "T10-ABC-DEMO-100", "Article": "100200", "Colour": "BLUE", "Page total": "20"}.items():
+        page.get_by_label(label, exact=True).fill(value)
+    page.get_by_role("button", name="Add a line").click()
+    for label, value in {"size": "44/46", "pieces": "20", "net": "5", "gross": "6"}.items():
+        page.get_by_label(f"Line 1 {label}").fill(value)
+    expect(problems).to_contain_text("Choose Sea or Air")
+    page.get_by_label("Ship", exact=True).select_option("AIR")
+    send.click()
+    expect(page.get_by_text("Entered", exact=True)).to_have_count(2)
+    assert page.world.saved == [A, B] and page.world.typed[-1][0].ship == "AIR"

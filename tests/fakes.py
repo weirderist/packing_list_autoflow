@@ -28,6 +28,8 @@ class World:
         self.login_fails = ""
         self.no_reader = ""             # why the reader itself cannot work
         self.loaded = 0
+        self.typed = []                 # every sheet that reached the ERP, with what the person had confirmed
+        self.asks = ()                  # what the ERP part finds unusual
 
     def hold(self, place, order):
         self.gates[place, order] = threading.Event()
@@ -67,13 +69,17 @@ class World:
             def __exit__(self, *exc):
                 assert threading.get_ident() == world.sessions[-1]
 
-            def enter(self, sheet, saving=None):
+            def enter(self, sheet, saving=None, confirmed=()):
                 world._at("type", sheet.order)
                 if sheet.order == "100000666":
                     raise RuntimeError(f"broke before the save, typed {chosen.password}")
+                world.typed.append((sheet, list(confirmed)))
+                asks = tuple(t for t in world.asks if t not in confirmed)
+                if asks:
+                    return SimpleNamespace(state="skipped", reason="; ".join(asks), erp_no="", questions=asks)
                 if chosen.practice:
                     world.practised.append(sheet.order)
-                    return SimpleNamespace(state="practised", reason="Everything fitted", erp_no="")
+                    return SimpleNamespace(state="practised", reason="Everything fitted", erp_no="", questions=())
                 saving()
                 world._at("save", sheet.order)
                 if sheet.order == "100000777":
@@ -81,7 +87,7 @@ class World:
                 if sheet.order == "100000888":
                     raise StopBatch(f"The ERP refused {chosen.password}")
                 world.saved.append(sheet.order)
-                return SimpleNamespace(state="entered", reason="", erp_no=f"PK-{len(world.saved)}")
+                return SimpleNamespace(state="entered", reason="", erp_no=f"PK-{len(world.saved)}", questions=())
         return Session()
 
     def parts(self):

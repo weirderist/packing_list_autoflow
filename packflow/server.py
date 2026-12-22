@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import __version__, checks, inbox, paths, settings, update
+from . import __version__, checks, correct, inbox, paths, settings, update
 from .engine import Engine, load_parts
 from .inbox import Refused
 from .phones import Phones, Stuck
@@ -104,7 +104,9 @@ class App:
 
     def sheet(self, number: int) -> dict:
         record = self._record(number)
-        out = _short(record) | {"problems": record["problems"], "boxes": record["boxes"], "straight": bool(record["page"]), "values": None}
+        out = _short(record) | {"problems": record["problems"], "boxes": record["boxes"], "straight": bool(record["page"]), "values": None,
+                                "form": correct.as_form(record) if record["state"] in ("skipped", "retake") else None, "changed": record["updated"],
+                                "by_hand": bool(record["by_hand"])}
         if record["sheet"]:
             sheet = to_sheet(record)
             rows = [{"cartons": str(r.first) if r.first == r.last else f"{r.first} to {r.last}", "size": r.size, "count": f"{r.cartons} x {r.pieces}",
@@ -112,6 +114,10 @@ class App:
             out["values"] = {"order": sheet.order, "style": sheet.style, "article": sheet.article, "colour": sheet.colour, "ship": sheet.ship,
                              "total": sheet.total, "rows": rows}
         return out
+
+    def judge(self, number: int, form: dict) -> dict:
+        """What is still wrong with a table that the person is correcting. Nothing is kept."""
+        return correct.judge(self._record(number), form)[1]
 
     def picture(self, number: int, page: bool) -> Path:
         record = self._record(number)
@@ -279,6 +285,8 @@ class Handler(BaseHTTPRequestHandler):
             case "/api/stop": engine.stop()
             case "/api/skip": engine.skip(number)
             case "/api/retry": engine.retry(number)
+            case "/api/check": return app.judge(number, json.loads(body))
+            case "/api/correct": return engine.correct(number, json.loads(body))
             case "/api/remove": engine.remove(number)
             case "/api/in_erp": engine.found_in_erp(number, True)
             case "/api/not_in_erp": engine.found_in_erp(number, False)
@@ -309,7 +317,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": str(no)}, 409)
         except ConnectionError:
             pass
-        except (ValueError, AttributeError):
+        except (ValueError, AttributeError, KeyError, TypeError):
             self._json({"error": "The request was not understood"}, 400)
         except Exception:
             log.exception("request")
