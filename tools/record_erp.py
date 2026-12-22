@@ -22,7 +22,7 @@ from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import Page, sync_playwright
 
 from packflow.erp import ErpSettings, Session, StopBatch
-from packflow.erp.driver import LIST, TOOLS, VIEWPORT, SkipSheet
+from packflow.erp.driver import IN_USE, LIST, TOOLS, VIEWPORT, SkipSheet
 from packflow.sheet import Sheet
 from tools import truth
 
@@ -90,6 +90,8 @@ class Recorder:
 
     def message(self, box) -> None:
         self.note(f"message  {box.type}: {box.message!r}")
+        if IN_USE.search(box.message):             # the owner is signing in and wants to get in
+            return box.accept()
         self.messages.append(box.message)
         box.accept() if box.type in ("alert", "beforeunload") else box.dismiss()
 
@@ -159,6 +161,11 @@ def tour(rec: Recorder, page: Page, address: str, look: list[str], sheet: Sheet 
         _step(rec, page, f"Looking at the entry of order {order}", lambda: _look(rec, session, order))
     if sheet:
         _step(rec, page, f"Trying order {sheet.order} without saving", lambda: _try(rec, session, sheet))
+    try:
+        page.goto(session.origin + "/Login/Logout", wait_until="commit", timeout=10_000)       # else the login stays "in use"
+        print("Signed out.")
+    except BrowserError:
+        pass
 
 
 def _step(rec: Recorder, page: Page, title: str, work: Callable[[], None]) -> None:

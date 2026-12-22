@@ -35,7 +35,8 @@ class PracticeErp(ThreadingHTTPServer):
     """`mode` changes how it misbehaves: "", "silent_save" (no message), "refuse_save", "lost_save" (says saved, keeps nothing),
     "late_list" (the list stays empty for a second), "embed" (an entry opens in a frame
     that covers the list, as in the real one). Several can be combined: "embed lost_save".
-    "bad_line": the list page fails five times before it opens. "spoil": the page sends other numbers than it shows."""
+    "bad_line": the list page fails five times before it opens. `in_use`: somebody is signed in with
+    this login. "spoil": the page sends other numbers than it shows."""
     daemon_threads = True
 
     def __init__(self, port: int = 0, password: str = "demo", mode: str = "", delay_ms: int = 150):
@@ -46,6 +47,8 @@ class PracticeErp(ThreadingHTTPServer):
         self.save_requests = 0
         self.login_tries = 0
         self.failures = 5
+        self.in_use = False
+        self.logouts = 0
 
     @property
     def address(self) -> str:
@@ -92,6 +95,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send((PAGES / "login.html").read_text(encoding="utf-8").replace("{{KIND}}", "master"))
         if path == "/Login/SupplierLogin":
             return self.send((PAGES / "login.html").read_text(encoding="utf-8").replace("{{KIND}}", "supplier"))
+        if path == "/Login/Logout":
+            self.server.sessions.clear()
+            self.server.in_use = False
+            self.server.logouts += 1
+            return self.go("/Login/LoginIndex")
         if not self.signed_in():
             return self.go("/Login/LoginIndex")
         if path == "/DefaultPage/DefaultPage":
@@ -120,6 +128,12 @@ class Handler(BaseHTTPRequestHandler):
             if form.get("password", [""])[0] != self.server.password:
                 return self.send((PAGES / "login.html").read_text(encoding="utf-8").replace("{{KIND}}", form.get("kind", ["master"])[0])
                                  .replace("<!--error-->", "<p class=error>Invalid user name or password</p>"))
+            if self.server.in_use and "relogin" not in form:
+                again = """<script>if (confirm("User Already LogIn - 203.0.113.5, Do you want to Relogin ?")) {
+                    const f = document.querySelector("form"), i = (name, value) => Object.assign(document.createElement("input"), {type: "hidden", name, value});
+                    f.append(i("relogin", "1"), i("password", PASS)); f.submit() } else alert("User Already LogIn-203.0.113.5")</script>"""
+                return self.send((PAGES / "login.html").read_text(encoding="utf-8").replace("{{KIND}}", form.get("kind", ["master"])[0])
+                                 .replace("</body>", "") + again.replace("PASS", json.dumps(self.server.password)))
             sid = secrets.token_hex(8)
             self.server.sessions.add(sid)
             return self.go("/DefaultPage/DefaultPage", [("Set-Cookie", f"sid={sid}; Path=/; HttpOnly")])

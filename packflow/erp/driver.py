@@ -28,6 +28,7 @@ LIST = ["JobPackNo", "RefNo", "Quantity"]
 FOUND = ["Ref No", "Job No", "Balance"]
 VIEWPORT = {"width": 1500, "height": 850}
 GRID = ["CTN From", "CTN To", "Size", "PCS/CTN", "NO CTN"]
+IN_USE = re.compile(r"already\s+log", re.I)            # "User Already LogIn - ..., Do you want to Relogin ?"
 CHANGES = re.compile(r"/(Save|Update|Delete)JobPackingList\b", re.I)      # requests that change something in the ERP
 
 
@@ -74,6 +75,7 @@ class Session:
         self.origin, self.start_url = f"{parts.scheme}://{parts.netloc}", parts.geturl()
         self.messages: list[str] = []
         self.logins = 0
+        self._in_use = False                     # the ERP says that this login is open somewhere else
         self._sheet: Sheet | None = None
         self._job = ""
         self._may_save = self._sent = False      # the gate is open for one save; a save went through
@@ -100,12 +102,23 @@ class Session:
 
     def __exit__(self, *exc) -> None:
         try:
+            if self.page.url.startswith(self.origin):      # else the ERP says "already logged in" the next time, to the person too
+                self.page.goto(self.origin + "/Login/Logout", wait_until="commit", timeout=10_000)
+        except BrowserError:
+            pass
+        try:
             self._ctx.close()
         except BrowserError:
             pass
         self._pw.stop()
 
     def _on_message(self, box) -> None:
+        if IN_USE.search(box.message):
+            # One login works in one place at a time, and a window that was only closed still counts. So the first login of a batch
+            # takes over. A later one does not: then a person has signed in meanwhile, and the batch waits for them.
+            self._in_use = not (box.type == "confirm" and self.logins == 1)
+            box.dismiss() if self._in_use and box.type == "confirm" else box.accept()
+            return
         self.messages.append(box.message)
         box.accept() if box.type in ("alert", "beforeunload") else box.dismiss()
 
@@ -232,6 +245,7 @@ class Session:
 
     def _login(self) -> None:
         self.logins += 1
+        self._in_use = False
         if self.logins > 4:
             raise StopBatch("The ERP keeps signing out. Is this login open on another PC?")
         if not (self.s.user and self.s.password):
@@ -250,9 +264,11 @@ class Session:
         except (BrowserError, SkipSheet) as e:
             raise StopBatch("The ERP login page looks different from what the program knows") from e
         try:
-            self._wait(lambda: "/login" not in self.page.url.lower() and not self._password_box().count(), "the start page")
+            self._wait(lambda: self._in_use or "/login" not in self.page.url.lower() and not self._password_box().count(), "the start page")
         except SkipSheet:
             raise StopBatch("The ERP did not accept the user name or password. Check them in Settings") from None
+        if self._in_use:
+            raise StopBatch("Somebody else is using this ERP login now. Sign out there, then press Resume")
 
     def _open_list(self) -> None:
         for _ in range(2):

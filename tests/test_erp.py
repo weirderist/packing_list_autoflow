@@ -138,6 +138,23 @@ def test_a_bad_line_is_tried_again(erp, settings):
     assert erp.failures == 0 and erp.save_requests == 1
 
 
+def test_the_first_login_takes_over_and_signs_out_at_the_end(erp, settings):
+    """The ERP remembers a login whose window was only closed, and asks "User Already LogIn ... Relogin?"."""
+    erp.in_use = True
+    assert run(settings, sheet()).state == "entered"
+    assert erp.logouts == 1 and not erp.in_use
+
+
+def test_a_person_who_signs_in_during_the_batch_is_not_thrown_out(erp, settings):
+    with Session(settings, practice=False, headless=True, patience=6) as s:
+        assert s.enter(sheet()).state == "entered"
+        erp.sessions.clear()
+        erp.in_use = True
+        with pytest.raises(StopBatch, match="Somebody else is using"):
+            s.enter(copy.replace(sheet(), order="123457100", style="T50S15-ABC-LOTUS-51"))
+        assert erp.in_use and erp.save_requests == 1
+
+
 def test_a_sheet_with_a_problem_never_reaches_the_erp(erp, settings):
     bad = sheet(); bad.rows[0].pieces = 21
     assert run(settings, bad).state == "skipped" and erp.login_tries == 0
