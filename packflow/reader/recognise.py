@@ -1,0 +1,92 @@
+"""Our own recogniser for one handwritten line (a small network run with onnxruntime)."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-/x=.,"(): '       # class 0 is "nothing here", then these in order
+HEIGHT = 56             # of the network input
+SCALE = 0.6             # crops are shrunk by this, never stretched to a height, so a digit always has its natural size
+TALL = 96               # crop rows used at most
+LIMIT = 1120            # widest input
+
+
+@dataclass
+class Text:
+    text: str
+    confidence: list[float]     # per character, 0..1
+
+
+def network_input(crop: np.ndarray) -> np.ndarray:
+    """Gray crop (dark on white) -> HEIGHT x width floats, ink = 1, padded to a multiple of 8."""
+    h, w = crop.shape
+    if h > TALL and w > 4 * h:      # scraps of the lines above or below: keep the rows with the most ink, so the digits stay large
+        ink = np.concatenate([[0], np.cumsum((255.0 - crop).sum(1))])
+        top = int((ink[TALL:] - ink[:-TALL]).argmax())
+        crop, h = crop[top:top + TALL], TALL
+    s = min(SCALE, HEIGHT / h, LIMIT / w)
+    small = cv2.resize(crop, (max(8, round(w * s)), max(4, round(h * s))), interpolation=cv2.INTER_AREA)
+    h, w = small.shape
+    out = np.zeros((HEIGHT, (w + 8 + 7) // 8 * 8), np.float32)
+    top = (HEIGHT - h) // 2
+    out[top:top + h, 4:4 + w] = 1 - small.astype(np.float32) / 255
+    return out
+
+
+def decode(prob: np.ndarray) -> Text:
+    """Best character at each step, repeats joined. A character is as sure as its best step; an extra character that was nearly
+    read beside it lowers it too."""
+    best = prob.argmax(1)
+    text: list[str] = []
+    sure: list[float] = []
+    place: list[int] = []
+    last = 0
+    for t, c in enumerate(best):
+        p = float(prob[t, c])
+        if c and c != last:
+            text.append(ALPHABET[c - 1])
+            sure.append(p)
+            place.append(t)
+        elif c:
+            sure[-1] = max(sure[-1], p)
+        last = c
+    if text:
+        for t in np.flatnonzero(best == 0):
+            c = int(prob[t, 1:].argmax())
+            i = int(np.abs(np.array(place) - t).argmin())
+            near = {text[j] for j in (i - 1, i, i + 1) if 0 <= j < len(text)}
+            if ALPHABET[c] not in near:         # a neighbour fading out is no doubt
+                sure[i] = min(sure[i], 1 - float(prob[t, c + 1]))
+    return Text("".join(text), sure)
+
+
+class Recogniser:
+    def __init__(self, model: Path):
+        import onnxruntime as ort
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 2
+        options.enable_cpu_mem_arena = False
+        options.log_severity_level = 3
+        self.session = ort.InferenceSession(str(model), options, providers=["CPUExecutionProvider"])
+
+    def probabilities(self, crop: np.ndarray) -> np.ndarray:
+        """Steps x (1 + ALPHABET)."""
+        return self.session.run(None, {"line": network_input(crop)[None, None]})[0][0]
+
+    def read(self, crop: np.ndarray) -> Text:
+        return decode(self.probabilities(crop))
+
+
+MODELS = Path(__file__).with_name("models")
+
+
+def load_recognisers(folder: Path = MODELS) -> list:
+    """The independent readers that must agree: ours (A) and, when its model is there, the second one (B)."""
+    out: list = [Recogniser(folder / "reader_a.onnx")]
+    if (folder / "reader_b.onnx").exists():
+        from .recognise_b import RecogniserB
+        out.append(RecogniserB(folder / "reader_b.onnx"))
+    return out
