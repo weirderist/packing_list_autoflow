@@ -1,0 +1,31 @@
+# Private: order data, photos, videos, logins. Never commit.
+/data/
+/inbox/
+.env
+.env.*
+*.jpg
+*.jpeg
+*.heic
+*.mp4
+*.db
+*.db-*
+*.log
+
+# Notes for Claude, kept on the developer's PC only
+CLAUDE.md
+CLAUDE.local.md
+/.claude/
+/notes/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Builds and downloads
+/build/
+/dist/
+/node_modules/
+.wrangler/
+.dev.vars
