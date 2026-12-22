@@ -1,0 +1,32 @@
+<div><span class="tab active" data-pane="info">Order Info</span><span class="tab" data-pane="details">Packing Details</span></div>
+<div class="pane active" id="info"><div class="f"><label>Company</label><input value="DEMO COMPANY" readonly><label>Quantity</label><input id="qty" readonly><label>Supplier</label><input id="supplier" readonly>
+<label>Job No</label><input id="job" readonly><label>Order No</label><input id="order" readonly><label>PackingNo</label><input id="packno" readonly><label>Style</label><input id="style" readonly><label>Entry Date</label><input value="01/01/2026"><label>Ship Mode</label><span><select id="ship"><option>--Select Shipment Mode--</option><option>SEA</option><option>AIR</option></select></span></div></div>
+<div class="pane" id="details"><div class="scroll"><table id="grid"><thead><tr><th>S.No</th><th>CTN From</th><th>CTN To</th><th>Color</th><th>Size</th><th>Qty</th><th>PCS /CTN</th><th>NO CTN</th><th>TTL PCS</th><th>NW KGS / CTN</th><th>GW KGS / CTN</th><th>Length</th><th>Width</th><th>Height</th><th>Cardons Code</th><th>Ctn Size</th><th>+</th><th>-</th></tr></thead><tbody></tbody></table></div>
+<p><button class="btn">SHORT /EXCESS QTY</button></p><table id="sum"></table><p><button class="btn">APPLY CTN NOS</button> <button class="btn">APPLYCTNSIZES</button></p>
+<div class="f"><label>TTL Pcs</label><input id="tp" readonly><label>Nt Wt</label><input id="tn" readonly><label>G Wt</label><input id="tg" readonly><label>TTL Ctn</label><input id="tc" readonly></div></div>
+<p><button class="btn green" id="save">SAVE</button> <button class="btn red" onclick="location='/JobPackingListMain/JobPackingListMainIndex'">CLOSE</button></p>
+<script>
+const id = x => document.getElementById(x), num = (tr, k) => Number(tr.querySelector(`[data-k=${k}]`).value), put = (tr, k, v) => tr.querySelector(`[data-k=${k}]`).value = v, body = document.querySelector("#grid tbody");
+document.querySelectorAll(".tab").forEach(t => t.onclick = () => document.querySelectorAll(".tab,.pane").forEach(e => e.classList.toggle("active", e === t || e.id === t.dataset.pane)));
+let order;
+function line(l, v) { const cell = (k, ro) => el("td", {}, Object.assign(el("input", {type: ro || k === "code" ? "text" : "number", step: "any", readOnly: !!ro, value: v[k] ?? "0"}), {onchange: () => changed(tr, k)}));
+  const tr = el("tr"); tr.line = l; const parts = {from: cell("from"), to: cell("to"), pcs: cell("pcs"), no: cell("no"), ttl: cell("ttl", 1), nw: cell("nw"), gw: cell("gw"), l: cell("l"), w: cell("w"), h: cell("h"), code: cell("code"), size: cell("size", 1)};
+  for (const k in parts) parts[k].firstChild.dataset.k = k;
+  tr.append(el("td"), parts.from, parts.to, el("td", {textContent: l.colour}), el("td", {textContent: l.size}), el("td", {textContent: l.qty}), parts.pcs, parts.no, parts.ttl, parts.nw, parts.gw, parts.l, parts.w, parts.h, parts.code, parts.size,
+    el("td", {}, el("button", {className: "btn green round", textContent: "+", onclick: async () => { await wait(60); tr.after(line(l, {from: num(tr, "from"), to: num(tr, "to"), pcs: num(tr, "pcs"), no: 1, code: "", size: ""})); sums() }})),
+    el("td", {}, el("button", {className: "btn red round", textContent: "-", onclick: async () => { await wait(60); tr.remove(); sums() }}))); return tr }
+// Like the real one: a new number of cartons renumbers this line and every line below it.
+function changed(tr, k) { if (k === "no") { let next = num(tr, "from"); for (let t = tr; t; t = t.nextElementSibling) { put(t, "from", next); put(t, "to", next + num(t, "no") - 1); next += num(t, "no") } } sums() }
+function sums() { const all = [...body.rows], sizes = [...new Map(order.lines.map(l => [l.colour + l.size, l])).values()], sum = f => all.reduce((a, t) => a + f(t), 0);
+  all.forEach((t, i) => { t.cells[0].textContent = i + 1; put(t, "ttl", num(t, "pcs") * num(t, "no")); put(t, "size", num(t, "l") ? `${num(t, "l")}X${num(t, "w")}X${num(t, "h")}` : "") });
+  const packed = l => all.filter(t => t.line === l).reduce((a, t) => a + num(t, "ttl"), 0), r = (name, f) => el("tr", {}, el("td", {textContent: name}), ...sizes.map(l => el("td", {textContent: f(l)})));
+  id("sum").replaceChildren(el("tr", {}, el("th", {textContent: "Size"}), ...sizes.map(l => el("th", {textContent: l.size}))), r("OrderQty", l => l.qty), r("Packed", packed), r("Short Qty", l => Math.max(0, l.qty - packed(l))), r("Excess Qty", l => Math.max(0, packed(l) - l.qty)));
+  id("tp").value = sum(t => num(t, "ttl")); id("tn").value = sum(t => num(t, "nw") * num(t, "no")).toFixed(2); id("tg").value = sum(t => num(t, "gw") * num(t, "no")).toFixed(2); id("tc").value = sum(t => num(t, "no")) }
+id("save").onclick = async () => { const b = id("save"); if (id("ship").selectedIndex === 0) return alert("Select Ship Mode"); b.textContent = "SAVING..."; b.disabled = true; await wait(DELAY);
+  const rows = [...body.rows].map(t => ({colour: t.line.colour, size: t.line.size, from: num(t, "from"), to: num(t, "to"), pcs: num(t, "pcs"), no: num(t, "no"), total: num(t, "ttl"), nw: num(t, "nw"), gw: num(t, "gw"), box: t.querySelector("[data-k=size]").value}));
+  const answer = await (await fetch("/api/save", {method: "POST", body: JSON.stringify({job: order.job, ship: id("ship").value, rows})})).json();
+  if (answer.message) alert(answer.message); if (!answer.message || answer.message.startsWith("Data Saved")) location = "/JobPackingListMain/JobPackingListMainIndex"; else { b.textContent = "SAVE"; b.disabled = false } };
+(async () => { await wait(DELAY); const all = await (await fetch("/api/orders")).json(), saved = await (await fetch("/api/saved")).json(); order = all.find(o => o.job === new URLSearchParams(location.search).get("JobNo")); select2(id("ship"));
+  id("qty").value = order.lines.reduce((a, l) => a + l.qty, 0); id("supplier").value = order.supplier; id("job").value = order.job; id("order").value = order.order; id("style").value = order.style; id("packno").value = "DEMO-IPL-" + String(saved.length + 1).padStart(5, "0");
+  body.append(...order.lines.map((l, i) => line(l, {from: i + 1, to: i + 1, pcs: l.qty, no: 1, code: "", size: ""}))); sums() })();
+</script>

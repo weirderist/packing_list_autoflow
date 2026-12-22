@@ -1,0 +1,118 @@
+"""Serves the fake ERP on 127.0.0.1. `python -m practice_erp` runs it on port 8099 (user: maker, password: demo)."""
+from __future__ import annotations
+
+import json
+import secrets
+import threading
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+PAGES = Path(__file__).parent / "pages"
+
+
+def demo_orders() -> dict[str, dict]:
+    def order(n, ref, style, colours, sizes):
+        return {"job": f"DEMO-JOB-{n:05}", "order": f"DEMO-ION-{n:05}", "ref": ref, "style": style, "supplier": "DEMO GARMENTS",
+                "lines": [{"colour": c, "size": s, "qty": q} for c in colours for s, q in sizes]}
+    items = [
+        order(1, "123456700-DEMO-T10S54-ABC-ROSE-551", "T10S54-ABC-ROSE-551", ["BLUE"], [("36", 75), ("38", 145), ("40", 190)]),
+        order(2, "123456800-DEMO-T20S15-ABC-LILY-552(154)", "T20S15-ABC-LILY-552(154)", ["RED-BLACK"], [("44/46", 60), ("48/50", 30)]),
+        order(3, "123456900-DEMO-T30S15-ABC-IRIS-553", "T30S15-ABC-IRIS-553", ["RED", "GREEN"], [("36", 20), ("38", 20)]),
+    ]
+    return {o["job"]: o for o in items}
+
+
+class PracticeErp(ThreadingHTTPServer):
+    """`mode` changes how it misbehaves: "", "silent_save" (no message), "refuse_save", "lost_save" (says saved, keeps nothing)."""
+    daemon_threads = True
+
+    def __init__(self, port: int = 0, password: str = "demo", mode: str = "", delay_ms: int = 150):
+        super().__init__(("127.0.0.1", port), Handler)
+        self.password, self.mode, self.delay_ms = password, mode, delay_ms
+        self.orders, self.sessions = demo_orders(), set()
+        self.saved: list[dict] = []
+        self.save_requests = 0
+        self.login_tries = 0
+
+    @property
+    def address(self) -> str:
+        return f"http://127.0.0.1:{self.server_port}/"
+
+    def start(self) -> "PracticeErp":
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+        return self
+
+
+class Handler(BaseHTTPRequestHandler):
+    server: PracticeErp
+
+    def log_message(self, *args):
+        pass
+
+    def send(self, body: str | bytes, kind="text/html; charset=utf-8", status=HTTPStatus.OK, headers=()):
+        data = body.encode() if isinstance(body, str) else body
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(data)))
+        for k, v in headers:
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def go(self, where: str, headers=()):
+        self.send("", status=HTTPStatus.FOUND, headers=[("Location", where), *headers])
+
+    def signed_in(self) -> bool:
+        return any(c.strip().removeprefix("sid=") in self.server.sessions for c in self.headers.get("Cookie", "").split(";"))
+
+    def page(self, name: str):
+        shell = (PAGES / "shell.html").read_text(encoding="utf-8")
+        self.send(shell.replace("{{BODY}}", (PAGES / name).read_text(encoding="utf-8")).replace("{{DELAY}}", str(self.server.delay_ms)))
+
+    def do_GET(self):
+        path = urlparse(self.path).path
+        if path in ("/", "/Login/LoginIndex"):
+            return self.send((PAGES / "login.html").read_text(encoding="utf-8").replace("{{KIND}}", "master"))
+        if path == "/Login/SupplierLogin":
+            return self.send((PAGES / "login.html").read_text(encoding="utf-8").replace("{{KIND}}", "supplier"))
+        if not self.signed_in():
+            return self.go("/Login/LoginIndex")
+        if path == "/DefaultPage/DefaultPage":
+            return self.page("home.html")
+        if path == "/JobPackingListMain/JobPackingListMainIndex":
+            return self.page("list.html")
+        if path == "/JobPackingListAdd/JobPackingListAddIndex":
+            return self.page("add.html")
+        if path == "/api/orders":
+            return self.send(json.dumps(list(self.server.orders.values())), "application/json")
+        if path == "/api/saved":
+            return self.send(json.dumps(self.server.saved), "application/json")
+        self.send("not found", status=HTTPStatus.NOT_FOUND)
+
+    def do_POST(self):
+        raw = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
+        path = urlparse(self.path).path
+        if path == "/Login/Check":
+            form = parse_qs(raw)
+            self.server.login_tries += 1
+            if form.get("password", [""])[0] != self.server.password:
+                return self.send((PAGES / "login.html").read_text(encoding="utf-8").replace("{{KIND}}", form.get("kind", ["master"])[0])
+                                 .replace("<!--error-->", "<p class=error>Invalid user name or password</p>"))
+            sid = secrets.token_hex(8)
+            self.server.sessions.add(sid)
+            return self.go("/DefaultPage/DefaultPage", [("Set-Cookie", f"sid={sid}; Path=/; HttpOnly")])
+        if path == "/api/save" and self.signed_in():
+            self.server.save_requests += 1
+            data = json.loads(raw)
+            if self.server.mode == "refuse_save":
+                return self.send(json.dumps({"message": "Quantity exceeds the allowed limit"}), "application/json")
+            if self.server.mode != "lost_save":
+                order = self.server.orders[data["job"]]
+                self.server.saved.append({"no": f"DEMO-IPL-{len(self.server.saved) + 1:05}", "job": data["job"], "ref": order["ref"], "style": order["style"],
+                                          "order": order["order"], "supplier": order["supplier"], "ship": data["ship"], "rows": data["rows"],
+                                          "quantity": sum(r["total"] for r in data["rows"])})
+            message = "" if self.server.mode == "silent_save" else "Data Saved Successfully..."
+            return self.send(json.dumps({"message": message}), "application/json")
+        self.send("not found", status=HTTPStatus.NOT_FOUND)

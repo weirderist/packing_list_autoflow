@@ -1,0 +1,20 @@
+<div class="f"><label>Company</label><select><option>DEMO COMPANY</option></select><label>Style Name</label><select><option>--Select Style--</option></select><label>RefNo</label><select><option>--Select Ref No--</option></select></div>
+<p><button class="btn green" onclick="load()">LIST</button> <button class="btn" onclick="openAdd()">ADD NEW</button></p>
+<p>Search:<input type="search" id="q" oninput="draw()"></p>
+<div class="scroll"><table id="saved"><thead><tr><th>JobPackNo</th><th>EntryDate</th><th>JobNo</th><th>Style</th><th>OrderNo</th><th>RefNo</th><th>Supplier</th><th>Quantity</th><th>Action</th></tr></thead><tbody></tbody></table></div>
+<div class="modal" id="modal"><div><h3>Add PackingList</h3><div class="f"><label>Company</label><select><option>DEMO COMPANY</option></select><label>Buyer</label><select><option>--Select Buyer--</option></select><label>Supplier</label><span>Internal External</span>
+<label>Style</label><select><option>--Select Style--</option></select><label>OrderNo</label><select><option>--Select Order No--</option></select><label>Processor</label><select><option>--Select Supplier--</option></select><label>RefNo</label><span><select id="ref"><option value="">--Select Ref No--</option></select></span></div>
+<p><button class="btn green" onclick="listOrders()">LIST</button></p><table id="found" hidden><thead><tr><th>Supplier</th><th>Order No</th><th>Ref No</th><th>Job No</th><th>Style</th><th>Balance</th><th>ACTION</th></tr></thead><tbody></tbody></table>
+<p><button class="btn red" onclick="modal.classList.remove('show')">CLOSE</button></p></div></div>
+<script>
+let saved = [], orders = [];
+const row = (...cells) => el("tr", {}, ...cells.map(c => el("td", {}, c)));
+function draw() { const q = document.getElementById("q").value.toLowerCase();
+  document.querySelector("#saved tbody").replaceChildren(...saved.filter(s => JSON.stringify(s).toLowerCase().includes(q)).map(s => row(s.no, "01-01-2026", s.job, s.style, s.order, s.ref, s.supplier, s.quantity.toFixed(3), el("button", {className: "round", textContent: "e"})))) }
+async function load() { await wait(DELAY); saved = await (await fetch("/api/saved")).json(); draw() }
+async function openAdd() { modal.classList.add("show"); await wait(DELAY); orders = await (await fetch("/api/orders")).json(); const ref = document.getElementById("ref");
+  if (ref.options.length < 2) { ref.append(...orders.map(o => el("option", {value: o.job, textContent: o.ref}))); select2(ref) } }
+async function listOrders() { await wait(DELAY); const o = orders.find(o => o.job === document.getElementById("ref").value), t = document.getElementById("found"); t.hidden = false;
+  t.tBodies[0].replaceChildren(...(o ? [row(o.supplier, o.order, o.ref, o.job, o.style, String(o.lines.reduce((a, l) => a + l.qty, 0)), el("button", {className: "btn green round", textContent: "+", title: "Add", onclick: () => location = `/JobPackingListAdd/JobPackingListAddIndex?JobNo=${o.job}&JobPackID=0&Mode=Add`}))] : [])) }
+const modal = document.getElementById("modal"); load();
+</script>

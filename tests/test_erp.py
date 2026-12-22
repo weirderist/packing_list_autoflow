@@ -1,0 +1,99 @@
+"""The ERP entry against the practice ERP. Needs Chrome. All values are made up."""
+import copy
+from dataclasses import replace
+
+import pytest
+
+from packflow.erp import ErpSettings, Session, StopBatch
+from packflow.erp.plan import quantity_problems, same_style, totals_for
+from packflow.sheet import Row, Sheet
+from practice_erp.server import PracticeErp
+
+
+def sheet() -> Sheet:
+    rows = [Row(1, 3, "36", 3, 20, 60, 6000, 5000), Row(4, 4, "36", 1, 18, 18, 5200, 4500), Row(5, 10, "38", 6, 25, 150, 7700, 6700),
+            Row(11, 18, "40", 8, 24, 192, 7900, 6900), Row(19, 19, "40", 1, 6, 6, 2500, 1800)]
+    return Sheet("T10554-ABC-R0SE-551", "123456700", "100200", "BLUE", "SEA", 426, rows)
+
+
+@pytest.fixture
+def erp():
+    server = PracticeErp(delay_ms=80).start()
+    yield server
+    server.shutdown()
+
+
+@pytest.fixture
+def settings(erp, tmp_path):
+    return ErpSettings(erp.address, "supplier", "maker", "demo", profile_dir=tmp_path / "profile")
+
+
+def run(settings, *sheets, practice=False, **kw):
+    with Session(settings, practice=practice, headless=True, patience=6) as s:
+        got = [s.enter(x, **kw) for x in sheets]
+    return got if len(got) > 1 else got[0]
+
+
+@pytest.mark.parametrize("login", ["supplier", "master"])
+def test_a_sheet_is_entered_exactly(erp, settings, login):
+    calls = []
+    got = run(replace(settings, login=login), sheet(), saving=lambda: calls.append(erp.save_requests))
+    assert (got.state, got.erp_no) == ("entered", "DEMO-IPL-00001"), got
+    assert calls == [0] and erp.save_requests == 1
+    saved = erp.saved[0]
+    assert saved["ship"] == "SEA" and saved["quantity"] == 426
+    assert [(r["from"], r["to"], r["size"], r["no"], r["pcs"], r["nw"], r["gw"], r["box"]) for r in saved["rows"]] == [
+        (1, 3, "36", 3, 20, 5, 6, "40X30X40"), (4, 4, "36", 1, 18, 4.5, 5.2, "40X30X20"), (5, 10, "38", 6, 25, 6.7, 7.7, "40X30X40"),
+        (11, 18, "40", 8, 24, 6.9, 7.9, "40X30X40"), (19, 19, "40", 1, 6, 1.8, 2.5, "40X30X20")]
+
+
+def test_practice_never_saves_and_the_same_order_is_not_entered_twice(erp, settings):
+    assert run(settings, sheet(), practice=True).state == "practised"
+    assert erp.save_requests == 0
+    first, second = run(settings, sheet(), sheet())
+    assert first.state == "entered" and second.state == "skipped" and "already in the ERP" in second.reason
+    assert erp.save_requests == 1
+
+
+def test_sheets_that_do_not_fit_the_order_are_skipped_and_the_next_one_goes_in(erp, settings):
+    unknown = copy.replace(sheet(), order="999999999")
+    other_style = copy.replace(sheet(), style="X99Y11-QQQ-WWWWW-111")
+    no_ship = copy.replace(sheet(), ship="")
+    colours = copy.replace(sheet(), order="123456900", style="T30S15-ABC-IRIS-553")
+    short = copy.deepcopy(sheet()); short.rows = short.rows[:3]; short.total = 228
+    got = run(settings, unknown, other_style, no_ship, colours, short, sheet())
+    assert [g.state for g in got] == ["skipped"] * 5 + ["entered"], got
+    for outcome, words in zip(got, ["was not found", "style on the sheet", "by sea or by air", "several colours", "Size 40: 0 packed, 190 ordered"]):
+        assert words in outcome.reason
+    assert erp.save_requests == 1
+
+
+@pytest.mark.parametrize("mode, state, words", [("silent_save", "entered", ""), ("refuse_save", "skipped", "exceeds the allowed limit"), ("lost_save", "unsure", "not in the ERP list")])
+def test_save_is_pressed_once_whatever_the_erp_answers(erp, settings, mode, state, words):
+    erp.mode = mode
+    got = run(settings, sheet())
+    assert got.state == state and words in got.reason and erp.save_requests == 1
+
+
+def test_wrong_password_is_tried_once(erp, settings):
+    with pytest.raises(StopBatch, match="user name or password"):
+        run(replace(settings, password="wrong"), sheet())
+    assert erp.login_tries == 1
+    assert "s3cret-pw" not in repr(replace(settings, password="s3cret-pw"))
+
+
+def test_unreachable_erp_stops_the_batch(settings):
+    with pytest.raises(StopBatch, match="cannot be reached"):
+        run(replace(settings, address="http://127.0.0.1:9/"), sheet())
+
+
+def test_a_sheet_with_a_problem_never_reaches_the_erp(erp, settings):
+    bad = sheet(); bad.rows[0].pieces = 21
+    assert run(settings, bad).state == "skipped" and erp.login_tries == 0
+
+
+def test_rules_without_a_browser():
+    assert same_style("T105I4-ABC-ROSE", "T10S14-ABC-ROSE(154)") and not same_style("T10S14-ABC-ROSE", "X99Y77-QQQ-LILY")
+    assert quantity_problems(sheet(), {(36,): 75, (38,): 145, (40,): 190}, 10) == []
+    assert quantity_problems(sheet(), {(36,): 75, (38,): 100}, 10) == ["Size 38: 150 packed, 100 ordered", "Size 40 is not in this order"]
+    assert [str(v) for v in totals_for(sheet()).values()] == ["426", "116.7", "135.1", "19"]

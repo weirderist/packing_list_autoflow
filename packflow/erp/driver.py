@@ -1,0 +1,376 @@
+"""Drives the ERP in Chrome or Edge. One Session serves a whole batch and must stay in one thread.
+
+SAVE is pressed at one place only (`_save`), at most once per sheet, and never in practice mode.
+"""
+from __future__ import annotations
+
+import re
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from playwright.sync_api import Error as BrowserError
+from playwright.sync_api import sync_playwright
+
+from ..checks import cartons_of, check
+from ..sheet import Sheet
+from .plan import TYPED, line_for, quantity_problems, same_style, size_key, totals_for
+
+TOOLS = (Path(__file__).with_name("page_tools.js")).read_text(encoding="utf-8")
+LIST_PATH = "/JobPackingListMain/JobPackingListMainIndex"
+LIST = ["JobPackNo", "RefNo", "Quantity"]
+FOUND = ["Ref No", "Job No", "Balance"]
+GRID = ["CTN From", "CTN To", "Size", "PCS/CTN", "NO CTN"]
+SAVED = re.compile(r"data\s+saved\s+success", re.I)
+
+
+@dataclass(frozen=True)
+class ErpSettings:
+    address: str
+    login: str                       # "supplier" or "master"
+    user: str
+    password: str = field(repr=False)
+    browser: str = "chrome"          # "chrome" or "msedge"
+    difference_percent: int = 10     # packed against ordered, per size
+    ship_default: str = ""           # "", "SEA" or "AIR"
+    profile_dir: Path = Path("erp_profile")
+
+
+@dataclass(frozen=True)
+class Outcome:
+    state: str                       # "entered", "practised", "skipped" or "unsure"
+    reason: str = ""
+    erp_no: str = ""
+
+
+class StopBatch(Exception):
+    """Something only a person can put right. The batch stops until then."""
+
+
+class _Skip(Exception):
+    """This sheet cannot be entered. Nothing was saved."""
+
+
+def _number(text: str) -> Decimal | None:
+    try:
+        return Decimal(text.replace(",", "").strip())
+    except InvalidOperation:
+        return None
+
+
+class Session:
+    def __init__(self, settings: ErpSettings, practice: bool = True, headless: bool = False, patience: float = 20):
+        self.s, self.practice, self.headless, self.patience = settings, practice, headless, patience
+        parts = urlsplit(settings.address if "//" in settings.address else "http://" + settings.address)
+        if parts.scheme not in ("http", "https") or not parts.netloc:
+            raise StopBatch("The ERP address in Settings is not a web address")
+        self.origin, self.start_url = f"{parts.scheme}://{parts.netloc}", parts.geturl()
+        self.messages: list[str] = []
+        self.logins = 0
+
+    # --- opening and closing -------------------------------------------------------------------------------------
+    def __enter__(self) -> "Session":
+        self._pw = sync_playwright().start()
+        try:
+            self._ctx = self._pw.chromium.launch_persistent_context(
+                str(self.s.profile_dir), channel=self.s.browser, headless=self.headless, viewport={"width": 1500, "height": 850},
+                args=["--disable-extensions", "--disable-background-networking"])
+        except BrowserError as e:
+            self._pw.stop()
+            raise StopBatch("Chrome could not be started. Choose Edge in Settings, or close other ERP windows of this program") from e
+        self._ctx.add_init_script(TOOLS)
+        self.page = self._ctx.pages[0] if self._ctx.pages else self._ctx.new_page()
+        self.page.set_default_timeout(self.patience * 1000)
+        self.page.on("dialog", self._on_message)
+        return self
+
+    def __exit__(self, *exc) -> None:
+        try:
+            self._ctx.close()
+        except BrowserError:
+            pass
+        self._pw.stop()
+
+    def _on_message(self, box) -> None:
+        self.messages.append(box.message)
+        box.accept() if box.type in ("alert", "beforeunload") else box.dismiss()
+
+    # --- small helpers -------------------------------------------------------------------------------------------
+    def _wait(self, test: Callable[[], object], what: str, seconds: float | None = None):
+        """Waits for the thing itself. A page that is changing under us counts as "not yet"."""
+        end = time.monotonic() + (seconds or self.patience)
+        while True:
+            try:
+                got = test()
+            except BrowserError:
+                got = None
+            if got:
+                return got
+            if time.monotonic() > end:
+                raise _Skip(f"The ERP did not show {what}")
+            self.page.wait_for_timeout(100)
+
+    def _js(self, call: str, *args):
+        return self.page.evaluate(f"a => __pf.{call}(...a)", list(args))
+
+    def _find(self, call: str, *args):
+        return self.page.evaluate_handle(f"a => __pf.{call}(...a)", list(args)).as_element()
+
+    def _press(self, text: str) -> None:
+        self._wait(lambda: self._find("button", text), f'the button "{text}"').click()
+
+    def _value(self, label: str) -> str:
+        el = self._find("control", label)
+        return (el.evaluate("e => 'value' in e ? e.value : e.textContent") or "").strip() if el else ""
+
+    def _choose(self, label: str, search: str, fits: Callable[[str], bool], missing: str) -> str:
+        """Picks from a searchable drop-down. The choices may still be loading, so it looks again until time is up."""
+        end = time.monotonic() + self.patience
+        while True:
+            hits, options = [], self.page.locator("li.select2-results__option:visible")
+            if box := self._open_choices(label):
+                box.fill(search)
+                self.page.wait_for_timeout(400)
+                hits = [(i, t.strip()) for i, t in enumerate(options.all_inner_texts()) if fits(t.strip())]
+            if len(hits) > 1:
+                raise _Skip(f"The ERP has {len(hits)} entries for {search}")
+            if hits:
+                options.nth(hits[0][0]).click()
+                self._wait(lambda: self._value(label) == hits[0][1], f"{hits[0][1]} in the field {label}")
+                return hits[0][1]
+            if box:
+                self._find("control", label).click()      # closes the list
+            if time.monotonic() > end:
+                raise _Skip(missing)
+            self.page.wait_for_timeout(500)
+
+    def _open_choices(self, label: str):
+        """The search box of a drop-down, or None if the page has not finished building the drop-down yet."""
+        control = self._wait(lambda: self._find("control", label), f'the field "{label}"')
+        if not control.evaluate("e => e.classList.contains('select2-selection')"):
+            return None
+        control.click()
+        box = self.page.locator("input.select2-search__field:visible").last
+        try:
+            box.wait_for(timeout=1500)
+        except BrowserError:
+            return None
+        return box
+
+    # --- login and the list ---------------------------------------------------------------------------------------
+    def _open(self, url: str) -> None:
+        try:
+            self.page.goto(url, wait_until="domcontentloaded")
+        except BrowserError as e:
+            raise StopBatch("The ERP cannot be reached. Check the internet connection and the ERP address in Settings") from e
+
+    def _password_box(self):
+        return self.page.locator("input[type=password]:visible").first
+
+    def _login(self) -> None:
+        self.logins += 1
+        if self.logins > 4:
+            raise StopBatch("The ERP keeps signing out. Is this login open on another PC?")
+        if not (self.s.user and self.s.password):
+            raise StopBatch("The ERP user name and password are missing in Settings")
+        self._open(self.start_url)
+        try:
+            self._password_box().wait_for()
+            if self.s.login == "supplier":
+                self._press("Go to Supplier Login")
+                self._wait(lambda: not self._find("button", "Go to Supplier Login") and self._password_box().count(), "the supplier login")
+            form = self.page.locator("form:has(input[type=password]:visible)").first
+            scope = form if form.count() else self.page
+            scope.locator("input:visible:not([type=password]):not([type=checkbox]):not([type=radio]):not([type=submit]):not([type=button])").last.fill(self.s.user)
+            self._password_box().fill(self.s.password)
+            self._press("Login")
+        except (BrowserError, _Skip) as e:
+            raise StopBatch("The ERP login page looks different from what the program knows") from e
+        try:
+            self._wait(lambda: "/login" not in self.page.url.lower() and not self._password_box().count(), "the start page")
+        except _Skip:
+            raise StopBatch("The ERP did not accept the user name or password. Check them in Settings") from None
+
+    def _open_list(self) -> None:
+        for _ in range(2):
+            self._open(self.origin + LIST_PATH)
+            state = self._wait(lambda: "list" if self._find("button", "ADD NEW") else "login" if self._password_box().count() else None, "the packing list page")
+            if state == "list":
+                return
+            self._login()
+        raise StopBatch("The packing list page did not open after signing in")
+
+    def _saved_rows(self, order: str) -> list[dict[str, str]]:
+        """Lines of the ERP's list whose reference starts with the order number."""
+        try:
+            self.page.wait_for_load_state("networkidle")
+        except BrowserError:
+            pass
+        self._wait(lambda: self._js("read", LIST), "the list of packing lists")
+        before = -1
+        while (now := len((self._js("read", LIST) or {"rows": []})["rows"])) != before:      # still filling
+            before = now
+            self.page.wait_for_timeout(700)
+        table = self._js("read", LIST)
+        rows = [dict(zip(table["head"], r)) for r in table["rows"]]
+        return [r for r in rows if re.match(rf"{order}(?!\d)", r["refno"])]
+
+    # --- one sheet --------------------------------------------------------------------------------------------------
+    def enter(self, sheet: Sheet, saving: Callable[[], None] | None = None) -> Outcome:
+        problems = check(sheet)
+        if problems:
+            return Outcome("skipped", problems[0].text)
+        self.messages.clear()
+        try:
+            self._open_list()
+            if rows := self._saved_rows(sheet.order):
+                return Outcome("skipped", f"Order {sheet.order} is already in the ERP: {rows[0]['jobpackno']}, {_number(rows[0]['quantity']):.0f} pieces")
+            self._open_order(sheet)
+            self._order_info(sheet)
+            self._fill(sheet)
+            if self.messages:
+                raise _Skip(f'The ERP said: "{self.messages[0]}"')
+            if self.practice:
+                self._open(self.origin + LIST_PATH)
+                return Outcome("practised", "Everything fitted. Practice mode is on, so nothing was saved")
+        except _Skip as e:
+            said = f'. The ERP said: "{self.messages[0]}"' if self.messages and self.messages[0] not in str(e) else ""
+            return Outcome("skipped", str(e) + said)
+        except BrowserError as e:
+            if self.page.is_closed():
+                raise StopBatch("The ERP window was closed") from e
+            return Outcome("skipped", "The ERP page did not react as expected. Nothing was saved")
+        if saving:
+            saving()
+        return self._save(sheet)
+
+    def _open_order(self, sheet: Sheet) -> None:
+        self._press("ADD NEW")
+        self._wait(lambda: self._js("scope", "Add PackingList", "LIST"), 'the window "Add PackingList"')
+        self._choose("RefNo", sheet.order, lambda t: bool(re.match(rf"{sheet.order}(?!\d)", t)), f"Order {sheet.order} was not found in the ERP")
+        self._press("LIST")
+        table = self._wait(lambda: (t := self._js("read", FOUND)) and t["rows"] and t, "the order after LIST")
+        rows = [dict(zip(table["head"], r)) for r in table["rows"]]
+        if len(rows) != 1 or not re.match(rf"{sheet.order}(?!\d)", rows[0]["refno"]):
+            raise _Skip(f"The ERP shows {len(rows)} lines for order {sheet.order}, one was expected")
+        if not same_style(sheet.style, rows[0]["style"]):
+            raise _Skip(f"The style on the sheet ({sheet.style}) is not the style of this order in the ERP ({rows[0]['style']})")
+        self._find("cell", FOUND, 0, "Action", "button, a, input, img, i").click()
+        self._wait(lambda: self._value("Style") and self._value("PackingNo"), "the order details")
+
+    def _order_info(self, sheet: Sheet) -> None:
+        ship = sheet.ship or self.s.ship_default
+        if ship not in ("SEA", "AIR"):
+            raise _Skip("The sheet does not say if it goes by sea or by air")
+        self._choose("Ship Mode", ship, lambda t: t.upper() == ship, f"The ERP does not offer the ship mode {ship}")
+        self._press("Packing Details")
+        self._wait(lambda: self._grid(), "the carton lines")
+
+    def _grid(self) -> list[dict[str, str]]:
+        table = self._js("read", GRID)
+        return [dict(zip(table["head"], r)) for r in table["rows"]] if table else []
+
+    def _fill(self, sheet: Sheet) -> None:
+        grid = self._grid()
+        if len({r["color"] for r in grid}) != 1:
+            raise _Skip("This order has several colours in the ERP. Enter it by hand")
+        ordered: dict[tuple[int, ...], int] = {}
+        for r in grid:
+            if size_key(r["size"]) in ordered:
+                raise _Skip(f"The ERP lists size {r['size']} twice. Enter it by hand")
+            ordered[size_key(r["size"])] = int(_number(r["qty"]) or 0)
+        if wrong := quantity_problems(sheet, ordered, self.s.difference_percent):
+            raise _Skip("; ".join(wrong))
+
+        want = [line_for(r) for r in sheet.rows]
+        self._match_lines([w.size for w in want])
+        places = self._places([w.size for w in want])
+        for attempt in range(3):
+            wrong = self._differences(want, places)
+            if not wrong:
+                break
+            for row, heading, value in wrong:
+                self._type(row, heading, value, slowly=attempt > 0)
+        if wrong := self._differences(want, places):
+            row, heading, value = wrong[0]
+            raise _Skip(f"{cartons_of(sheet.rows[places.index(row)])}: the ERP does not keep the value {value} in {heading.upper()}")
+        for label, value in totals_for(sheet).items():
+            shown = _number(self._value(label))
+            if shown != value:
+                raise _Skip(f"The ERP calculates {label} {shown}, the sheet gives {value}")
+
+    def _match_lines(self, sizes: list[tuple[int, ...]]) -> None:
+        """As many grid lines of each size as the sheet has, using the ERP's own + and - buttons."""
+        for _ in range(len(sizes) + 40):
+            have = [size_key(r["size"]) for r in self._grid()]
+            short = next((s for s in dict.fromkeys(sizes) if have.count(s) < sizes.count(s)), None)
+            extra = next((s for s in dict.fromkeys(have) if have.count(s) > sizes.count(s)), None)
+            if short is None and extra is None:
+                return
+            size, sign = (short, "+") if short is not None else (extra, "-")
+            row = len(have) - 1 - have[::-1].index(size)
+            self._find("cell", GRID, row, sign, "button, a, input, img, i").click()
+            self._wait(lambda: len(self._grid()) != len(have), "the new carton line")
+        raise _Skip("The carton lines in the ERP could not be prepared")
+
+    def _places(self, sizes: list[tuple[int, ...]]) -> list[int]:
+        """For every sheet line, the grid line it goes to."""
+        free = [(i, size_key(r["size"])) for i, r in enumerate(self._grid())]
+        out = []
+        for size in sizes:
+            i = next(i for i, s in free if s == size)
+            free = [f for f in free if f[0] != i]
+            out.append(i)
+        return out
+
+    def _differences(self, want, places) -> list[tuple[int, str, Decimal]]:
+        grid = self._grid()
+        out = [(place, k, line.cells[k]) for k in TYPED for place, line in sorted(zip(places, want), key=lambda p: p[0]) if _number(grid[place][k]) != line.cells[k]]
+        if not out:
+            out = [(p, "ttlpcs", w.cells["ttlpcs"]) for p, w in zip(places, want) if _number(grid[p]["ttlpcs"]) != w.cells["ttlpcs"]]
+        return out
+
+    def _type(self, row: int, heading: str, value: Decimal, slowly: bool) -> None:
+        if heading == "ttlpcs":
+            return
+        el = self._wait(lambda: self._find("cell", GRID, row, heading, "input"), f"the field {heading.upper()}")
+        if _number(el.input_value()) == value:
+            return
+        text = f"{value.normalize():f}"
+        if slowly:
+            el.press("Control+A")
+            el.type(text, delay=20)
+        else:
+            el.fill(text)
+        el.press("Tab")
+
+    # --- the only place that saves ----------------------------------------------------------------------------------
+    def _save(self, sheet: Sheet) -> Outcome:
+        try:
+            assert not self.practice
+            button = self._find("button", "SAVE")
+            if button is None:
+                return Outcome("skipped", "The SAVE button was not found. Nothing was saved")
+            button.click(no_wait_after=True)
+            self._wait(lambda: self.messages or LIST_PATH.lower() in self.page.url.lower(), "an answer after SAVE", 60)
+        except (_Skip, BrowserError):
+            pass
+        said = self.messages[-1] if self.messages else ""
+        pieces = sum(r.total for r in sheet.rows)
+        try:
+            self.page.wait_for_timeout(500)
+            self._open_list()
+            rows = self._saved_rows(sheet.order)
+        except (_Skip, StopBatch, BrowserError):
+            return Outcome("unsure", "SAVE was pressed, but the ERP list could not be read afterwards. Look in the ERP")
+        match = [r for r in rows if _number(r["quantity"]) == pieces]
+        if match:
+            return Outcome("entered", "", match[-1]["jobpackno"])
+        if rows:
+            return Outcome("unsure", f"The ERP shows {_number(rows[-1]['quantity']):.0f} pieces for this order, the sheet has {pieces}. Look in the ERP", rows[-1]["jobpackno"])
+        if said and not SAVED.search(said):
+            return Outcome("skipped", f'The ERP did not save it and said: "{said}"')
+        return Outcome("unsure", "SAVE was pressed, but the order is not in the ERP list. Look in the ERP")

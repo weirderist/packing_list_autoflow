@@ -1,0 +1,7 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Login</title><style>body{font:14px Arial;background:#345;color:#fff;display:grid;place-items:center;height:95vh}form{background:#556;padding:30px;width:260px}input,select{display:block;width:100%;margin:8px 0;padding:6px;box-sizing:border-box}input[type=checkbox]{display:inline;width:auto}.error{color:#fbb}</style></head>
+<body><form method="post" action="/Login/Check"><p>Practice ERP - {{KIND}} login</p><!--error-->
+<select name="company"><option>DEMO COMPANY</option></select>
+<input name="user" type="text" placeholder="User Name"><input name="password" type="password" placeholder="Password">
+<label><input type="checkbox" name="remember"> Remember me</label><input type="hidden" name="kind" value="{{KIND}}"><p>
+<button type="submit">Login</button> <button type="button" id="other">Go to Supplier Login</button></p></form>
+<script>const s="{{KIND}}"==="supplier",o=document.getElementById("other");o.textContent=s?"Go to Main Login":"Go to Supplier Login";o.onclick=()=>location=s?"/Login/LoginIndex":"/Login/SupplierLogin"</script></body></html>
