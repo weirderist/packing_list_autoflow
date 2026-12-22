@@ -79,6 +79,10 @@ class Recogniser:
     def read(self, crop: np.ndarray) -> Text:
         return decode(self.probabilities(crop))
 
+    @staticmethod
+    def text(table: np.ndarray) -> Text:
+        return decode(table)
+
 
 MODELS = Path(__file__).with_name("models")
 
@@ -91,8 +95,14 @@ class Reader:
         self.lines = kind(lines)
         self.heading = kind(heading) if heading.exists() else self.lines
 
+    def look(self, crop: np.ndarray, kind: str = "carton") -> tuple[np.ndarray, Text]:
+        """The table of probabilities, and the most probable text."""
+        one = self.heading if kind in ("header", "note") else self.lines
+        table = one.probabilities(crop)
+        return table, one.text(table)
+
     def read(self, crop: np.ndarray, kind: str = "carton") -> Text:
-        return (self.heading if kind in ("header", "note") else self.lines).read(crop)
+        return self.look(crop, kind)[1]
 
 
 def load_recognisers(folder: Path = MODELS) -> list[Reader]:

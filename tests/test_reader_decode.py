@@ -161,3 +161,91 @@ def test_a_refused_page_never_looks_clean():
     """Even when the best texts alone would pass, a page the search does not accept carries a doubt."""
     strict = D.Limits(line=-1.0)
     assert check(read(limits=strict).sheet)
+
+
+@pytest.mark.parametrize("written", ["1 TO 4", "1TO4", "1T4", "1 T 4", "1TO 4"])
+def test_a_range_written_with_to(written):
+    """Gaps are dashes in the decoder; "1 TO 4" with its gaps was no range at all, which lost most pages of one writer."""
+    got = read([ROWS[0].replace("1-4", written), *ROWS[1:]])
+    assert check(join([got, got])) == [] and fields(got.sheet.rows[0]) == (1, 4, "36/38", 4, 30, 120, 9400, 8400)
+
+
+def test_two_digit_cartons_with_to():
+    rows = ["1 TO 9-36/38-9x30-270-9.400 8.400", "10 TO 12-40/42-3x29-87-9.600 8.600"]
+    got = read(rows, total="357")
+    assert [fields(r)[:2] for r in got.sheet.rows] == [(1, 9), (10, 12)] and got.sheet.rows[1].doubts == []
+
+
+HEAVY = ["1-4-36/38-4x30-120-9.600 8.400", "5-\"-1x10-10-3.700 2.800", "6-7-40/42-2x29-58-9.800 8.600", "8-44/46-1x28-28-10.000 8.800"]
+
+
+def test_the_second_pair_of_boxes():
+    got = read(HEAVY, total="216")
+    assert [r.gross - r.net for r in got.sheet.rows] == [1200, 900, 1200, 1200] and not any(r.doubts for r in got.sheet.rows)
+
+
+def test_boxes_of_two_pairs_on_one_page_are_refused():
+    assert D.explain(*written([*HEAVY[:3], HEAVY[3].replace("10.000", "9.800")], "216")) is None
+    assert D.explain(*written(HEAVY, "216")) is not None
+
+
+@pytest.mark.parametrize("total", ["TOTAL = 258", "TOTAL=258", "TOTAL 258"])
+def test_the_word_total_before_the_page_total(total):
+    got = read(total=total)
+    assert got.sheet.total == TOTAL == 258 and check(join([got, got])) == []
+
+
+def written(rows, total):
+    tables = [table(t) for t in [*rows, total]]
+    return [Written("carton" if i < len(rows) else "total", decode(p).text, ()) for i, p in enumerate(tables)], tables
+
+
+def test_a_page_that_does_not_fit_keeps_its_clear_lines():
+    """One line nobody can read: the others stay clear, the page is never accepted."""
+    rows = [*ROWS[:2], "6-7-40/42-2x-5-9.6", *ROWS[3:]]
+    got = read(rows)
+    assert [bool(r.doubts) for r in got.sheet.rows] == [False, False, True, True, False, False] and check(join([got, got]))      # below it a ditto mark
+
+
+def test_sizes_may_jump_where_a_line_is_missing():
+    """36/38, a line nobody can read, 44/46, 48/50, 52/54: two steps at once across the gap is as it should be, half a step is not."""
+    rows = ["1-36/38-1x30-30-9.400 8.400", "2-40/42-1x-9", "3-44/46-1x28-28-9.800 8.800", "4-48/50-1x27-27-10.000 9.000", "5-52/54-1x25-25-9.900 8.900"]
+    assert [r.doubts for r in read(rows, total="139").sheet.rows][2:] == [[], [], []]
+    rows[2] = rows[2].replace("44/46", "42/44")
+    assert "size" in read(rows, total="139").sheet.rows[2].doubts
+
+
+def test_a_ditto_mark_below_a_line_that_was_not_read_has_no_size():
+    rows = [*ROWS[:2], "6-7-46/48-2x-5-9.6", *ROWS[3:]]
+    assert read(rows).sheet.rows[3].doubts == ["size"]
+
+
+def test_the_carton_numbers_around_it_decide_a_carton_number():
+    """The 3 looks more like an 8, and the page total cannot be read: the neighbours still know."""
+    rows = ["1-2-36/38-2x30-60-9.400 8.400", "3-40/42-1x29-29-9.600 8.600", "4-44/46-1x28-28-9.800 8.800"]
+    got = read(rows, total="1", other={1: {0: {"8": 0.7}}})
+    assert got.sheet.rows[1].first == 3 and "carton numbers" not in got.sheet.rows[1].doubts and check(join([got, got]))
+
+
+def test_eleven_is_not_one_to_one():
+    assert D._numbers("11") == ((11, 11),) and D._numbers("1-4") == ((1, 4),) and set(D._numbers("14")) == {(14, 14), (1, 4)}
+
+
+def test_a_page_too_far_from_its_ink_is_never_clean():
+    """Every line fits, but too many signs had to be bent for it."""
+    other = {i: {at(t, t[-5:]): {"7": 0.9}} for i, t in enumerate(ROWS)}
+    got = read(other=other, limits=D.Limits(page=1.0))
+    assert check(got.sheet) and check(join([got, got]))
+
+
+def test_lines_without_a_total_keep_the_reading_they_have():
+    rows = ["1-36/38-1x30-9.400 8.400", "2-40/42-1x29-9.600 8.600", "3-44/46-1x28-9.800 8.800"]
+    got = read(rows, total="87")
+    assert [r.pieces for r in got.sheet.rows] == [30, 29, 28] and not any(r.doubts for r in got.sheet.rows)
+
+
+def test_every_ditto_mark_below_an_unread_line_is_in_doubt():
+    """36/38, a line nobody can read (it said 40/42), then two ditto marks: neither may become 36/38."""
+    rows = ["1-36/38-1x30-30-9.400 8.400", "2-40/42-1x-9", '3-"-1x28-28-9.200 8.200', '4-"-1x27-27-9.000 8.000', "5-44/46-1x25-25-9.000 8.000", '6-"-1x24-24-8.700 7.700']
+    got = read(rows, total="163").sheet.rows
+    assert got[2].doubts == got[3].doubts == ["size"] and "36/38" not in (got[2].size, got[3].size) and got[4].size == got[5].size == "44/46"

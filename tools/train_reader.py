@@ -86,7 +86,7 @@ def random_line() -> str:
         return random_heading(r)
     kind = r.random()
     if kind < 0.08:
-        return str(r.randint(100, 4999))
+        return r.choice(["", "", "TOTAL = ", "TOTAL=", "TOTAL "]) + str(r.randint(100, 4999))
     if kind < 0.18:
         return r.choice(["ORD NO:", "ORDER NO:", "ORDER:", "A NO:", "AR.NO:", "ART:", "STYLE:"]) + r.choice(["", "13", "14", "61"]) + str(r.randint(100000, 9999999))
     arrows = r.random() < 0.55
@@ -101,7 +101,7 @@ def random_line() -> str:
         p, t = p.zfill(2), t.zfill(2)
     net = r.randint(12, 120) / 10
     pair = [net, net + r.choice([1, 1, 0.7])]
-    if arrows:
+    if arrows or r.random() < 0.7:                              # gross first, as docs/packing-list-format.html asks for
         pair.reverse()
     dot = "" if r.random() < 0.08 else "."
     form = r.choice(["{:.3f}"] * 8 + ["{:.2f}", "{:.1f}"])

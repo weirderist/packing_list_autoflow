@@ -97,7 +97,7 @@ def any_line() -> str:
     number = lambda *sizes: "".join(r.choice("0123456789") for _ in range(r.choice(sizes)))
     kind = r.random()
     if kind < 0.12:
-        return number(2, 3, 3, 4)
+        return r.choice(["", "", "TOTAL = ", "TOTAL=", "TOTAL "]) + number(2, 3, 3, 4)
     if kind < 0.24:
         return r.choice(["ORDER NO:", "ORD NO:", "ART NO:", "A NO:", "STYLE NO:", ""]) + number(5, 6, 9, 9)
     if kind < 0.30:

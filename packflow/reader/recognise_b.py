@@ -148,3 +148,7 @@ class RecogniserB:
 
     def read(self, crop: np.ndarray) -> Text:
         return decode(self.probabilities(crop))
+
+    @staticmethod
+    def text(table: np.ndarray) -> Text:
+        return decode(table)

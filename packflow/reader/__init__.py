@@ -46,9 +46,10 @@ def load_models() -> list:
 def read_photo(path: str | Path, development: bool = False) -> Reading:
     """Reads one photo. `development` lets a single recogniser through; the program itself never sets it."""
     models = load_models()
+    from .decode import decode_page
     from .join import join                                      # OpenCV is loaded with the first photo, not with the program
     from .lines import find_all
-    from .parse import Written, parse
+    from .parse import Written
     from .prepare import PhotoError, judge, load, straighten
 
     try:
@@ -71,8 +72,8 @@ def read_photo(path: str | Path, development: bool = False) -> Reading:
     readings = []
     with _lock:
         for model in models[:2]:
-            texts = [model.read(line.crop, line.kind) for line in lines]
-            readings.append(parse([Written(line.kind, t.text, tuple(t.confidence)) for line, t in zip(lines, texts)]))
+            seen = [model.look(line.crop, line.kind) for line in lines]
+            readings.append(decode_page([Written(line.kind, t.text, tuple(t.confidence)) for line, (_, t) in zip(lines, seen)], [table for table, _ in seen]))
     boxes = [tuple(int(n) for n in lines[i].box) for i in readings[0].sources]
     return Reading(join(readings, development=development), None, kept, boxes)
 

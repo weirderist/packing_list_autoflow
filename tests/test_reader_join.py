@@ -1,6 +1,5 @@
 """Two readings of one page become one Sheet, and the whole way from a photo with made-up recognisers."""
 import importlib
-from types import SimpleNamespace
 
 import cv2
 import pytest
@@ -9,6 +8,8 @@ from packflow import reader
 from packflow.checks import check
 from packflow.reader.join import join
 from packflow.reader.parse import Written, parse
+from packflow.reader.recognise import decode
+from tests.test_reader_decode import table
 from tests.test_reader_prepare import ROWS as DRAWN, page as drawn
 
 TEXTS = [("header", "STYLE: T10S10-ABC-DEMO-100"), ("header", "ORDER: 990000001"), ("header", "ART: 100200"), ("header", "COL: BLUE"), ("header", "SHIP: SEA"),
@@ -92,10 +93,10 @@ class Fake:
     def __init__(self, texts):
         self.texts, self.calls = texts, 0
 
-    def read(self, crop, kind="carton"):
+    def look(self, crop, kind="carton"):
         text = self.texts[self.calls % len(self.texts)]
         self.calls += 1
-        return SimpleNamespace(text=text, confidence=[0.95] * len(text))
+        return table(text), decode(table(text))
 
 
 @pytest.fixture
@@ -138,8 +139,10 @@ def test_a_reader_uses_its_heading_training_only_for_the_heading(tmp_path):
         def __init__(self, file):
             self.name = file.name
 
-        def read(self, crop):
+        def probabilities(self, crop):
             return self.name
+
+        text = staticmethod(str)
 
     one = Reader(Model, tmp_path / "reader_a.onnx")
     assert {one.read(None, kind) for kind in ("header", "note", "carton", "total")} == {"reader_a.onnx"}

@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 
 from ..checks import BOXES, box_sizes, box_text
 from ..sheet import Row, Sheet
@@ -133,20 +134,21 @@ def _with_one_more(digits: str) -> list[str]:
     return [digits[:i] + d + digits[i:] for i in range(len(digits) + 1) for d in "0123456789"]
 
 
-def _grams(s: str) -> list[_Weight]:
-    """Every weight a piece of text can mean."""
+@lru_cache(1 << 14)
+def _grams(s: str) -> tuple[_Weight, ...]:
+    """Every weight a piece of text can mean. The same few texts come again and again, so the answers are kept."""
     s = s.strip(" -=")
     for pattern in (r"(\d{1,2}) ?[.,:] ?(\d{1,3})( ?0+)?", r"(\d{1,2})[ \-=.,:]+(\d{1,3})"):      # or the dot looks like a dash or a gap
         if m := re.fullmatch(pattern, s):
             whole, part = m[1], m[2]
             lost = {_gram(whole, more) for more in _with_one_more(part)} if len(part) < 3 else ()
-            return [_Weight(_gram(whole, part), len(part), True, frozenset(g for g in lost if g % 100 == 0))]
+            return (_Weight(_gram(whole, part), len(part), True, frozenset(g for g in lost if g % 100 == 0)),)
     if re.fullmatch(r"\d{2,5}", s):                                         # no dot at all
         lost = {_gram(more[:-3], more[-3:]) for more in _with_one_more(s) if 4 <= len(more) <= 5}
         lost = frozenset(g for g in lost if g % 100 == 0)
-        return [_Weight(_gram(s[:k], s[k:]), len(s) - k, len(s) > 2, lost if len(s) - k < 3 else frozenset())
-                for k in (1, 2) if 1 <= len(s) - k <= 3 and int(s[:k]) > 0]
-    return []
+        return tuple(_Weight(_gram(s[:k], s[k:]), len(s) - k, len(s) > 2, lost if len(s) - k < 3 else frozenset())
+                     for k in (1, 2) if 1 <= len(s) - k <= 3 and int(s[:k]) > 0)
+    return ()
 
 
 def _complete(one: _Weight, two: _Weight) -> bool:
@@ -157,20 +159,30 @@ def _complete(one: _Weight, two: _Weight) -> bool:
 
 
 WEIGHT = r"\d{1,2} ?[.,:] ?\d{1,3}(?!\d)"
+SPACE, SPACE_DIGIT, STRAY = re.compile(r"[ \-=~]*"), re.compile(r"[ \-=~]*\d"), re.compile(r" [ \-]*[\dX][ \-.]*$")
 TWO_WEIGHTS = re.compile(rf"[ \-=~]*({WEIGHT})(?: *[\-=~]+ *| +)({WEIGHT})(?: [ \-]*[\dX])?[ \-.]*")
 
 
 def _weights(t: str, a: int) -> tuple[int, int, bool, Span, Span] | None:
     """First and second weight in grams. Without clear dots only a split that fits a known box counts."""
+    if not (w := _weights_of(t[a:])):
+        return None
+    one, two, clear, (b, c), (d, e) = w
+    return one, two, clear, (a + b, a + c), (a + d, a + e)
+
+
+@lru_cache(1 << 14)
+def _weights_of(t: str) -> tuple[int, int, bool, Span, Span] | None:
+    a = 0
     if m := TWO_WEIGHTS.fullmatch(t, a):
         one, two = *_grams(m[1]), *_grams(m[2])
         return (one.grams, two.grams, True, m.span(1), m.span(2)) if _complete(one, two) else None
-    a = re.compile(r"[ \-=~]*").match(t, a).end()
+    a = SPACE.match(t, a).end()
     found = {}
-    ends = {len(t.rstrip(" -.=")), len(re.sub(r" [ \-]*[\dX][ \-.]*$", "", t))}
+    ends = {len(t.rstrip(" -.=")), len(STRAY.sub("", t))}
     for end in ends:
         for k in range(a + 1, end):
-            if not t[k - 1].isdigit() or not re.compile(r"[ \-=~]*\d").match(t, k, end):
+            if not t[k - 1].isdigit() or not SPACE_DIGIT.match(t, k, end):
                 continue
             for one in _grams(t[a:k]):
                 for two in _grams(t[k:end]):
@@ -299,6 +311,7 @@ def _mode(text: str) -> str:
     return MODES.get(re.sub(r"^SHIP(?:MODE)?", "", word), "")
 
 
+@lru_cache(1 << 14)
 def distance(a: str, b: str) -> int:
     row = list(range(len(b) + 1))
     for i, x in enumerate(a, 1):
@@ -396,7 +409,7 @@ def _header(lines: list[tuple[int, Written]], sheet: Sheet, head: dict[str, floa
 
 
 def _total(text: str) -> int | None:
-    t = re.sub(r"^\W*(?:TOTAL|TTL)|PCS\W*$|PIECES\W*$", "", text.upper().strip())
+    t = re.sub(r"^\W*(?:T[O0]TAL|TTL)|PCS\W*$|PIECES\W*$", "", text.upper().strip())
     t = re.sub(r"[ .,:\-=/]+", "", t).replace("O", "0").replace("I", "1") if re.fullmatch(r"[ .:\-=/]*[\dOI](?:[ .,]?[\dOI])*[ .:\-=/]*", t) else ""
     return int(t) if t.isdigit() and int(t) else None
 
