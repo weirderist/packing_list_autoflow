@@ -92,7 +92,7 @@ class Fake:
     def __init__(self, texts):
         self.texts, self.calls = texts, 0
 
-    def read(self, crop):
+    def read(self, crop, kind="carton"):
         text = self.texts[self.calls % len(self.texts)]
         self.calls += 1
         return SimpleNamespace(text=text, confidence=[0.95] * len(text))
@@ -129,3 +129,20 @@ def test_missing_models_are_named(photo, monkeypatch):
     monkeypatch.setattr(importlib.import_module("packflow.reader.recognise"), "load_recognisers", lambda: [], raising=False)
     with pytest.raises(reader.ReaderError, match="missing"):
         reader.read_photo(photo)
+
+
+def test_a_reader_uses_its_heading_training_only_for_the_heading(tmp_path):
+    from packflow.reader.recognise import Reader
+
+    class Model:
+        def __init__(self, file):
+            self.name = file.name
+
+        def read(self, crop):
+            return self.name
+
+    one = Reader(Model, tmp_path / "reader_a.onnx")
+    assert {one.read(None, kind) for kind in ("header", "note", "carton", "total")} == {"reader_a.onnx"}
+    (tmp_path / "reader_a_heading.onnx").write_bytes(b"")
+    two = Reader(Model, tmp_path / "reader_a.onnx")
+    assert [two.read(None, kind) for kind in ("header", "note", "carton", "total")] == ["reader_a_heading.onnx"] * 2 + ["reader_a.onnx"] * 2

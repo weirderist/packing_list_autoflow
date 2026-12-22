@@ -83,10 +83,22 @@ class Recogniser:
 MODELS = Path(__file__).with_name("models")
 
 
-def load_recognisers(folder: Path = MODELS) -> list:
+class Reader:
+    """One recogniser with two trainings: one for the lines with numbers and, when it is there, one for the heading."""
+
+    def __init__(self, kind: type, lines: Path):
+        heading = lines.with_name(f"{lines.stem}_heading.onnx")
+        self.lines = kind(lines)
+        self.heading = kind(heading) if heading.exists() else self.lines
+
+    def read(self, crop: np.ndarray, kind: str = "carton") -> Text:
+        return (self.heading if kind in ("header", "note") else self.lines).read(crop)
+
+
+def load_recognisers(folder: Path = MODELS) -> list[Reader]:
     """The independent readers that must agree: ours (A) and, when its model is there, the second one (B)."""
-    out: list = [Recogniser(folder / "reader_a.onnx")]
+    out = [Reader(Recogniser, folder / "reader_a.onnx")]
     if (folder / "reader_b.onnx").exists():
         from .recognise_b import RecogniserB
-        out.append(RecogniserB(folder / "reader_b.onnx"))
+        out.append(Reader(RecogniserB, folder / "reader_b.onnx"))
     return out

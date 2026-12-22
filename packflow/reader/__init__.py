@@ -71,7 +71,7 @@ def read_photo(path: str | Path, development: bool = False) -> Reading:
     readings = []
     with _lock:
         for model in models[:2]:
-            texts = [model.read(line.crop) for line in lines]
+            texts = [model.read(line.crop, line.kind) for line in lines]
             readings.append(parse([Written(line.kind, t.text, tuple(t.confidence)) for line, t in zip(lines, texts)]))
     boxes = [tuple(int(n) for n in lines[i].box) for i in readings[0].sources]
     return Reading(join(readings, development=development), None, kept, boxes)

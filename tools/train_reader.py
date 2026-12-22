@@ -61,9 +61,29 @@ class Export(nn.Module):
 
 # ---- made-up lines -------------------------------------------------------------------------------------------------
 
+def random_heading(r: random.Random) -> str:
+    """A line above or below the table, as in docs/packing-list-format.html. Every number and name is made up."""
+    word = lambda n: "".join(r.choice("ABCDEFGHIJKLMNOPQRSTUVWXYZ") for _ in range(n))
+    number = lambda n: "".join(r.choice("0123456789") for _ in range(n))
+    colon = r.choice([":", ":", ": ", " : ", "-", " "])
+    box = lambda: r.choice(["x", "x", " x "]).join(str(r.choice([20, 25, 30, 35, 40, 40, 45, 50, 55, 60])) for _ in range(3))
+    colours = "RED BLUE NAVY BLACK WHITE GREY GREEN PINK ECRU BEIGE BROWN LILAC ROSE YELLOW ORANGE MELANGE PRINTED STRIPE DARK LIGHT".split()
+    return r.choice([
+        lambda: r.choice(["BOX", "BOX", "BOX SIZE"]) + colon + box() + (r.choice([", ", " , ", " / "]) + box() if r.random() < 0.7 else ""),
+        lambda: r.choice(["SHIP", "SHIP", "SHIP MODE", ""]) + colon + r.choice(["SEA", "AIR", "SEA", "AIR", "BY SEA", "BY AIR"]),
+        lambda: r.choice(["TOTAL", "TOTAL", "TTL", ""]) + r.choice([" = ", "-", " ", ":"]) + str(r.randint(20, 4999)),
+        lambda: r.choice(["CORRECTIONS", "CORRECTIONS", "CORRECTION"]),
+        lambda: r.choice(["COLOUR", "COLOUR", "COLOR", "COL"]) + colon + r.choice(["-", " "]).join(r.choices(colours, k=r.choice([1, 2, 2]))),
+        lambda: r.choice(["STYLE NO", "STYLE", "STYLE NO"]) + colon + f"{word(1)}{number(2)}S{number(2)}-{word(r.choice([2, 3]))}-{word(r.randint(3, 6))}-{number(3)}",
+        lambda: r.choice(["ORDER NO", "ORD NO", "ORDER"]) + colon + number(9),
+        lambda: r.choice(["AR NO", "AR.NO", "A NO", "ART NO", "ART"]) + colon + number(6)])().strip(" -:=")
+
+
 def random_line() -> str:
     """The text of a line as the writers build it, with made-up numbers."""
     r = random.Random(int(rng.integers(1 << 30)))
+    if r.random() < 0.25:
+        return random_heading(r)
     kind = r.random()
     if kind < 0.08:
         return str(r.randint(100, 4999))

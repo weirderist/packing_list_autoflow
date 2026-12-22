@@ -28,7 +28,7 @@ OUT = ROOT / "data/work/build"
 PYTHON = "https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-amd64.zip"
 PYTHON_HASH = "90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159"      # as published on python.org
 LONGEST = 150        # characters of a path inside the package, so that it fits under a long user name (Windows allows 260)
-MODELS, READERS = ROOT / "packflow/reader/models", ("reader_a.onnx", "reader_b.onnx")      # trained here, not in git
+MODELS, READERS = ROOT / "packflow/reader/models", ("reader_a.onnx", "reader_a_heading.onnx", "reader_b.onnx", "reader_b_heading.onnx")      # trained here, not in git
 RUNTIME_DLLS = ("msvcp140.dll", "msvcp140_1.dll")
 # Not needed at run time. The browsers are not in the package at all: the program uses the Chrome or Edge of the PC.
 LEFT_OUT = re.compile(r"""

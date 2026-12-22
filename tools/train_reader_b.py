@@ -91,6 +91,9 @@ def export(net, file: Path) -> None:
 def any_line() -> str:
     """Looks like a carton line, but every number is drawn on its own: only the ink can tell what it is."""
     r = random.Random(int(rng.integers(1 << 30)))
+    if r.random() < 0.25:
+        from tools.train_reader import random_heading
+        return random_heading(r)
     number = lambda *sizes: "".join(r.choice("0123456789") for _ in range(r.choice(sizes)))
     kind = r.random()
     if kind < 0.12:
