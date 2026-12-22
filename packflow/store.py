@@ -50,7 +50,7 @@ class Store:
         self._db.execute("pragma synchronous = full")     # a power cut must not lose "saving"
         self._db.executescript(TABLES)
         have = {r["name"] for r in self._db.execute("pragma table_info(sheets)")}
-        for name, start in (("confirmed", "[]"), ("by_hand", "")):          # databases from before version 0.1
+        for name, start in (("confirmed", "[]"), ("by_hand", "")):          # databases from before the correction page
             if name not in have:
                 self._db.execute(f"alter table sheets add column {name} text not null default '{start}'")
 

@@ -9,7 +9,7 @@ from packflow import correct, settings
 from packflow.checks import check
 from packflow.inbox import Refused
 from packflow.sheet import Row, Sheet
-from packflow.store import to_sheet
+from packflow.store import Store, to_sheet
 from tests.fakes import good
 from tests.test_engine import A, B, run  # noqa: F401  (run is a fixture)
 
@@ -218,3 +218,16 @@ def test_try_again_reads_the_photo_afresh(run):
     r.wait()
     again = r.store.sheet(1)
     assert again["state"] == "skipped" and again["by_hand"] == "" and again["confirmed"] == [] and to_sheet(again).colour == "BLUE"
+
+
+def test_a_database_from_before_the_correction_page_still_opens(tmp_path):
+    old = Store(tmp_path / "a.db")
+    batch = old.new_batch()
+    old.add_sheet(batch, "p.jpg", tmp_path / "p.jpg")
+    for column in ("confirmed", "by_hand"):
+        old._run(f"alter table sheets drop column {column}")
+    old.close()
+    for _ in range(2):
+        new = Store(tmp_path / "a.db")
+        assert new.sheets(batch)[0]["confirmed"] == [] and new.sheets(batch)[0]["by_hand"] == ""
+        new.close()
