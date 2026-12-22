@@ -631,13 +631,29 @@ def decode_page(lines: Sequence[Written], tables: Sequence[np.ndarray], limits: 
     for line, prob in zip(lines, tables):
         if line.kind == "count" and numbers(prob, "cartons")[0].get(page.rows[-1].last, math.inf) > limits.line:
             _doubt(sheet.doubts, NAMES["cartons"])
-    odd = uneven(page.rows)
+    odd, strange = uneven(page.rows), against_the_others(page.rows)
     for i, (row, margins) in enumerate(zip(page.rows, page.margins)):
         for f, margin in margins.items():
-            if margin < _need(f, limits, i in page.bare) or i in odd.get(f, ()):
+            if margin < _need(f, limits, i in page.bare, strange[i]) or i in odd.get(f, ()):
                 _doubt(row.doubts, NAMES[f])
+    out.mended, out.mended_total = _mended(page, table, plain), page.costs[-1] > MENDED and plain.sheet.total != page.total
     _size_changed(page.rows, table, meanings)
     _same_size_same_doubt(page.rows)
+    return out
+
+
+MENDED = 0.3                    # a line that costs more was changed to fit
+
+
+def _mended(page: Page, table: Table, plain: Parsed) -> list[set[str]]:
+    """The fields of each row where the page's rules won over the most probable text. When that happens to both readers, the paper itself is probably
+    wrong there (12 of 81 real sheets have a slip in a weight), and join() asks."""
+    read = dict(zip(plain.sources, plain.sheet.rows))
+    out = []
+    for row, i, cost in zip(page.rows, table.at, page.costs):
+        old = read.get(i)
+        known = old is not None and LINE not in old.doubts
+        out.append(set() if cost <= MENDED else {f for f in FIELDS if not known or getattr(old, f) != getattr(row, f)})
     return out
 
 
@@ -705,9 +721,12 @@ def _same_size_same_doubt(rows: list[Row]) -> None:
             _doubt(row.doubts, NAMES["size"])
 
 
-def _need(name: str, limits: Limits, bare: bool = False) -> float:
-    """`bare`: without a line total only the page total stands behind the pieces."""
-    return limits.size if name == "size" else limits.weight if name in ("gross", "net") or bare and name in ("pieces", "total") else limits.margin
+def _need(name: str, limits: Limits, bare: bool = False, strange: float = 0.0) -> float:
+    """`bare`: without a line total only the page total stands behind the pieces. `strange`: the less a weight fits the other lines, the clearer its
+    ink has to be (the two chances multiply, so their nats add up)."""
+    if name in ("gross", "net"):
+        return limits.weight + strange ** 2 / 2
+    return limits.size if name == "size" else limits.weight if bare and name in ("pieces", "total") else limits.margin
 
 
 def _header(plain: Parsed, lines: Sequence[Written], tables: Sequence[np.ndarray], limits: Limits) -> Parsed:
@@ -738,6 +757,30 @@ def _refused(plain: Parsed) -> Parsed:
 # --- what no rule forbids, but no sheet does: a second look at the two values that no sum protects
 
 
+ODD = 3.0                       # 4 of 69 real sheets have a line beyond it, and it notices 7 of 10 weights that are 400 g off
+CLOTH, SCALE = 0.012, 60        # how much the weight of a line varies on real sheets: a share of it, and grams (they are written to 100 g)
+
+
+def against_the_others(rows: list[Row]) -> list[float]:
+    """How badly each net weight fits what the other lines foretell, in standard deviations. 0 when there is nothing to compare it with.
+    net = pieces x (a + b x size) + c. Expected beforehand: a piece grows by about 0.8% for each size number, and the bags weigh about nothing."""
+    out = [0.0] * len(rows)
+    if len(rows) < 3:
+        return out
+    pieces, net, size = (np.array(v, float) for v in ([max(r.pieces, 1) for r in rows], [r.net for r in rows], [(size_numbers(r.size) or [0])[0] for r in rows]))
+    spread = np.hypot(CLOTH * net, SCALE)
+    m = np.stack([pieces, pieces * (size - size.mean()), np.ones(len(rows))], 1)
+    for i in range(len(rows)):
+        others = np.arange(len(rows)) != i
+        each = float(np.median(net[others] / pieces[others]))
+        known, before = np.diag([0, (0.02 * each) ** -2, 150.0 ** -2]), np.array([0, 0.008 * each, 0])
+        w = m[others] / spread[others][:, None]
+        cov = np.linalg.inv(w.T @ w + known)
+        fit = cov @ (w.T @ (net[others] / spread[others]) + known @ before)
+        out[i] = abs(float(net[i] - m[i] @ fit)) / math.sqrt(spread[i] ** 2 + float(m[i] @ cov @ m[i]))
+    return out
+
+
 def uneven(rows: list[Row]) -> dict[str, set[int]]:
     """Rows whose size breaks the even steps of the page (38, 40, 44), or whose weight does not follow from the pieces of the other rows."""
     keys = [size_numbers(r.size) for r in rows]
@@ -749,16 +792,7 @@ def uneven(rows: list[Row]) -> dict[str, set[int]]:
         a and b % a == 0 for a, b in zip(usual[:-1], jump[:-1]))
     size = {i for i, jump in jumps.items() if (not several(jump) if i in after_gap else jump != usual) or 2 * kinds.count(usual) <= len(kinds) > 1}
 
-    # net = pieces x (a + b x size) + c, worked out from all other rows. Real sheets keep to it within 3% and 200 g.
-    weight: set[int] = set()
-    if len(rows) >= 5:
-        pieces, net, step = (np.array(v, float) for v in ([r.pieces for r in rows], [r.net for r in rows], [k[0] for k in keys]))
-        m = np.stack([pieces, pieces * (step - step.mean()), np.ones(len(rows))], 1) / np.maximum(net, 3000)[:, None]
-        for i in range(len(rows)):
-            others = np.arange(len(rows)) != i
-            fit = np.linalg.lstsq(m[others], (net / np.maximum(net, 3000))[others], rcond=None)[0]
-            if abs(net[i] - m[i] @ fit * max(net[i], 3000)) > 200 + 0.03 * net[i]:
-                weight.add(i)
+    weight = {i for i, t in enumerate(against_the_others(rows)) if t > ODD}
     # A digit misread by 3 turns one box into the other. On real sheets no small box is heavier than 5.6 kg net and no big one lighter than 4.6.
     weight |= {i for i, r in enumerate(rows) if not (r.net <= 6500 if r.gross - r.net in {small for _, small in PAIRS} else r.net >= 4200)}
     return {"size": size, "gross": weight, "net": weight}

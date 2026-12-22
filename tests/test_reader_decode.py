@@ -249,3 +249,40 @@ def test_every_ditto_mark_below_an_unread_line_is_in_doubt():
     rows = ["1-36/38-1x30-30-9.400 8.400", "2-40/42-1x-9", '3-"-1x28-28-9.200 8.200', '4-"-1x27-27-9.000 8.000', "5-44/46-1x25-25-9.000 8.000", '6-"-1x24-24-8.700 7.700']
     got = read(rows, total="163").sheet.rows
     assert got[2].doubts == got[3].doubts == ["size"] and "36/38" not in (got[2].size, got[3].size) and got[4].size == got[5].size == "44/46"
+
+
+# --- weights: no sum protects them
+
+def test_a_repair_that_both_readers_make_is_a_slip_of_the_writer():
+    """The paper says 9.700 and 8.400. One reader may misread a digit; when both see the same wrong digit, it stands there."""
+    text = ROWS[0].replace("9.400", "9.700")
+    both = {0: {at(text, "9.700", 2): {"4": 0.25}}}
+    page = lambda other=None: read([text, *ROWS[1:]], other=other)
+    right = read()
+    assert page(both).sheet.rows[0].gross == 9400                                               # each of them alone would mend it
+    assert join([page(both), right]).rows[0].doubts == []                                       # the other one reads 9.400 on the paper
+    assert join([page(both), page(both)]).rows[0].doubts == ["gross weight"]
+    other = {"total": {0: {str(TOTAL)[0]: 0.25}}}
+    wrong = lambda: read(total="7" + str(TOTAL)[1:], other=other)
+    assert wrong().sheet.total == TOTAL and "page total" not in join([wrong(), right]).doubts and "page total" in join([wrong(), wrong()]).doubts
+
+
+WEIGHTS = [(30, 8400), (10, 2800), (29, 8600), (15, 4400), (28, 8800), (27, 9000)]
+
+
+def rows_of(weights):
+    return [D.Row(i + 1, i + 1, size, 1, p, p, n + 1000, n) for i, (size, (p, n)) in enumerate(zip(("36", "36", "40", "40", "44", "48"), weights))]
+
+
+def test_a_weight_is_compared_with_all_other_lines():
+    usual = D.against_the_others(rows_of(WEIGHTS))
+    assert max(usual) < 2
+    for shift in (-900, 900):
+        found = D.against_the_others(rows_of([*WEIGHTS[:2], (29, 8600 + shift), *WEIGHTS[3:]]))
+        assert found[2] == max(found) > D.ODD
+    assert D.against_the_others(rows_of(WEIGHTS[:2])) == [0, 0] and D.against_the_others([]) == []
+
+
+def test_a_strange_weight_needs_clearer_ink():
+    assert D._need("net", D.LIMITS) == D.LIMITS.weight and D._need("net", D.LIMITS, strange=2.0) == D.LIMITS.weight + 2
+    assert D._need("pieces", D.LIMITS, strange=2.0) == D.LIMITS.margin and D._need("size", D.LIMITS, strange=2.0) == D.LIMITS.size

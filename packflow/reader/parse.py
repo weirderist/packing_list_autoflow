@@ -37,6 +37,8 @@ class Parsed:
     sources: list[int] = field(default_factory=list)                # for each row the position of its line in the page's lines
     sure: list[dict[str, float]] = field(default_factory=list)      # for each row: field -> lowest confidence of its signs
     head: dict[str, float] = field(default_factory=dict)            # the same for the header fields and the page total
+    mended: list[set[str]] = field(default_factory=list)            # for each row: fields where decode.py chose something else than the most probable text says
+    mended_total: bool = False
 
 
 @dataclass(frozen=True)

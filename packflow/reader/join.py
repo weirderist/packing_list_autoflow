@@ -33,7 +33,7 @@ def join(readings: Sequence[Parsed], limit: float = LIMIT, development: bool = F
             _doubt(out.doubts, HEAD[name])
         elif x and min(sure(a, name), sure(b, name)) < limit:
             _doubt(out.doubts, HEAD[name])
-    if one.total != two.total or one.total is not None and min(sure(a, "total"), sure(b, "total")) < limit:
+    if one.total != two.total or a.mended_total and b.mended_total or one.total is not None and min(sure(a, "total"), sure(b, "total")) < limit:
         _doubt(out.doubts, TOTAL)
     for name in ("style", "colour"):
         x, y = getattr(one, name), getattr(two, name)
@@ -47,6 +47,10 @@ def join(readings: Sequence[Parsed], limit: float = LIMIT, development: bool = F
         return out
     single = len(readings) == 1 and not development
     out.rows = [_row(*pair, limit, single) for pair in zip(one.rows, two.rows, a.sure, b.sure)]
+    for row, x, y in zip(out.rows, a.mended, b.mended):         # both read something that breaks the rules: then it is on the paper, and no misreading
+        for f in FIELDS if LINE not in row.doubts else ():
+            if f in x & y:
+                _doubt(row.doubts, NAMES[f])
     return out
 
 
