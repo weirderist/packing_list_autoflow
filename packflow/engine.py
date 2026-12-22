@@ -15,9 +15,11 @@ from pathlib import Path
 
 from . import checks, inbox, paths, settings
 from .inbox import Refused
+from .reader import ReaderError
 from .store import Store, reason, to_sheet
 
 log = logging.getLogger("packflow")
+STARTING = "The program is starting again"
 RESULTS = ("entered", "practised", "skipped", "unsure")
 
 
@@ -27,6 +29,7 @@ class Parts:
     read_photo: Callable                                  # (photo) -> Reading
     session: Callable[[settings.Settings], object]        # a context manager with enter(sheet, saving)
     stop_batch: type[Exception]
+    load_models: Callable[[], object] = lambda: None      # raises ReaderError
 
 
 class Cancelled(Exception):
@@ -35,7 +38,7 @@ class Cancelled(Exception):
 
 def load_parts() -> Parts:
     try:
-        from .reader import read_photo
+        from .reader import load_models, read_photo
     except ImportError:
         log.exception("reader")
         raise Refused("The photo reader is not available yet") from None
@@ -44,7 +47,7 @@ def load_parts() -> Parts:
     except ImportError:
         log.exception("erp")
         raise Refused("The ERP connection is not available yet") from None
-    return Parts(read_photo, lambda chosen: Session(for_erp(ErpSettings, chosen), chosen.practice), StopBatch)
+    return Parts(read_photo, lambda chosen: Session(for_erp(ErpSettings, chosen), chosen.practice), StopBatch, load_models)
 
 
 def for_erp(kind: type, chosen: settings.Settings):
@@ -65,6 +68,7 @@ class Engine:
         self.stopped_by = ""             # why the batch paused by itself
         self.typing: int | None = None   # the sheet that is in the ERP now
         self.cancelled = False           # the person skipped it before SAVE
+        self.reading = False             # a photo is being read, also for a moment after Stop
         self.changed = threading.Condition(threading.RLock())
         store.recover()
         self._threads = [threading.Thread(target=work, daemon=True) for work in (self._type_sheets, self._read_sheets)]
@@ -74,9 +78,10 @@ class Engine:
     # --- commands from the person
 
     def start(self) -> None:
+        self._load()
         with self.changed:
             if self.mode != "idle":
-                raise Refused("A batch is already running")
+                raise Refused(STARTING if self.mode == "closed" else "A batch is already running")
             self._prepare()
             photos, waiting = self.inbox.look()[0], self.store.in_state("waiting")
             if not photos and not waiting:
@@ -97,6 +102,7 @@ class Engine:
             self._set("pausing")
 
     def resume(self) -> None:
+        self._load()
         with self.changed:
             if self.mode not in ("paused", "pausing"):
                 raise Refused("The batch is not paused")
@@ -131,7 +137,10 @@ class Engine:
         self._again([s["id"] for s in self.store.in_state("practised", batch=batch)], ["practised"], "This batch has no practised sheets", {})
 
     def _again(self, sheets: list[int], before: list[str], refusal: str, values: dict) -> None:
+        self._load()
         with self.changed:
+            if self.mode == "closed":
+                raise Refused(STARTING)
             if self.mode == "idle":
                 self._prepare()
             fresh = {"problems": [], "boxes": [], "page": "", "sheet": "", "order_no": "", "erp_no": ""}
@@ -156,19 +165,36 @@ class Engine:
                 raise Refused("This sheet does not need an answer any more")
             self.changed.notify_all()
 
-    def close(self) -> None:
-        """End the threads, for Restart and exit. Refused while a sheet is being saved."""
+    def is_busy(self) -> bool:
+        """A batch is open, paused or not, or a photo is still being read."""
+        return self.mode != "idle" or self.reading
+
+    def end(self) -> None:
+        """From now on nothing can start. Refused while a sheet is being saved."""
         with self.changed:
             if self.store.in_state("saving"):
                 raise Refused("A sheet is being saved. Wait a moment and try again.")
             self._set("closed")
+
+    def close(self) -> None:
+        """End the threads, for Restart and exit. Not while holding `changed`: the threads need it to end."""
+        self.end()
         for thread in self._threads:
             thread.join(15)
 
     # --- inside
 
+    def _load(self) -> None:
+        """The reader is loaded once and kept. The first time takes seconds, so the page must not wait for it: call without the lock."""
+        parts = self._load_parts()
+        try:
+            parts.load_models()
+        except ReaderError as error:
+            log.exception("reader")
+            raise Refused(str(error)) from None
+        self._parts = parts
+
     def _prepare(self) -> None:
-        self._parts = self._load_parts()
         chosen = self._load_settings()
         if chosen.missing():
             raise Refused(f"Fill in the {' and the '.join(chosen.missing())} in Settings first")
@@ -331,11 +357,19 @@ class Engine:
         while True:
             try:
                 with self.changed:
+                    self.reading = False
                     while (record := self._next_photo()) is None:
                         if self.mode == "closed":
                             return
                         self.changed.wait()
-                state, values = self._read(record)
+                try:
+                    state, values = self._read(record)
+                except ReaderError as error:              # no photo can be read, so the others are not tried
+                    log.exception("reader")
+                    with self.changed:
+                        self.store.move(record["id"], ["reading"], "waiting")
+                        self._halt(str(error))
+                    continue
                 with self.changed:
                     # does nothing when the sheet was skipped or the batch was stopped in the meantime
                     self.store.move(record["id"], ["reading"], state, **values)
@@ -349,6 +383,7 @@ class Engine:
             return None
         waiting = self.store.in_state("waiting", batch=self.batch)
         if waiting and self.store.move(waiting[0]["id"], ["waiting"], "reading"):
+            self.reading = True
             self.changed.notify_all()
             return waiting[0]
         return None
@@ -373,6 +408,8 @@ class Engine:
             if reading.retake or sheet is None:
                 return "retake", values | {"problems": [reason(reading.retake or "No packing list was found in the photo")]}
             problems = [{"code": p.code, "text": p.text, "row": p.row} for p in checks.check(sheet)]
+        except ReaderError:
+            raise
         except Exception:
             log.exception("reading a photo")
             return "skipped", {"problems": [reason("The photo could not be read. Try again or take a new photo.")]}

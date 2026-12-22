@@ -451,8 +451,9 @@ def signature_fits(public_key: bytes, message: bytes, signature: bytes) -> bool:
 
 # --- self-test: python -m packflow.update --self-test ------------------------------------------------------------------------
 
-def self_test() -> str:
-    """Everything the program needs on this PC, without touching the user's data. Returns what is wrong, or nothing."""
+def self_test(complete: bool = True) -> str:
+    """Everything the program needs on this PC, without touching the user's data. Returns what is wrong, or nothing.
+    `complete`: both readers must be there; only the source code may lack them."""
     import importlib
     import pkgutil
 
@@ -476,10 +477,10 @@ def self_test() -> str:
             from . import settings
             if settings.unseal(settings.seal("test")) != "test":
                 raise ValueError("DPAPI")
-            import onnxruntime
-            for model in Path(packflow.__file__).parent.rglob("*.onnx"):
-                part = f"the reader file {model.name}"
-                onnxruntime.InferenceSession(str(model), providers=["CPUExecutionProvider"])
+            part = "the reading of handwriting"
+            from .reader.recognise import load_recognisers
+            if complete and len(load_recognisers()) < 2:
+                raise ValueError("one of the two readers is missing")
             part = "the browser control"
             from playwright.sync_api import sync_playwright
             with sync_playwright():

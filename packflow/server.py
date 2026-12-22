@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import __version__, checks, inbox, paths, settings
+from . import __version__, checks, inbox, paths, settings, update
 from .engine import Engine, load_parts
 from .inbox import Refused
 from .phones import Phones, Stuck
@@ -43,7 +43,7 @@ STATE_NAMES = {"waiting": "Waiting", "reading": "Reading", "ready": "Ready", "en
 class App:
     """Everything one running program has. The handler below only translates requests into calls here."""
 
-    def __init__(self, parts=load_parts, box: inbox.Inbox | None = None):
+    def __init__(self, parts=load_parts, box: inbox.Inbox | None = None, updater=update.Updater):
         self.store = Store(paths.database())
         self.inbox = box or inbox.Inbox()
         self.engine = Engine(self.store, self.inbox, parts)
@@ -55,6 +55,7 @@ class App:
         self._keys: dict[str, float] = {}
         self._key_lock = threading.Lock()
         self.phones = Phones(self.in_use)
+        self.updater = updater(busy=self.engine.is_busy)
 
     def window_is_here(self) -> None:
         self._seen = time.monotonic()
@@ -90,6 +91,7 @@ class App:
             chosen = settings.load()
             return {"version": __version__, "practice": chosen.practice, "mode": engine.mode, "stopped_by": engine.stopped_by,
                     "missing": chosen.missing(), "phone": self.phones.status(),
+                    "update": self.updater.state() | {"installed": update.installed() is not None, "busy": engine.is_busy()},
                     "inbox": {"ready": len(ready), "copying": copying, "other": other[:20]},
                     "waiting": len(self.store.in_state("waiting")), "batch": self.batch(shown) if shown else None,
                     "unsure": [_short(s) for s in self.store.in_state("unsure") if s["batch"] != shown]}
@@ -162,7 +164,15 @@ class App:
         threading.Timer(0.3, self.ended.set).start()      # after the answer has reached the page
         return {"next": self.next_key}
 
+    def switch_version(self) -> dict:
+        """Start again as the new version. The engine is ended under its lock, so no batch can start after the last look."""
+        with self.engine.changed:
+            self.updater.switch()
+            self.engine.end()
+        return self.restart()
+
     def close(self) -> None:
+        self.updater.close()
         self.phones.close()
         self.engine.close()
         self.store.close()
@@ -281,6 +291,9 @@ class Handler(BaseHTTPRequestHandler):
             case "/api/phone_ok": app.phones.forget_problems()
             case "/api/shortcut": inbox.make_shortcut()
             case "/api/open_inbox": os.startfile(paths.inbox())
+            case "/api/update_look": app.updater.check()
+            case "/api/update_get": app.updater.start()
+            case "/api/update_switch": return app.switch_version()
             case "/api/restart": return app.restart()
             case _: return self._send(404)
         return {}
@@ -292,7 +305,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(result)
         except Stuck as no:
             self._json({"stuck": str(no)})
-        except (Refused, settings.Invalid) as no:
+        except (Refused, settings.Invalid, update.Failed) as no:
             self._json({"error": str(no)}, 409)
         except ConnectionError:
             pass
@@ -365,7 +378,11 @@ def run(parts=load_parts, window: bool = True, key: str = "") -> int:
     try:
         app = App(parts)
         server, same_port = _listen(app)
-        note.write_text(json.dumps({"port": server.server_port, "secret": app.secret}), "utf-8")
+        if not _reported():
+            server.server_close()
+            app.close()
+            return 1
+        note.write_text(json.dumps({"port": server.server_port, "secret": app.secret, "pid": os.getpid()}), "utf-8")
         threading.Thread(target=server.serve_forever, daemon=True).start()
         app.add_key(key)
         if window and not (key and same_port):
@@ -380,9 +397,24 @@ def run(parts=load_parts, window: bool = True, key: str = "") -> int:
         note.unlink(missing_ok=True)
         lock.close()
     if app.next_key:
-        subprocess.Popen([sys.executable, *_program(), "--restarted"], cwd=Path(__file__).parent.parent, close_fds=True,
-                         env=os.environ | {"PACKFLOW_KEY": app.next_key}, creationflags=subprocess.CREATE_NO_WINDOW)
+        through_launcher = update.restart_command()        # it starts the version that is chosen now; its own folder must stay free
+        subprocess.Popen(through_launcher or [sys.executable, *_program(), "--restarted"], close_fds=True, creationflags=subprocess.CREATE_NO_WINDOW,
+                         cwd=os.environ.get("SystemRoot", "C:/") if through_launcher else Path(__file__).parent.parent,
+                         env=os.environ | {"PACKFLOW_KEY": app.next_key})
     return 0
+
+
+def _reported() -> bool:
+    """Tell the launcher that this version works, before a batch can start. False: the launcher gave up on it, or would do so during a batch."""
+    try:
+        update.started_well()
+        return True
+    except update.Failed as no:
+        log.error("%s", no)
+    except OSError:                            # a full disk; a version that has worked before may still run
+        log.exception("telling the launcher")
+        return update.verdict(update.installed(), __version__) == "good"
+    return False
 
 
 def _program() -> list[str]:

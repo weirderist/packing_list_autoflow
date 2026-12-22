@@ -11,12 +11,12 @@ import tempfile
 import time
 
 ERP = {"save": "pressed_once and embed", "save2": "pressed_once and not embed", "enter": "entered_exactly or practice_never or slow_or_long"}
+SLOW = [["record_erp"], ["whole_batch"], ["update_page"], ["page", "phones"], ["update", "packaging"], ["reader_prepare"]]
 PARTS = [
-    ["tests", *(f"--ignore=tests/test_{name}.py" for name in ("erp", "record_erp", "whole_batch"))],
+    ["tests", *(f"--ignore=tests/test_{name}.py" for part in [["erp"], *SLOW] for name in part)],
     *(["tests/test_erp.py", "-k", names] for names in ERP.values()),
     ["tests/test_erp.py", "-k", "not (" + " or ".join(f"({names})" for names in ERP.values()) + ")"],
-    ["tests/test_record_erp.py"],
-    ["tests/test_whole_batch.py"],
+    *([f"tests/test_{name}.py" for name in part] for part in SLOW),
 ]
 AT_ONCE = max(2, min(5, (os.cpu_count() or 4) // 2))
 

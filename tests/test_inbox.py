@@ -1,10 +1,10 @@
-"""The Inbox folder. The desktop shortcut is never made here, only the call is looked at."""
+"""The Inbox folder. The real desktop is never touched: shortcuts go to a temporary folder."""
 import os
-import subprocess
+from pathlib import Path
 
 import pytest
 
-from packflow import inbox, paths
+from packflow import inbox, paths, shortcut
 
 JPG = b"\xff\xd8\xff made up"
 
@@ -41,18 +41,24 @@ def test_photo_from_the_window_gets_a_safe_free_name():
         inbox.keep(folder, "note.jpg", b"hello")
 
 
-@pytest.mark.parametrize("code, fits", [(0, True), (1, False), (3, False)])
-def test_shortcut_asks_windows_for_the_desktop(code, fits):
-    calls = []
+def test_shortcut_in_a_folder_with_hindi_letters(tmp_path, monkeypatch):
+    monkeypatch.setenv("PACKFLOW_HOME", str(tmp_path / "सुनीता डेटा"))
+    desktop = tmp_path / "देवी डेस्कटॉप"
+    desktop.mkdir()
+    inbox.make_shortcut(desktop)
+    inbox.make_shortcut(desktop)                                   # again is fine
+    assert [p.name for p in desktop.iterdir()] == ["Inbox.lnk"]
+    assert shortcut.target_of(desktop / "Inbox.lnk") == str(paths.inbox())
 
-    def fake(command, **more):
-        calls.append((command, more))
-        return subprocess.CompletedProcess(command, code)
-    if fits:
-        inbox.make_shortcut(run=fake)
-    else:
-        with pytest.raises(inbox.Refused):
-            inbox.make_shortcut(run=fake)
-    command, more = calls[0]
-    assert "GetFolderPath('Desktop')" in command[-1] and "Inbox.lnk" in command[-1]
-    assert more["env"]["PACKFLOW_LINK_TARGET"] == str(paths.inbox()) and os.path.isfile(command[0])
+
+def test_a_shortcut_of_somebody_else_stays(tmp_path):
+    shortcut.make(tmp_path / "Inbox.lnk", Path(os.environ["SystemRoot"]), "other")
+    with pytest.raises(inbox.Refused, match="another shortcut"):
+        inbox.make_shortcut(tmp_path)
+    assert os.path.normcase(shortcut.target_of(tmp_path / "Inbox.lnk")) == os.path.normcase(os.environ["SystemRoot"])
+    with pytest.raises(inbox.Refused, match="could not be made"):
+        inbox.make_shortcut(tmp_path / "not there")
+
+
+def test_windows_knows_the_desktop():
+    assert shortcut.desktop().is_absolute()                        # only asked, nothing is put there

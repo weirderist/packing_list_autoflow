@@ -1,13 +1,15 @@
 """The Inbox folder: photos put here (WhatsApp, drag and drop) become the next batch."""
 from __future__ import annotations
 
+import logging
 import os
-import subprocess
 import threading
 import time
 from pathlib import Path
 
-from . import paths
+from . import paths, shortcut
+
+log = logging.getLogger("packflow")
 
 PHOTOS = (".jpg", ".jpeg", ".png")
 HIDDEN = (".part", ".tmp", ".crdownload", ".ini", ".db")     # half copied files and files Windows makes itself
@@ -77,26 +79,13 @@ def keep(folder: Path, name: str, data: bytes) -> Path:
     return path
 
 
-SHORTCUT = """
-$ErrorActionPreference = 'Stop'
-$file = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Inbox.lnk'
-$link = (New-Object -ComObject WScript.Shell).CreateShortcut($file)
-if ((Test-Path -LiteralPath $file) -and ($link.TargetPath -ne $env:PACKFLOW_LINK_TARGET)) { exit 3 }
-$link.TargetPath = $env:PACKFLOW_LINK_TARGET
-$link.Description = 'Photos of packing lists'
-$link.Save()
-"""
-
-
-def make_shortcut(run=subprocess.run) -> None:
-    """Put a shortcut called Inbox on the desktop. Windows is asked where the desktop is, because OneDrive may have moved it."""
-    powershell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+def make_shortcut(folder: Path | None = None) -> None:
+    """Put a shortcut called Inbox on the desktop. Tests give another folder."""
     try:
-        done = run([str(powershell), "-NoProfile", "-NonInteractive", "-Command", SHORTCUT], capture_output=True, timeout=30,
-                   env=os.environ | {"PACKFLOW_LINK_TARGET": str(paths.inbox())}, creationflags=subprocess.CREATE_NO_WINDOW)
-    except (OSError, subprocess.SubprocessError):
+        file = (folder or shortcut.desktop()) / "Inbox.lnk"
+        if file.exists() and os.path.normcase(shortcut.target_of(file)) != os.path.normcase(paths.inbox()):
+            raise Refused("The desktop already has another shortcut called Inbox. Rename it and try again.")
+        shortcut.make(file, paths.inbox(), "Photos of packing lists")
+    except OSError:
+        log.exception("shortcut")
         raise Refused("The shortcut could not be made") from None
-    if done.returncode == 3:
-        raise Refused("The desktop already has another shortcut called Inbox. Rename it and try again.")
-    if done.returncode:
-        raise Refused("The shortcut could not be made")

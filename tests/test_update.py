@@ -286,6 +286,17 @@ def test_from_the_source_code_there_is_no_update():
 
 
 def test_self_test_of_the_source_code():
+    assert update.self_test(complete=False) == ""
+
+
+def test_self_test_notices_a_missing_reader(tmp_path, monkeypatch):
+    """The first package came without the reader files, and its self-test said that all was well."""
+    from packflow.reader import recognise
+    monkeypatch.setattr(recognise.load_recognisers, "__defaults__", (tmp_path,))
+    assert "reading of handwriting" in update.self_test()
+    monkeypatch.setattr(recognise, "load_recognisers", lambda: ["one"])
+    assert "reading of handwriting" in update.self_test()
+    monkeypatch.setattr(recognise, "load_recognisers", lambda: ["one", "two"])
     assert update.self_test() == ""
 
 

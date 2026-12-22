@@ -28,6 +28,7 @@ OUT = ROOT / "data/work/build"
 PYTHON = "https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-amd64.zip"
 PYTHON_HASH = "90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159"      # as published on python.org
 LONGEST = 150        # characters of a path inside the package, so that it fits under a long user name (Windows allows 260)
+MODELS, READERS = ROOT / "packflow/reader/models", ("reader_a.onnx", "reader_b.onnx")      # trained here, not in git
 RUNTIME_DLLS = ("msvcp140.dll", "msvcp140_1.dll")
 # Not needed at run time. The browsers are not in the package at all: the program uses the Chrome or Edge of the PC.
 LEFT_OUT = re.compile(r"""
@@ -46,6 +47,10 @@ def main(release: bool, version: str = "", out: Path = OUT) -> Path:
         sys.exit(f"Commit these first:\n{changed}")
     if release and not re.search(r"\bstarted_well\(", (ROOT / "packflow/server.py").read_text("utf-8")):
         sys.exit("packflow/server.py must call update.started_well(), or the launcher gives up on every version")
+    if missing := [name for name in READERS if not (MODELS / name).is_file()]:
+        if release:
+            sys.exit(f"These reader files are missing in {MODELS}: {', '.join(missing)}")
+        print(f"WITHOUT {', '.join(missing)}: this package cannot read photos and fails its self-test")
     folder = out / "package"
     shutil.rmtree(folder, ignore_errors=True)
     add_python(folder, out / "downloads")
@@ -113,6 +118,11 @@ def add_program(folder: Path, version: str) -> None:
             target = folder / "app" / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, target)
+    for name in READERS:
+        if (MODELS / name).is_file():
+            target = folder / "app/packflow/reader/models" / name
+            target.parent.mkdir(exist_ok=True)
+            shutil.copyfile(MODELS / name, target)
     first = folder / "app/packflow/__init__.py"
     first.write_text(re.sub(r'__version__ = ".*"', f'__version__ = "{version}"', first.read_text("utf-8")), "utf-8")
     for name in ("launcher.py", "install.py"):

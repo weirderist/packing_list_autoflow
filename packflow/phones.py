@@ -64,7 +64,7 @@ class Phones:
                 old = None
             if old:
                 try:
-                    if not _closed_before(old):
+                    if not relay_client.is_closed(old):
                         self._empty(old)
                     relay_client.close(old)
                 except relay_client.RelayError as error:
@@ -148,13 +148,3 @@ def _keep_new_pairing() -> None:
     with settings.LOCK:
         pairing = relay_client.make_pairing(_check_address())
         settings.save(settings.replace(settings.load(), phone_pairing=settings.seal(pairing.text())))
-
-
-def _closed_before(pairing) -> bool:
-    """True when the relay already closed this code: then nothing waits there."""
-    from . import relay_client
-    try:
-        relay_client._request(pairing, "GET")
-    except relay_client.Replaced:
-        return True
-    return False

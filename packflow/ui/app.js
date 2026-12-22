@@ -66,6 +66,7 @@ for (const b of $("ask").querySelectorAll("button")) b.addEventListener("click",
 // --- moving between screens
 
 function go(name, id = 0, from = null) {
+  installing = false;
   place = { name, id, from };
   drawn = "";
   say("");
@@ -94,10 +95,11 @@ async function refresh() {
     if (here.name === "batch") data = await api("batch?id=" + here.id);
     if (here.name === "sheet") data = await api("sheet?id=" + here.id);
     if (here.name === "phones") data = state.phone;
+    if (here.name === "update") data = state.update;
     if (here.name === "settings") data = drawn ? null : await api("settings");
     if (here !== place) return;
     $("practice").hidden = !state.practice;
-    for (const name of ["main", "history", "phones", "settings"]) $("nav-" + name).classList.toggle("here", name === here.name);
+    for (const name of ["main", "history", "phones", "settings", "update"]) $("nav-" + name).classList.toggle("here", name === here.name);
     const text = data && JSON.stringify(here.name === "main" ? data : [data, state.practice, state.mode]);
     if (data === null || text === drawn || pressed) return;
     drawn = text;
@@ -137,6 +139,7 @@ const SCREENS = {
   },
   sheet: sheetScreen,
   phones: phonesScreen,
+  update: updateScreen,
   settings: settingsScreen,
 };
 
@@ -160,7 +163,7 @@ function idlePanel(s) {
   return el("section", { class: "panel" },
     el("div", { class: "grow" }, el("h2", {}, ready || !s.waiting ? (ready ? count(ready, "new photo") : "No new photos") : count(s.waiting, "sheet") + " waiting"),
       lines.map(l => el("p", {}, l))),
-    el("div", { class: "buttons" }, all ? [folder, add, button("Start", () => act("start"), "main big")] : [folder, add]));
+    el("div", { class: "buttons" }, all ? [folder, add, button("Start", () => { act("start", "", () => say("")); say("Starting."); }, "main big")] : [folder, add]));
 }
 
 function runPanel(s) {
@@ -352,6 +355,35 @@ async function newCode(path) {
   }
 }
 
+// --- update
+
+let installing = false;         // the person pressed Install and stayed on this screen, so the last step needs no other press
+
+function updateScreen(u) {
+  const panel = (head, lines, work = null, bar = null) => draw(el("div", { class: "title" }, el("h2", {}, "Update")), el("section", { class: "panel" },
+    el("div", { class: "grow" }, el("h2", {}, head), lines.filter(Boolean).map(t => el("p", {}, t)), bar), work && el("div", { class: "buttons" }, work)));
+  const wait = u.busy && "A batch is open. Update when it is finished.";
+  const install = () => { installing = true; act("update_get"); };
+  const change = () => {
+    installing = false;
+    startAgain("update_switch", 240, `Version ${u.version} is starting. This can take some minutes. Leave this window open.`, u.version);
+  };
+  if (!u.installed) return panel("Updates only work in the installed program", [`This is version ${state.version}, started from the source code.`]);
+  if (u.step === "checking") return panel("Looking for a new version", [`You have version ${state.version}.`]);
+  if (u.step === "available") return panel(`Version ${u.version} is available`,
+    [`You have version ${state.version}. Your lists, photos and settings stay. The program starts again at the end.`, wait],
+    button("Install", install, "main big", { disabled: u.busy }));
+  if (u.step === "loading") return panel(u.text, [u.busy ? "It goes on when the batch is finished." : `${u.percent} percent`], null,
+    el("progress", { max: 100, value: u.percent, "aria-label": u.text }));
+  if (u.step === "testing") return panel(u.text, [u.busy ? "It goes on when the batch is finished." : "This can take some minutes."]);
+  if (u.step === "ready" && installing && !u.busy) return change();
+  if (u.step === "ready") return panel(`Version ${u.version} is ready`, ["The program must start again.", wait],
+    button("Start the new version", change, "main big", { disabled: u.busy }));
+  if (u.step === "failed") return panel("The update did not work", [u.text, wait],
+    button("Try again", u.version ? install : () => act("update_look"), "main big", { disabled: u.busy }));
+  panel(u.step === "newest" ? "No new version" : "Update", [u.text || `You have version ${state.version}.`], button("Look again", () => act("update_look")));
+}
+
 // --- settings
 
 function settingsScreen(s) {
@@ -386,23 +418,36 @@ $("nav-main").addEventListener("click", () => go("main"));
 $("nav-history").addEventListener("click", () => go("history"));
 $("nav-phones").addEventListener("click", () => { codeShown = false; go("phones"); });
 $("nav-settings").addEventListener("click", () => go("settings"));
-$("nav-update").addEventListener("click", () => say("Updates are not set up yet."));
+$("nav-update").addEventListener("click", async () => {
+  go("update");
+  if (state?.update.installed && !["checking", "loading", "testing", "ready"].includes(state.update.step)) await act("update_look");
+});
 $("nav-restart").addEventListener("click", async () => {
   if (state && state.mode !== "idle" && !await ask("A batch is open. The sheets that are left will wait for the next start.", "Restart")) return;
+  startAgain("restart", 60, "The program is starting again.");
+});
+
+// Asks the program to end, and opens the page of the one that starts after it.
+async function startAgain(path, seconds, text, version = "") {
+  gone = true;                  // no other request while it ends
+  say(text);
+  clearTimeout(messageTimer);
   try {
-    const { next } = await api("restart", "");
-    gone = true;
-    say("The program is starting again.");
-    for (let i = 0; i < 120; i++) {
+    const { next } = await api(path, "");
+    if (version) sessionStorage.setItem("update", version);
+    $("view").replaceChildren();
+    for (const end = Date.now() + seconds * 1000; Date.now() < end;) {
       await new Promise(done => setTimeout(done, 500));
       const up = await fetch("/up?key=" + next).catch(() => null);
       if (up && up.ok) return location.replace("/?key=" + next);
     }
     say("The program did not start again. Start it from its icon.", true);
   } catch (error) {
+    gone = false;
     say(error.message, true);
+    refresh();
   }
-});
+}
 
 async function add(files) {
   say("");
@@ -439,6 +484,12 @@ addEventListener("drop", event => {
 });
 
 new EventSource("/api/alive");      // tells the program that a window is open
+refresh().then(() => {              // after an update: did the new version start, or did the launcher go back?
+  const wanted = sessionStorage.getItem("update");
+  sessionStorage.removeItem("update");
+  if (wanted && state) say(wanted === state.version ? `Version ${wanted} is installed.`
+    : `Version ${wanted} did not start on this PC. Version ${state.version} is running again.`, wanted !== state.version);
+});
 (async function poll() {
   await refresh();
   setTimeout(poll, state && state.mode !== "idle" ? 1000 : 2000);

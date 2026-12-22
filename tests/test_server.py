@@ -6,7 +6,7 @@ import threading
 
 import pytest
 
-from packflow import inbox, paths, server, settings
+from packflow import inbox, paths, server, settings, update
 from tests.fakes import HEAD, World, until
 
 PASSWORD = "Made-Up-Pass-77"
@@ -154,3 +154,27 @@ def test_the_program_ends_when_no_window_is_left(page, monkeypatch):
 
 def test_no_formula_in_the_table():
     assert server._plain("=1+1") == "'=1+1" and server._plain("") == "" and server._plain(5) == "5"
+
+
+@pytest.mark.parametrize("error, verdict, code", [(update.Failed("given up"), "bad", 1), (OSError("disk full"), "", 1), (OSError("disk full"), "good", 0)])
+def test_a_version_that_cannot_report_ends_before_a_batch(tmp_path, monkeypatch, error, verdict, code):
+    monkeypatch.setenv("PACKFLOW_HOME", str(tmp_path))
+    before = list(server.log.handlers)
+
+    def fails():
+        raise error
+    monkeypatch.setattr(server.update, "started_well", fails)
+    monkeypatch.setattr(server.update, "installed", lambda: tmp_path)
+    monkeypatch.setattr(server.update, "verdict", lambda *_: verdict)
+    monkeypatch.setattr(server, "_wait_for_the_end", lambda app: None)
+    assert server.run(World().parts, window=False) == code
+    assert not (tmp_path / "running.json").exists()
+    for handler in set(server.log.handlers) - set(before):
+        handler.close()
+        server.log.removeHandler(handler)
+
+
+def test_from_the_source_code_an_update_is_refused(page):
+    assert page.get("/api/state")["update"] == {"step": "idle", "version": "", "percent": 0, "text": "", "installed": False, "busy": False}
+    status, data, _ = page.ask("POST", "/api/update_look", b"")
+    assert status == 409 and json.loads(data)["error"] == "Only an installed program can update itself"

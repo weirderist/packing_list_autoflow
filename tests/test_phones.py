@@ -88,7 +88,9 @@ def test_old_code_that_cannot_be_reached_needs_a_second_yes(pc, relay):
     assert pairing() == old and not relay.closed
     pc.new_code(give_up=True)
     assert pairing() != old
+    assert not rc.is_closed(pairing())
     rc.close(pairing())                                         # closed before, for example from a copy of the settings
+    assert rc.is_closed(pairing())
     pc.new_code()
 
 

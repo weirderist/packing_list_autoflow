@@ -180,6 +180,15 @@ class Collector:
         return dict(m.groups() for m in map(LEDGER_LINE.fullmatch, lines) if m)
 
 
+def is_closed(pairing: Pairing) -> bool:
+    """True when this pairing was closed for good: then nothing waits under it. Raises RelayError when the relay cannot be asked."""
+    try:
+        _request(pairing, "GET")
+        return False
+    except Replaced:
+        return True
+
+
 def close(pairing: Pairing) -> None:
     """Stop using a pairing for good, before a new one replaces it. A phone that still has the old code is then told to scan again.
     Photos still waiting are deleted, so poll first. Raises RelayError."""

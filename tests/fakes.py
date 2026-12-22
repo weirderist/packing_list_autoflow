@@ -4,6 +4,7 @@ import time
 from types import SimpleNamespace
 
 from packflow import engine
+from packflow.reader import ReaderError
 from packflow.sheet import Row, Sheet
 
 HEAD = b"\xff\xd8\xff "
@@ -25,6 +26,8 @@ class World:
         self.gates = {}                 # (place, order) -> Event the fake waits for
         self.reached = set()
         self.login_fails = ""
+        self.no_reader = ""             # why the reader itself cannot work
+        self.loaded = 0
 
     def hold(self, place, order):
         self.gates[place, order] = threading.Event()
@@ -38,6 +41,8 @@ class World:
     def read_photo(self, path):
         order, _, what = path.read_bytes()[len(HEAD):].decode().partition(" ")
         self._at("read", order)
+        if self.no_reader:
+            raise ReaderError(self.no_reader)
         if what == "crash":
             raise RuntimeError("reader broke")
         if what == "blurred":
@@ -80,7 +85,12 @@ class World:
         return Session()
 
     def parts(self):
-        return engine.Parts(self.read_photo, self.session, StopBatch)
+        return engine.Parts(self.read_photo, self.session, StopBatch, self.load_models)
+
+    def load_models(self):
+        if self.no_reader:
+            raise ReaderError(self.no_reader)
+        self.loaded += 1
 
 
 def until(test, seconds=8):

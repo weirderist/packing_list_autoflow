@@ -268,3 +268,42 @@ def test_settings_for_the_erp(run):
     run(ship="air")
     made = engine.for_erp(ErpSettings, settings.load())
     assert (made.address, made.password, made.browser, made.difference_percent, made.ship_default) == ("http://erp.example", "made-up-pass", "chrome", 10, "AIR")
+
+
+def test_reader_that_cannot_work_is_told_once(run):
+    r = run()
+    r.world.no_reader = "The files for reading handwriting are missing. Install the program again."
+    r.photos(A, B)
+    with pytest.raises(Refused, match="Install the program again"):
+        r.engine.start()
+    assert len(list(paths.inbox().iterdir())) == 2 and r.store.batches() == []
+    r.world.no_reader = ""
+    gate = r.world.hold("read", A)
+    r.engine.start()
+    r.at("read", A)
+    assert r.world.loaded == 1 and r.engine.is_busy()
+    r.world.no_reader = "The reader is broken"
+    gate.set()
+    r.wait("paused")
+    assert r.states() == ["waiting", "waiting"] and r.engine.stopped_by == "The reader is broken" and r.engine.is_busy()
+    with pytest.raises(Refused, match="broken"):
+        r.engine.resume()
+    r.world.no_reader = ""
+    r.engine.resume()
+    r.wait()
+    assert r.world.saved == [A, B] and not r.engine.is_busy()
+
+
+def test_a_photo_still_being_read_after_stop_counts_as_busy(run):
+    r = run()
+    gate = r.world.hold("read", A)
+    r.go(A)
+    r.at("read", A)
+    r.engine.stop()
+    r.wait()
+    assert r.engine.is_busy()
+    gate.set()
+    until(lambda: not r.engine.is_busy())
+    r.engine.end()
+    with pytest.raises(Refused, match="starting again"):
+        r.engine.start()

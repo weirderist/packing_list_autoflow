@@ -29,3 +29,5 @@ __pycache__/
 node_modules/
 .wrangler/
 .dev.vars
+# Trained reader files, 3 to 10 MB each. packaging/build.py puts them into every release.
+/packflow/reader/models/

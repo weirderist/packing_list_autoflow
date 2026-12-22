@@ -21,6 +21,7 @@ button:hover, .button:hover { background: #e9edf1; }
 button:disabled { color: #757d86; border-color: #ccd1d6; background: #f1f2f4; cursor: default; }
 button.main { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
 button.main:hover { background: #173c5e; }
+button.main:disabled { background: #e3e6ea; border-color: #b9c0c8; color: #59626c; }
 button.big { font-size: 20px; padding: 11px 44px; }
 button.small, .button.small { min-height: 34px; padding: 3px 14px; }
 :focus-visible { outline: 3px solid #e0a100; outline-offset: 1px; }
