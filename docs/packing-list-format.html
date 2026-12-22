@@ -1,0 +1,47 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>How to write the packing list</title>
+<style>
+@page { size: A4 portrait; margin: 0 }
+* { box-sizing: border-box; margin: 0 }
+body { width: 1000px; height: 1414px; padding: 56px 48px; background: #fff; color: #1b2733; font: 20px/1.4 "Segoe UI", sans-serif }
+h1 { font-size: 38px; font-weight: 650 } .lead { color: #4a5a68; margin: 2px 0 20px }
+.page { display: grid; grid-template-columns: 690px 1fr; column-gap: 20px }
+.paper { position: relative; height: 700px; border: 1px solid #b9c2ca; background: #fffefb; overflow: hidden }
+.lines { position: absolute; left: 0; right: 0; top: 160px; bottom: 0; background: linear-gradient(transparent 39px, #c3cbd6 39px) 0 0 / 100% 40px }
+.paper::before { content: ""; position: absolute; left: 0; right: 0; top: 156px; height: 5px; border: solid #d0607a; border-width: 1.5px 0 }
+.paper::after { content: ""; position: absolute; top: 0; bottom: 0; left: 40px; width: 5px; border: solid #d0607a; border-width: 0 1.5px }
+.w { position: absolute; left: 60px; font: 23px/40px "Segoe Print", "Ink Free", cursive; color: #1d2f86; white-space: pre }
+.w b { font-weight: 400; display: inline-block; width: 150px } .row { display: grid; grid-template-columns: 82px 28px 86px 28px 82px 28px 54px 28px 80px 28px 80px }
+.row span:nth-child(even) { text-align: center }
+.cap { position: absolute; left: 60px; font-size: 14px; line-height: 17px; color: #fff; text-align: center } .cap span { background: #1f5a85; border-radius: 3px; padding: 2px 0; align-self: end } .cap i { visibility: hidden }
+.note { position: absolute; left: 0; right: 0; font-size: 17px; line-height: 1.3; padding-left: 12px; border-left: 4px solid #1f5a85 } .side { position: relative }
+ol { columns: 2; column-gap: 36px; padding-left: 26px; margin-top: 32px } li { break-inside: avoid; margin-bottom: 16px; padding-left: 4px; font-size: 20px } li b { font-weight: 650 }
+.fix { font: 18.5px/1.5 "Segoe Print", "Ink Free", cursive; color: #1d2f86; display: block; white-space: pre }
+</style>
+<h1>How to write the packing list</h1><p class="lead">Write it in the notebook in this order. The blue labels are only for help: do not write them.</p>
+<div class="page"><div class="paper" id="paper"><div class="lines"></div></div><div class="side" id="side"></div></div>
+<ol>
+<li><b>One page = one order and one colour.</b> For another colour, start a new page.</li>
+<li><b>SHIP:</b> write SEA or AIR on every page.</li>
+<li><b>BOX:</b> length x width x height in cm. Write the full carton first, then the small carton. If you used only one, write only one.</li>
+<li><b>Weight is for one carton,</b> in kg. Gross first, then net. Always 3 numbers after the point: 9.400</li>
+<li><b>Write the size on every line.</b> Do not use " for "same as above".</li>
+<li><b>Do not cross out or write over a number.</b> Write CORRECTIONS under the total, then write the whole line again:
+<span class="fix">CORRECTIONS
+5 - 36/38 - 1x12 = 12 = 4.100 - 3.400</span></li>
+<li><b>If the pieces change,</b> or something at the top is wrong, write the page again.</li>
+<li><b>Photo:</b> the whole page, flat, in good light, no shadow, not blurred.</li>
+</ol>
+<script>
+const paper = document.getElementById("paper"), side = document.getElementById("side");
+const put = (parent, cls, top, html) => { const e = document.createElement("div"); e.className = cls; e.style.top = top + "px"; e.innerHTML = html; parent.append(e) };
+[["STYLE NO", "T10S54-ABC-ROSE-551"], ["ORDER NO", "123456700"], ["COLOUR", "BLUE"], ["AR NO", "100200"], ["SHIP", "SEA"], ["BOX", "40x30x40 , 40x30x20"]]
+  .forEach(([a, b], i) => put(paper, "w", i < 3 ? 22 + 43 * i : 163 + 40 * (i - 3), `<b>${a}</b>: ${b}`));
+put(paper, "cap row", 283, ["Carton no.", "", "Size", "", "Cartons<br>x pieces", "", "Total", "", "Gross kg", "", "Net kg"].map(t => t ? `<span>${t}</span>` : "<i></i>").join(""));
+const rows = [["1-4", "36/38", "4x30", 120, "9.400", "8.400"], ["5", "36/38", "1x12", 12, "4.100", "3.400"], ["6-10", "40/42", "5x30", 150, "9.700", "8.700"], ["11", "40/42", "1x9", 9, "3.300", "2.600"],
+  ["12-14", "44/46", "3x28", 84, "9.400", "8.400"], ["15", "44/46", "1x16", 16, "5.500", "4.800"]];
+rows.forEach((r, i) => put(paper, "w row", 323 + 40 * i, [r[0], "-", r[1], "-", r[2], "=", r[3], "=", r[4], "-", r[5]].map(t => `<span>${t}</span>`).join("")));
+put(paper, "w", 603, `<b style="width:210px"></b>TOTAL = 391`);
+put(side, "note", 24, "Order details at the top, one on each line. The first three fit above the red line.");
+put(side, "note", 206, "SEA or AIR"); put(side, "note", 241, "Full carton, then small carton (cm)");
+put(side, "note", 298, "Leave one line empty"); put(side, "note", 338, "Cartons 1 to 4: 4 cartons, 30 pieces in each, 120 together"); put(side, "note", 612, "All pieces on this page");
+</script></html>

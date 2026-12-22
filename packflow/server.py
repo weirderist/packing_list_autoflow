@@ -113,7 +113,7 @@ class App:
             sheet = to_sheet(record)
             rows = [{"cartons": str(r.first) if r.first == r.last else f"{r.first} to {r.last}", "size": r.size, "count": f"{r.cartons} x {r.pieces}",
                      "total": r.total, "gross": checks.kg(r.gross), "net": checks.kg(r.net)} for r in sheet.rows]
-            out["values"] = {"order": sheet.order, "style": sheet.style, "article": sheet.article, "colour": sheet.colour, "ship": sheet.ship,
+            out["values"] = {"order": sheet.order, "style": sheet.style, "article": sheet.article, "colour": sheet.colour, "ship": sheet.ship, "box": sheet.box,
                              "total": sheet.total, "rows": rows}
         return out
 

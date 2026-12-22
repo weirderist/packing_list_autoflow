@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from packflow.checks import too_heavy
+from packflow.checks import check, too_heavy
 from packflow.erp import ErpSettings, Session, StopBatch
 from packflow.erp.plan import colour_questions, our_colour, quantity_problems, same_style, totals_for
 from packflow.sheet import Row, Sheet
@@ -107,6 +107,16 @@ def test_a_save_that_does_not_say_what_the_sheet_says_is_held_back(erp, settings
     got = run(settings, sheet(), sheet())
     assert [g.state for g in got] == ["skipped"] * 2 and "Held back" in got[0].reason and "OfferedQty is 61 instead of 60" in got[0].reason
     assert erp.save_requests == 0
+
+
+def test_the_box_size_on_the_sheet_is_typed(erp, settings):
+    other = copy.deepcopy(sheet()); other.box = "50x40x45, 50x40x25"
+    for r in other.rows:
+        r.gross += 200                                          # these boxes weigh 1.200 and 0.900
+    asked = [p.text for p in check(other)]
+    assert len(asked) == 2 and run(settings, other).state == "skipped" and erp.save_requests == 0
+    assert run(settings, other, confirmed=asked).state == "entered"
+    assert [r["box"] for r in erp.saved[0]["rows"]] == ["50X40X45", "50X40X25", "50X40X45", "50X40X45", "50X40X25"]
 
 
 def test_a_save_with_another_size_than_shown_is_held_back(erp, settings):

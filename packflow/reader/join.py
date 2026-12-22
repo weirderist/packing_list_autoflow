@@ -20,14 +20,14 @@ def join(readings: Sequence[Parsed], limit: float = LIMIT, development: bool = F
     else:
         a, b = readings[0], readings[1]
     one, two = a.sheet, b.sheet
-    out = Sheet(ship=one.ship, total=one.total, order=one.order, article=one.article, doubts=[*one.doubts])
+    out = Sheet(ship=one.ship, box=one.box, total=one.total, order=one.order, article=one.article, doubts=[*one.doubts])
     for name in two.doubts:
         _doubt(out.doubts, name)
     if len(readings) == 1 and not development:
         _doubt(out.doubts, NO_SECOND)
 
     sure = lambda p, name: p.head.get(name, 0.0)
-    for name in ("order", "article", "ship"):
+    for name in ("order", "article", "ship", "box"):
         x, y = getattr(one, name), getattr(two, name)
         if x != y:
             _doubt(out.doubts, HEAD[name])

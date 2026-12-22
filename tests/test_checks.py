@@ -3,7 +3,7 @@ import copy
 
 import pytest
 
-from packflow.checks import box_of, check
+from packflow.checks import box_sizes, boxes_of, check, unanswered
 from packflow.sheet import Row, Sheet
 
 
@@ -21,10 +21,42 @@ def test_a_correct_sheet_has_no_problem():
 
 
 def test_box_comes_from_the_weights():
-    rows = good().rows
-    assert box_of(rows[0]) == (40, 30, 40)
-    assert box_of(rows[1]) == (40, 30, 20)
-    assert box_of(Row(1, 1, "44", 1, 1, 1, 5000, 4500)) is None
+    assert boxes_of(good()) == {1000: (40, 30, 40), 700: (40, 30, 20)}
+    odd = good(); odd.rows[2].gross = 8500
+    assert "weights" in codes(odd)
+
+
+@pytest.mark.parametrize("text, sizes", [("40x30x40, 40x30x20", [(40, 30, 40), (40, 30, 20)]), ("40 X 30 X 40 / 40×30*20 CM", [(40, 30, 40), (40, 30, 20)]), ("60x40x35", [(60, 40, 35)]),
+                                         ("40x30", None), ("40x30x4", None), ("40x30x40 40x30", None), ("40X30X4040X30X20", None), ("BIG", None), ("40x30x400", None)])
+def test_box_sizes_as_written(text, sizes):
+    assert box_sizes(text) == sizes
+
+
+def trousers(box: str = "") -> Sheet:
+    rows = [Row(1, 3, "44/46", 3, 20, 60, 6200, 5000), Row(4, 4, "44/46", 1, 8, 8, 2900, 2000), Row(5, 5, "48/50", 1, 30, 30, 9200, 8000)]
+    return Sheet("T10-ABC-DEMO-100", "123456789", "100200", "BLUE", "SEA", 98, rows, box=box)
+
+
+def test_boxes_of_the_other_garment_need_their_size_and_a_person():
+    missing = check(trousers())
+    assert [p.code for p in missing] == ["box"] and "1.200 and 0.900 kg" in missing[0].text and unanswered(missing, [missing[0].text]) == missing
+    asked = check(trousers("50x40x40, 50x40x20"))
+    assert [p.code for p in asked] == ["new_box"] * 2 and asked[0].text.startswith("The full carton is 50x40x40.") and unanswered(asked, [p.text for p in asked]) == []
+    assert boxes_of(trousers("50x40x20, 50x40x40")) == {1200: (50, 40, 40), 900: (50, 40, 20)}       # the larger one is the full carton
+    assert [p.code for p in check(trousers("50x40x40"))] == ["box"]                                    # two kinds are used
+    assert [p.code for p in check(trousers("50x40x40, 40x50x40"))] == ["box"]                          # which one is the full carton?
+
+
+def test_the_usual_boxes_may_be_written_and_another_size_is_a_question():
+    sheet = good(); sheet.box = "40x30x40, 40x30x20"
+    assert check(sheet) == []
+    sheet.box = "40x30x40, 40x30x30"
+    assert [p.text for p in check(sheet)] == ["The small carton is 40x30x30. Usually it is 40x30x20"]
+
+
+def test_a_sheet_never_mixes_the_boxes_of_two_garments():
+    sheet = good(); sheet.rows[1].gross = 2900                  # 0.900 beside 1.000: a misread weight
+    assert [p.row for p in check(sheet) if p.code == "weights"] == [1]
 
 
 @pytest.mark.parametrize("row, field, value, code", [

@@ -27,6 +27,7 @@ class Sheet:
     total: int | None = None
     rows: list[Row] = field(default_factory=list)
     doubts: list[str] = field(default_factory=list)
+    box: str = ""         # "40x30x40, 40x30x20": the full carton and the small one, or "" when the page does not say
 
 
 @dataclass(frozen=True)

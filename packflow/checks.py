@@ -1,6 +1,8 @@
 """Rules a sheet must pass before anything is typed into the ERP. A sheet with any problem is never entered."""
 from __future__ import annotations
 
+import re
+from collections import Counter
 from collections.abc import Iterable
 from statistics import median
 
@@ -8,10 +10,12 @@ from .sheet import Problem, Row, Sheet
 
 # Gross minus net tells which box was used (seen in the ERP recording and on the sample sheets).
 BOXES = {1000: (40, 30, 40), 700: (40, 30, 20)}
+# Full carton and small carton. One kind of garment uses one pair, so a sheet never mixes them. The sizes of the second pair are only known from the sheet.
+PAIRS = ((1000, 700), (1200, 900))
 HEAVIEST = 12000       # grams per carton; the ERP refuses more and sets the weight to 0
 # Unusual, but it can be true: a person who has looked into the carton may say so. "paper": the paper contradicts itself on this line.
 # "colour": what only a look into the ERP can tell.
-CONFIRM = ("piece_weight", "quantity", "paper", "colour")
+CONFIRM = ("piece_weight", "quantity", "paper", "colour", "new_box")
 
 
 def kg(grams: int) -> str:
@@ -22,9 +26,51 @@ def cartons_of(row: Row) -> str:
     return f"Carton {row.first}" if row.first == row.last else f"Cartons {row.first} to {row.last}"
 
 
-def box_of(row: Row) -> tuple[int, int, int] | None:
-    """Length, width, height of the carton, or None when the weights fit no known box."""
-    return BOXES.get(row.gross - row.net)
+_SIZE = re.compile(r"(\d{2,3}) ?X ?(\d{2,3}) ?X ?(\d{2,3})(?!\d)")
+
+
+def box_sizes(text: str) -> list[tuple[int, int, int]] | None:
+    """"40x30x40, 40x30x20" as numbers: one or two boxes. None when the text says anything else."""
+    text = re.sub("[×*]", "X", text.upper())
+    found = [tuple(int(n) for n in m) for m in _SIZE.findall(text)]
+    rest = re.sub(r"CM|[ ,;:/&+.=\-]", "", _SIZE.sub("", text))
+    return found if 1 <= len(found) <= 2 and not rest and all(10 <= n <= 150 for box in found for n in box) else None
+
+
+def box_text(boxes: Iterable[tuple[int, int, int]]) -> str:
+    return ", ".join("x".join(map(str, box)) for box in boxes)
+
+
+def _pair(rows: list[Row]) -> tuple[int, int]:
+    """The pair of boxes that most lines use."""
+    lines = Counter(pair for r in rows for pair in PAIRS if r.gross - r.net in pair)
+    return max(PAIRS, key=lambda pair: lines[pair])
+
+
+def boxes_of(sheet: Sheet) -> dict[int, tuple[int, int, int]]:
+    """Gross minus net -> length, width, height, for this sheet. What the page says counts; a box of unknown size is missing here."""
+    pair = _pair(sheet.rows)
+    if not sheet.box:
+        return {weight: BOXES[weight] for weight in pair if weight in BOXES}
+    written = box_sizes(sheet.box) or []
+    volume = lambda box: box[0] * box[1] * box[2]
+    if len(written) == 2 and volume(written[0]) != volume(written[1]):
+        return dict(zip(pair, sorted(written, key=volume, reverse=True)))
+    used = {r.gross - r.net for r in sheet.rows} & set(pair)
+    return {weight: written[0] for weight in used} if len(written) == len(used) == 1 else {}
+
+
+def _boxes(sheet: Sheet) -> list[Problem]:
+    boxes, pair = boxes_of(sheet), _pair(sheet.rows)
+    used = sorted({r.gross - r.net for r in sheet.rows} & set(pair), reverse=True)
+    if any(weight not in boxes for weight in used):
+        weigh = " and ".join(kg(weight) for weight in used)
+        if sheet.box:
+            return [Problem("box", f"The cartons weigh {weigh} kg without the clothes, but the box size says {sheet.box}. Write the full carton, then the small carton")]
+        return [Problem("box", f"The size of the box is missing. It weighs {weigh} kg. Write length x width x height, for example 40x30x40")]
+    return [Problem("new_box", f"The {'full' if weight == pair[0] else 'small'} carton is {box_text([boxes[weight]])}. "
+                               + (f"Usually it is {box_text([BOXES[weight]])}" if weight in BOXES else "This size is not known yet"))
+            for weight in used if boxes[weight] != BOXES.get(weight)]
 
 
 def unanswered(problems: list[Problem], confirmed: Iterable[str]) -> list[Problem]:
@@ -49,6 +95,7 @@ def check(sheet: Sheet) -> list[Problem]:
         add("empty", "No carton lines were found")
         return out
 
+    pair = _pair(sheet.rows)
     expected: int | None = 1
     above: Row | None = None
     for i, r in enumerate(sheet.rows):
@@ -70,8 +117,10 @@ def check(sheet: Sheet) -> list[Problem]:
         elif above and size_numbers(above.size) > size_numbers(r.size):
             add("size_order", f"{name}: size {r.size} comes after a larger size", i)
         above = r
-        if box_of(r) is None:
+        if not any(r.gross - r.net in p for p in PAIRS):
             add("weights", f"{name}: gross {kg(r.gross)} and net {kg(r.net)} do not fit a known box", i)
+        elif r.gross - r.net not in pair:
+            add("weights", f"{name}: gross {kg(r.gross)} and net {kg(r.net)} do not fit the boxes of the other lines", i)
 
     if any(r.doubts for r in sheet.rows):
         return out             # sums over values that were not read say nothing
@@ -81,7 +130,7 @@ def check(sheet: Sheet) -> list[Problem]:
     elif sheet.total != pieces:
         add("total", f"The lines add up to {pieces}, the page total says {sheet.total}")
     out += _piece_weights(sheet.rows)
-    return out
+    return out + _boxes(sheet)
 
 
 def too_heavy(sheet: Sheet) -> list[Problem]:

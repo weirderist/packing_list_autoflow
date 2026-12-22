@@ -245,3 +245,17 @@ def test_an_answer_about_the_colour_is_not_asked_again_after_the_next_question()
     answer = correct.judge(later, correct.as_form(later))[1]
     assert texts(answer) == ["Size 40/42: 60 packed, 80 ordered"] and answer["confirmed"] == [asked]
     assert asked not in texts(correct.judge(later, correct.as_form(later) | {"colour": "GREEN"})[1], only_open=False)      # it was about BLUE
+
+
+def test_the_box_size_can_be_typed_and_has_to_be_a_size():
+    sheet = odd_carton(); sheet.rows[1].pieces = sheet.rows[1].total = 8; sheet.total = 178
+    for r in sheet.rows:
+        r.gross += 200                                          # boxes of 1.200 and 0.900
+    rec = record(sheet)
+    form = correct.as_form(rec)
+    assert "The size of the box is missing" in texts(correct.judge(rec, form)[1])[0]
+    assert texts(correct.judge(rec, form | {"box": "50x40"})[1])[0].startswith("Box size: write length x width x height")
+    answer = correct.judge(rec, form | {"box": "50 x 40 x 40, 50x40x20"})[1]
+    assert [p["code"] for p in answer["problems"]] == ["new_box"] * 2 and all(p["confirm"] for p in answer["problems"])
+    done, _ = correct.judge(rec, form | {"box": "50 x 40 x 40, 50x40x20", "confirmed": texts(answer)})
+    assert done.box == "50x40x40, 50x40x20"

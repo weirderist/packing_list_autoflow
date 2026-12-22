@@ -8,7 +8,7 @@ from . import checks
 from .sheet import Problem, Row, Sheet
 from .store import to_sheet
 
-TOP = ("order", "style", "article", "colour", "ship")
+TOP = ("order", "style", "article", "colour", "ship", "box")
 ABOUT_LINES = ("carton lines", "second reading", "corrections")         # doubts that concern every line
 ROWS = 300
 
@@ -104,6 +104,11 @@ def _read(form: dict) -> tuple[Sheet, list[Problem]]:
         raise ValueError("rows")
     sheet = Sheet(**{k: _text(form, k) for k in TOP})
     sheet.order, sheet.ship = sheet.order.replace(" ", ""), sheet.ship.upper() if sheet.ship.upper() in ("SEA", "AIR") else ""
+    if sheet.box:
+        boxes = checks.box_sizes(sheet.box)
+        if boxes is None:
+            wrong.append(Problem("typed", "Box size: write length x width x height, for example 40x30x40, 40x30x20"))
+        sheet.box = checks.box_text(boxes or [])
     total = _text(form, "total")
     sheet.total = int(total) if re.fullmatch(r"\d{1,6}", total, re.ASCII) else None
     if total and sheet.total is None:

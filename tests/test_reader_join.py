@@ -65,6 +65,12 @@ def test_readings_without_confidence_are_doubts():
     assert "order number" in unclear(join([read(), bare]))
 
 
+def test_the_box_size_needs_both_readings():
+    line = lambda text: parse([Written(kind, t, (0.95,) * len(t)) for kind, t in [("header", text), *TEXTS]])
+    assert join([line("BOX: 40x30x40, 40x30x20")] * 2).box == "40x30x40, 40x30x20" and not unclear(join([line("BOX: 40x30x40, 40x30x20")] * 2))
+    assert "box size" in unclear(join([line("BOX: 40x30x40, 40x30x20"), line("BOX: 40x30x40, 40x30x30")])) and "box size" in unclear(join([line("BOX: 40x30x40"), read()]))
+
+
 def test_one_reading_alone_never_passes_outside_development():
     sheet = join([read()])
     assert sheet.doubts and all(r.doubts for r in sheet.rows) and check(sheet)

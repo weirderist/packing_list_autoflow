@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from difflib import SequenceMatcher
 
-from ..checks import box_of
+from ..checks import boxes_of
 from ..sheet import Row, Sheet, colour_key
 
 _LOOKALIKE = str.maketrans("SOIZBG", "501286")
@@ -72,8 +72,12 @@ class Line:
 TYPED = ("noctn", "ctnfrom", "ctnto", "pcs/ctn", "nwkgs/ctn", "gwkgs/ctn", "length", "width", "height")
 
 
-def line_for(row: Row) -> Line:
-    length, width, height = box_of(row)
+def lines_for(sheet: Sheet) -> list[Line]:
+    boxes = boxes_of(sheet)
+    return [_line(row, *boxes[row.gross - row.net]) for row in sheet.rows]
+
+
+def _line(row: Row, length: int, width: int, height: int) -> Line:
     values = (row.cartons, row.first, row.last, row.pieces, Decimal(row.net) / 1000, Decimal(row.gross) / 1000, length, width, height)
     cells = {k: Decimal(v) for k, v in zip(TYPED, values)}
     return Line(size_key(row.size), cells | {"ttlpcs": Decimal(row.total)})
@@ -89,7 +93,7 @@ def wrong_in_request(sheet: Sheet, job: str, ids: dict[tuple[int, ...], list[str
     `ids`: the ERP's own numbers of our colour and of each size."""
     if sent["JobPackID"] != 0 or sent["Job_ord_No"].strip() != job or not sent["Mode_Of_ShipmentID"]:
         return "the order or the ship mode is not the right one"
-    want = [line_for(r).cells for r in sheet.rows]
+    want = [line.cells for line in lines_for(sheet)]
     have = sorted(sent["JobPackDet"], key=lambda d: d["CtnFrom"])
     if len(have) != len(want):
         return f"{len(have)} carton lines instead of {len(want)}"

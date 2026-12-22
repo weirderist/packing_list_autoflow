@@ -7,15 +7,15 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
-from ..checks import BOXES
+from ..checks import BOXES, box_sizes, box_text
 from ..sheet import Row, Sheet
 
 # What the maker is told: "The ... could not be read clearly".
 NAMES = {"first": "carton numbers", "last": "carton numbers", "size": "size", "cartons": "number of cartons", "pieces": "pieces",
          "total": "line total", "gross": "gross weight", "net": "net weight"}
-HEAD = {"style": "style", "order": "order number", "article": "article number", "colour": "colour", "ship": "ship mode"}
+HEAD = {"style": "style", "order": "order number", "article": "article number", "colour": "colour", "ship": "ship mode", "box": "box size"}
 LINE, LINES, TOTAL, HEADER, CORRECTIONS = "line", "carton lines", "page total", "heading", "corrections"
 
 Span = tuple[int, int]
@@ -273,7 +273,7 @@ def _doubt(doubts: list[str], name: str) -> None:
 # --- header and total
 
 LABELS = {"style": ("STYLENO", "STYLE"), "order": ("ORDERNO", "ORDER", "ORDNO", "ORD"), "article": ("ARTICLENO", "ARTICLE", "ARTNO", "ARNO", "ART", "ANO"),
-          "colour": ("COLOUR", "COLOR", "COL"), "ship": ("SHIPMODE", "SHIP")}
+          "colour": ("COLOUR", "COLOR", "COL"), "ship": ("SHIPMODE", "SHIP"), "box": ("BOXSIZE", "CARTONSIZE", "CTNSIZE", "BOX")}
 MODES = {"SEA": "SEA", "BYSEA": "SEA", "AIR": "AIR", "BYAIR": "AIR"}
 
 
@@ -349,6 +349,10 @@ def _header(lines: list[tuple[int, Written]], sheet: Sheet, head: dict[str, floa
             word = re.sub(r"[^A-Z0-9]", "", value).replace("8", "S").replace("5", "S").replace("1", "I")
             clear &= word in MODES
             value = MODES.get(word, "")
+        elif name == "box":
+            boxes = box_sizes(value.replace("O", "0").replace("I", "1"))
+            clear &= bool(boxes)
+            value = box_text(boxes or [])
         else:
             value = re.sub(r" ?- ?", "-", re.sub(r" +", " ", value))
         setattr(sheet, name, value)
@@ -385,6 +389,8 @@ def parse(lines: list[Written]) -> Parsed:
     """All lines of a page in reading order."""
     out = Parsed(Sheet())
     sheet = out.sheet
+    # The line with the box sizes is as wide as a carton line. No carton line has two x between numbers.
+    lines = [replace(w, kind="header") if w.kind == "carton" and re.search(r"\d ?[X×*] ?\d+ ?[X×*] ?\d", w.text.upper()) else w for w in lines]
     _header([(i, w) for i, w in enumerate(lines) if w.kind == "header"], sheet, out.head)
     gross_first: list[bool | None] = []
     totals: list[tuple[int | None, float]] = []

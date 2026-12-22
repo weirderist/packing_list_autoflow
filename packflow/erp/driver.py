@@ -19,7 +19,7 @@ from playwright.sync_api import sync_playwright
 
 from ..checks import cartons_of, check, too_heavy, unanswered
 from ..sheet import Sheet, colour_key
-from .plan import NOT_ORDERED, TYPED, colour_questions, line_for, our_colour, quantity_problems, same_style, size_key, totals_for, wrong_in_request
+from .plan import NOT_ORDERED, TYPED, colour_questions, lines_for, our_colour, quantity_problems, same_style, size_key, totals_for, wrong_in_request
 
 TOOLS = (Path(__file__).with_name("page_tools.js")).read_text(encoding="utf-8")
 LIST_PATH = "/JobPackingListMain/JobPackingListMainIndex"
@@ -414,7 +414,7 @@ class Session:
         if len({colour for colour, _ in self._ids.values()}) != 1 or not all(all(ids) for ids in self._ids.values()):
             raise SkipSheet("The carton lines in the ERP look different from what the program knows")
 
-        want = [line_for(r) for r in sheet.rows]
+        want = lines_for(sheet)
         self._match_lines([w.size for w in want])
         places = self._places([w.size for w in want])
         for attempt in range(3):

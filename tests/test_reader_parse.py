@@ -243,3 +243,27 @@ def test_other_notes_below_the_table_do_not_count():
     lines = [Written("header", t) for t in NO_SHIP] + [Written("carton", t) for t in CARTONS] + [Written("total", "130")]
     sheet = parse(lines + [Written("note", "1/N"), Written("note", "SEAL")]).sheet
     assert sheet.ship == "" and sheet.doubts == [] and len(sheet.rows) == 2
+
+
+@pytest.mark.parametrize("text", ["BOX : 40x30x40 , 40x30x20", "B0X: 4OX30X40, 40X30X2O", "BOX SIZE 40X30X40/40X30X20 CM"])
+@pytest.mark.parametrize("kind", ["header", "carton"])
+def test_the_box_sizes_in_the_heading(text, kind):
+    lines = [Written("header", t) for t in HEADER] + [Written(kind, text, (0.9,) * len(text))] + [Written("carton", t) for t in CARTONS] + [Written("total", "130")]
+    out = parse(lines)
+    assert out.sheet.box == "40x30x40, 40x30x20" and out.sheet.doubts == [] and check(out.sheet) == [] and out.head["box"] == 0.9 and out.sources == [6, 7]
+
+
+def test_an_unclear_box_line_is_a_doubt():
+    for text in ("BOX: 40x30x4", "BOX: 40x30x40 40x3", "BOX:"):
+        assert "box size" in page(CARTONS, "130", header=[*HEADER, text]).doubts
+
+
+def test_the_page_from_the_format_sheet():
+    """docs/packing-list-format.html: the makers write it like this."""
+    header = ["STYLE NO : T10S54-ABC-ROSE-551", "ORDER NO : 123456700", "COLOUR : BLUE", "AR NO : 100200", "SHIP : SEA", "BOX : 40x30x40 , 40x30x20"]
+    rows = ["1-4 - 36/38 - 4x30 = 120 = 9.400 - 8.400", "5 - 36/38 - 1x12 = 12 = 4.100 - 3.400", "6-10 - 40/42 - 5x30 = 150 = 9.700 - 8.700", "11 - 40/42 - 1x9 = 9 = 3.300 - 2.600",
+            "12-14 - 44/46 - 3x28 = 84 = 9.400 - 8.400", "15 - 44/46 - 1x16 = 16 = 5.500 - 4.800"]
+    sheet = page(rows, "TOTAL = 391", header=header)
+    assert check(sheet) == [] and (sheet.order, sheet.article, sheet.colour, sheet.ship, sheet.box, len(sheet.rows)) == ("123456700", "100200", "BLUE", "SEA", "40x30x40, 40x30x20", 6)
+    fixed = page(rows, "TOTAL = 391", header=header, after=["CORRECTIONS", "5 - 36/38 - 1x12 = 12 = 4.200 - 3.500"])
+    assert check(fixed) == [] and fixed.rows[1].net == 3500

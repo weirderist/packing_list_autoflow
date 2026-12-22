@@ -311,7 +311,7 @@ function sheetScreen(s) {
   const photo = photoOf(s);
   photo.mark(wrong);
 
-  const v = s.values, facts = v && [["Order", v.order], ["Style", v.style], ["Article", v.article], ["Colour", v.colour], ["Ship", v.ship], ["Page total", v.total ?? ""]];
+  const v = s.values, facts = v && [["Order", v.order], ["Style", v.style], ["Article", v.article], ["Colour", v.colour], ["Ship", v.ship], ["Box size", v.box], ["Page total", v.total ?? ""]];
   draw(title, el("div", { class: "sheet" }, photo.node,
       el("div", {},
         s.problems.length > 0 && el("ul", { class: "reasons" }, s.problems.map(p => el("li", {}, p.text))),
@@ -352,7 +352,7 @@ function photoOf(s) {
 const drafts = new Map();       // what the person has typed, kept while the program is open
 const UNCLEAR = { "carton numbers": ["first", "last"], "number of cartons": ["first", "last", "pieces"], pieces: ["pieces"], "line total": ["pieces"], size: ["size"],
   "gross weight": ["gross"], "net weight": ["net"], line: ["first", "last", "size", "pieces", "net", "gross"] };
-const TOP = [["order", "Order"], ["style", "Style"], ["article", "Article"], ["colour", "Colour"]];
+const TOP = [["order", "Order"], ["style", "Style"], ["article", "Article"], ["colour", "Colour"], ["box", "Box size"]];
 
 function correctScreen(s, title) {
   const key = s.id + " " + s.changed;
@@ -388,7 +388,7 @@ function correctScreen(s, title) {
       p.confirm && el("label", { class: "tick" }, el("input", { type: "checkbox", checked: p.confirmed, onchange(e) {
         form.confirmed = e.target.checked ? [...form.confirmed, p.text] : form.confirmed.filter(t => t !== p.text);
         look();
-      } }), p.code === "colour" ? "Yes. I looked in the ERP." : "This is right. We counted again."))));
+      } }), p.code === "colour" ? "Yes. I looked in the ERP." : p.code === "new_box" ? "Yes. This is the size of the box." : "This is right. We counted again."))));
     if (!open.length) list.append(el("li", { class: "good" }, "Everything fits."));
     list.classList.toggle("fits", !open.length);
     [...body.rows].forEach((row, i) => { row.classList.toggle("wrong", wrong.has(i)); row.querySelector(".product").textContent = answer.lines[i] || ""; });
