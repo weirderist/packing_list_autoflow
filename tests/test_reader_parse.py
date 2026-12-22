@@ -267,3 +267,26 @@ def test_the_page_from_the_format_sheet():
     assert check(sheet) == [] and (sheet.order, sheet.article, sheet.colour, sheet.ship, sheet.box, len(sheet.rows)) == ("123456700", "100200", "BLUE", "SEA", "40x30x40, 40x30x20", 6)
     fixed = page(rows, "TOTAL = 391", header=header, after=["CORRECTIONS", "5 - 36/38 - 1x12 = 12 = 4.200 - 3.500"])
     assert check(fixed) == [] and fixed.rows[1].net == 3500
+
+
+FREE = {"style": "STYLE NO : T10S54-ABC-ROSE-551", "order": "ORDER NO : 123456700", "article": "AR NO : 100200", "ship": "SHIP : SEA"}
+
+
+@pytest.mark.parametrize("colour", ["COLOUR : BLUE", "COLOR : BLUE", "COLOURS : BLUE", "COL : BLUE", "CLR : BLUE", "COLUR : BLUE", "GOLOUR : BLUE", "C0L0UR : BLUE", "COLOUR BLUE", "COLOUR - BLUE", "BLUE"])
+@pytest.mark.parametrize("place", [0, 1, 4])
+def test_the_colour_may_stand_anywhere_and_be_spelled_freely(colour, place):
+    header = list(FREE.values())
+    header.insert(place, colour)
+    sheet = page(["1-4 - 36/38 - 4x30 = 120 = 9.400 - 8.400"], "120", header=header)
+    assert (sheet.colour, sheet.style, sheet.order, sheet.article, sheet.ship, sheet.doubts) == ("BLUE", "T10S54-ABC-ROSE-551", "123456700", "100200", "SEA", [])
+
+
+def test_slips_in_the_labels_and_a_date_do_not_stop_a_sheet():
+    header = ["PACKING LIST", "DATE : 22-12-2026", "STYEL NO : T10S54-ABC-ROSE-551", "ODER NO : 123456700", "COLOUR : BLUE", "AR NO : 100200", "SHIPMENT : BY AIR", "5/1/27"]
+    sheet = page(["1-4 - 36/38 - 4x30 = 120 = 9.400 - 8.400"], "120", header=header)
+    assert (sheet.style, sheet.order, sheet.ship, sheet.colour, sheet.doubts) == ("T10S54-ABC-ROSE-551", "123456700", "AIR", "BLUE", [])
+
+
+@pytest.mark.parametrize("line", ["PAGE 2", "BY TRAIN", "12345678", "40-30-40"])
+def test_a_line_at_the_top_that_could_matter_still_asks(line):
+    assert page(["1-4 - 36/38 - 4x30 = 120 = 9.400 - 8.400"], "120", header=[*FREE.values(), "COLOUR : BLUE", line]).doubts == ["heading"]

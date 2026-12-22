@@ -273,7 +273,10 @@ def _doubt(doubts: list[str], name: str) -> None:
 # --- header and total
 
 LABELS = {"style": ("STYLENO", "STYLE"), "order": ("ORDERNO", "ORDER", "ORDNO", "ORD"), "article": ("ARTICLENO", "ARTICLE", "ARTNO", "ARNO", "ART", "ANO"),
-          "colour": ("COLOUR", "COLOR", "COL"), "ship": ("SHIPMODE", "SHIP"), "box": ("BOXSIZE", "CARTONSIZE", "CTNSIZE", "BOX")}
+          "colour": ("COLOUR", "COLOR", "COL", "CLR"), "ship": ("SHIPMODE", "SHIPMENT", "SHIPPEDBY", "SHIP"), "box": ("BOXSIZE", "CARTONSIZE", "CTNSIZE", "BOX")}
+# Lines at the top that say nothing about the packing. "PAGE 2" is not one of them: a list on two pages must stop.
+HARMLESS = re.compile(r"\W*(?:DATE|DT|BUYER|SUPPLIER|PACKING ?LIST)\b")
+DATE = re.compile(r"\D{0,8}(?:0?[1-9]|[12]\d|3[01])[-./ ]{1,3}(?:0?[1-9]|1[0-2])[-./ ]{1,3}(?:20)?\d\d\W*")
 MODES = {"SEA": "SEA", "BYSEA": "SEA", "AIR": "AIR", "BYAIR": "AIR"}
 
 
@@ -306,7 +309,8 @@ def _label(text: str) -> tuple[str, int]:
                 d = distance(key, word)
                 if d > (2 if len(word) > 5 else 1 if len(word) > 3 else 0):
                     continue
-                rank = d + (0 if after == ":" else 0.4 if t[end:end + 1] in " .-=" else 0.8) - len(word) / 100
+                # A label that stops in the middle of a word is the worst fit: "COLUR: RED" is COLOUR with a slip, not COL and "UR: RED".
+                rank = d + (0 if after == ":" else 0.4 if t[end:end + 1] in " .-=" else 1.2 if t[end].isalpha() else 0.8) - len(word) / 100
                 best = min(best, (rank, name, end))
     return best[1], best[2]
 
@@ -324,7 +328,7 @@ def _header(lines: list[tuple[int, Written]], sheet: Sheet, head: dict[str, floa
             seen.setdefault("order", []).append((m[1], sure))
         elif m := re.fullmatch(r"[A-Z]{0,2}[ .:\-]*(\d{6})", value):       # only "No" before it
             seen.setdefault("article", []).append((m[1], sure))
-        elif len(re.sub(r"[^A-Z0-9]", "", line.text.upper())) > 1:
+        elif len(re.sub(r"[^A-Z0-9]", "", line.text.upper())) > 1 and not HARMLESS.match(line.text.upper()) and not DATE.fullmatch(line.text):
             loose.append((value, sure))
     # A colour without a label is common; anything else without a label might be a ship mode or an order that was not understood.
     if "colour" not in seen and len(loose) == 1 and ":" not in loose[0][0] and not re.search(r"\d", loose[0][0]) and (
