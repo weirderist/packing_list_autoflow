@@ -156,3 +156,13 @@ def test_a_page_that_is_soft_on_the_right_is_not_cut():
     soft = cv2.addWeighted(cv2.GaussianBlur(img, (0, 0), 4), 0.55, np.full_like(img, 225), 0.45, 0)
     img[:, 700:] = soft[:, 700:]
     assert straighten(img).image.shape[1] > 0.95 * straighten(page()).image.shape[1]
+
+
+def test_a_first_ruled_line_that_was_not_found_does_not_join_two_lines(monkeypatch):
+    img = page([])
+    for i, text in enumerate(ROWS):                                      # the writing starts right below the red line
+        cv2.putText(img, text, (110, 344 + 70 * i), cv2.FONT_HERSHEY_SIMPLEX, 1.35, PEN, 4, cv2.LINE_AA)
+    real = prepare._fill_gaps
+    monkeypatch.setattr(prepare, "_fill_gaps", lambda rows, pitch: real(rows, pitch)[2:])         # without the red line and the first ruled line
+    found = [line for line in find_lines(straighten(img)) if line.kind == "carton"]
+    assert len(found) == len(ROWS) and max(line.box[3] for line in found) < 1.1 * PITCH

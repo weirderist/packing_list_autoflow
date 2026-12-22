@@ -275,6 +275,9 @@ def straighten(img: np.ndarray) -> Page:
     image = cv2.remap(flat, *maps, cv2.INTER_CUBIC, borderValue=(245, 245, 245))
     seen = cv2.remap(np.full((h, w), 255, np.uint8), *maps, cv2.INTER_NEAREST, borderValue=0)
     red_y, margin_x = _red_lines(red_print(image), rules)
+    # The first ruled line is always one line below the red one. When it was too faint to see, two lines of writing would be read as one.
+    while (first := next((y for y in rules if y > red_y + 0.45 * PITCH), 0)) > red_y + 1.6 * PITCH:
+        rules = sorted([*rules, first - PITCH])
     return Page(image, rules, red_y, margin_x, seen, turned, pitch, brightness, (left <= 2, right >= w - 2))
 
 
