@@ -1,0 +1,328 @@
+"""Photo -> upright, flat, evenly lit page. Works at about 1600 px so a slow PC with 4 GB can do it."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import cv2
+import numpy as np
+from PIL import Image, ImageOps
+
+LONG_SIDE = 1600
+PITCH = 72              # every straightened page is scaled so its ruled lines are this far apart
+MIN_PITCH = 24          # ruled lines closer than this (pixels in the photo) leave too few pixels per digit
+
+DARK = 60               # paper darker than this (0..255) has lost the faint strokes
+BLURRED = 0.4           # see sharpness(); the 31 sample photos are 0.54 to 0.74
+BLURRED_TEXT = "The photo is blurred. Hold the phone still and take it again."
+
+
+class PhotoError(Exception):
+    """The file cannot be used as a photo. The text is shown to the user."""
+
+
+@dataclass
+class Page:
+    image: np.ndarray       # upright, flat, evenly lit, BGR, cropped to the page; ruled lines are PITCH apart
+    rules: list[int]        # y of each ruled line on `image`; gaps are filled in, so one text line fits between two
+    red_y: int              # y of the double red line under the header
+    margin_x: int           # x of the red margin line, 0 when not seen
+    seen: np.ndarray        # 255 where `image` has photo behind it, 0 where straightening left it empty
+    turned: int             # degrees the photo was turned clockwise
+    photo_pitch: float      # distance between ruled lines in the photo as it came
+    brightness: float       # 0..255, of the paper in the photo
+    at_edge: tuple[bool, bool]   # the page reaches the left / right edge of the photo
+
+
+def load(path: str | Path) -> np.ndarray:
+    """Reads a photo as BGR with the phone's rotation mark applied, at most LONG_SIDE on its long side."""
+    try:
+        with Image.open(path) as f:
+            f.draft("RGB", (LONG_SIDE, LONG_SIDE))      # big JPEGs are decoded small, saving memory
+            img = np.asarray(ImageOps.exif_transpose(f).convert("RGB"))[:, :, ::-1]
+    except Exception as e:
+        raise PhotoError("This file is not a photo that can be opened. Send it again as a JPG or PNG.") from e
+    scale = LONG_SIDE / max(img.shape[:2])
+    if scale < 1:
+        img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    return np.ascontiguousarray(img)
+
+
+def _paper(img: np.ndarray) -> np.ndarray:
+    """The colour of the empty paper at every pixel: shadows and lamp colour, no writing."""
+    small = cv2.resize(img, None, fx=1 / 8, fy=1 / 8, interpolation=cv2.INTER_AREA)
+    small = cv2.medianBlur(cv2.dilate(small, np.ones((5, 5), np.uint8)), 9)
+    return cv2.resize(small, (img.shape[1], img.shape[0]), interpolation=cv2.INTER_LINEAR)
+
+
+def improve(img: np.ndarray) -> np.ndarray:
+    """Evens out shadows and raises the contrast a little; paper becomes near white, ink and print keep their colour."""
+    flat = cv2.divide(img, _paper(img), scale=245)
+    soft = cv2.GaussianBlur(flat, (0, 0), 2)
+    return cv2.addWeighted(flat, 1.5, soft, -0.5, 0)
+
+
+def red_print(flat: np.ndarray, least: int = 11) -> np.ndarray:
+    """0/255 mask of the notebook's red print on an improved image; `least` is how much redder than green."""
+    b, g, r = (c.astype(np.int16) for c in cv2.split(cv2.blur(flat, (3, 3))))
+    return ((r - g > least) & (r - b > 3) & (r > 120)).astype(np.uint8) * 255
+
+
+def _dark(flat: np.ndarray) -> np.ndarray:
+    """How dark each pixel is, red print left out."""
+    return 255 - cv2.max(flat[:, :, 2], cv2.max(flat[:, :, 1], flat[:, :, 0]))
+
+
+def _thin_lines(dark: np.ndarray, length: int = 31) -> np.ndarray:
+    """Keeps thin horizontal dark lines (also slightly sloping ones), drops most writing."""
+    thin = cv2.morphologyEx(dark, cv2.MORPH_TOPHAT, np.ones((9, 1), np.uint8))
+    thin = cv2.dilate(thin, np.ones((3, 1), np.uint8))
+    return cv2.morphologyEx(thin, cv2.MORPH_OPEN, np.ones((1, length), np.uint8))
+
+
+def _pitch(lines: np.ndarray) -> float:
+    """Distance between ruled lines, from the strongest repeat in many narrow strips. 0 if there is none."""
+    h, w = lines.shape
+    total = np.zeros(200)
+    for x in range(0, w - 40, 40):
+        p = lines[:, x:x + 40].mean(1)
+        p = cv2.GaussianBlur((p - p.mean()).reshape(-1, 1), (1, 9), 0).ravel()
+        f = np.fft.rfft(p, 2 * h)
+        c = np.fft.irfft(f * np.conj(f))[:200]
+        if c[0] > 0:
+            total[:len(c)] += c
+    if total[0] <= 0:
+        return 0.0
+    total /= total[0]
+    peaks = [i for i in range(16, 150) if total[i] == total[i - 4:i + 5].max() and total[i] > 0.1]
+    if not peaks:
+        return 0.0
+    best = max(total[i] for i in peaks)
+    return float(next(i for i in peaks if total[i] > 0.7 * best))
+
+
+def _upside_down(red: np.ndarray) -> bool:
+    """True when the red margin is on the right and the red header at the bottom (ruled lines already level)."""
+    h, w = red.shape
+    v = cv2.morphologyEx(red, cv2.MORPH_OPEN, np.ones((41, 1), np.uint8)).sum(0).astype(float)
+    a = cv2.morphologyEx(red, cv2.MORPH_OPEN, np.ones((1, 41), np.uint8)).sum(1).astype(float)
+    def lean(p: np.ndarray) -> float:       # -1: all at the start, +1: all at the end
+        return float((p * np.linspace(-1, 1, len(p))).sum() / (p.sum() + 1e-6))
+    return lean(v) + 1.5 * lean(a) > 0
+
+
+def _slopes(lines: np.ndarray, pitch: float) -> np.ndarray:
+    """Local slope of the ruled lines: rows of x, y, slope, weight, by matching neighbouring strips."""
+    h, w = lines.shape
+    step, reach = 48, int(max(6, min(pitch * 0.4, 24)))
+    win = int(pitch * 3)
+    prof = [cv2.GaussianBlur(lines[:, x:x + step].mean(1).astype(np.float32).reshape(-1, 1), (1, 5), 0)
+            for x in range(0, w - step + 1, step)]
+    out = []
+    for i in range(len(prof) - 1):
+        for y in range(reach, h - win - reach, win // 2):
+            a, b = prof[i][y:y + win], prof[i + 1][y - reach:y + win + reach]
+            if a.std() < 2 or b.std() < 2:
+                continue
+            m = cv2.matchTemplate(b, a, cv2.TM_CCOEFF_NORMED).ravel()
+            k = int(m.argmax())
+            if m[k] < 0.6 or k in (0, len(m) - 1):
+                continue
+            l, r = m[k - 1], m[k + 1]
+            sub = 0.5 * (l - r) / (l - 2 * m[k] + r - 1e-9)
+            out.append(((i + 1) * step, y + win / 2, (k + sub - reach) / step, m[k] ** 2))
+    return np.array(out, np.float32).reshape(-1, 4)
+
+
+def _terms(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    return np.stack([np.ones_like(x), x, y, x * y, x * x, x ** 3, x * x * y, y * y], -1)
+
+
+def _flatten_map(lines: np.ndarray, pitch: float) -> tuple[np.ndarray, np.ndarray] | None:
+    """Where to fetch each pixel of the flat page from: ruled lines become level, whatever their tilt or bend."""
+    h, w = lines.shape
+    s = _slopes(lines, pitch)
+    if len(s) < 20:
+        return None
+    A = _terms(s[:, 0] / w * 2 - 1, s[:, 1] / h * 2 - 1)
+    keep = s[:, 3].copy()
+    for _ in range(8):
+        W = A * keep[:, None]
+        c = np.linalg.solve(A.T @ W + np.eye(A.shape[1]) * 0.5, W.T @ s[:, 2])
+        keep = s[:, 3] / (1 + ((A @ c - s[:, 2]) / 0.015) ** 2)
+    # Follow each output row left and right from the middle, adding up the slope.
+    step = 16
+    xs = np.arange(0, w + step, step, np.float32)
+    mid = len(xs) // 2
+    ys = np.zeros((h // step + 2, len(xs)), np.float32)
+    ys[:, mid] = np.arange(ys.shape[0]) * step
+    slope = lambda col, y: _terms(np.full_like(y, xs[col] / w * 2 - 1), np.clip(y / h * 2 - 1, -1, 1)) @ c
+    for i in range(mid + 1, len(xs)):
+        ys[:, i] = ys[:, i - 1] + step * slope(i - 1, ys[:, i - 1])
+    for i in range(mid - 1, -1, -1):
+        ys[:, i] = ys[:, i + 1] - step * slope(i + 1, ys[:, i + 1])
+    grid = lambda n: np.arange(n, dtype=np.float32) / step
+    gx, gy = np.meshgrid(grid(w), grid(h))
+    map_y = cv2.remap(ys, gx, gy, cv2.INTER_LINEAR)
+    return gx * step, map_y
+
+
+def _rule_rows(lines: np.ndarray, pitch: float) -> list[int]:
+    """y of each ruled line on a flat page."""
+    p = (lines > 12).mean(1).astype(np.float32)
+    p = cv2.GaussianBlur(p.reshape(-1, 1), (1, 7), 0).ravel()
+    out: list[int] = []
+    for y in np.argsort(-p):
+        if p[y] < 0.12:
+            break
+        if all(abs(y - o) > 0.6 * pitch for o in out):
+            out.append(int(y))
+    return sorted(out)
+
+
+def _fill_gaps(rows: list[int], pitch: float) -> list[int]:
+    """Keeps the longest evenly spaced run of ruled lines and adds the ones that were too faint to see."""
+    runs: list[list[int]] = []
+    for y in rows:
+        n = round((y - runs[-1][-1]) / pitch) if runs else 0
+        if 1 <= n <= 3 and abs(y - runs[-1][-1] - n * pitch) < 0.25 * n * pitch:
+            last = runs[-1][-1]
+            runs[-1] += [round(last + (y - last) * k / n) for k in range(1, n + 1)]
+        else:
+            runs.append([y])
+    return max(runs, key=len, default=[])
+
+
+def _page_sides(lines: np.ndarray, rows: list[int], pitch: float) -> tuple[int, int]:
+    """Left and right end of the ruled lines: cuts off the table and the neighbouring page."""
+    near = max(4, int(pitch * 0.09))
+    hit = np.array([lines[max(0, y - near):y + near + 1].max(0) > 12 for y in rows], np.float32).mean(0)
+    hit = cv2.blur(hit.reshape(1, -1), (int(pitch * 0.6) | 1, 1)).ravel()
+    on = np.flatnonzero(hit > 0.3)
+    if len(on) == 0:
+        return 0, lines.shape[1]
+    pad = int(pitch * 0.35)
+    return max(0, on[0] - pad), min(lines.shape[1], on[-1] + pad)
+
+
+def _red_lines(red: np.ndarray, rules: list[int]) -> tuple[int, int]:
+    """(y of the red line under the header, x of the red margin line) on a finished page."""
+    red = cv2.subtract(red, cv2.dilate(cv2.morphologyEx(red, cv2.MORPH_OPEN, np.ones((25, 25), np.uint8)), np.ones((9, 9), np.uint8)))   # table, fingers
+    a = cv2.blur((cv2.morphologyEx(red, cv2.MORPH_OPEN, np.ones((1, 61), np.uint8)) > 0)[:, :int(red.shape[1] * 0.6)].mean(1).reshape(-1, 1), (1, 15)).ravel()
+    a = a[:max(rules[0] + PITCH, int(len(a) * 0.45))]
+    a[:PITCH] = 0
+    y = int(a.argmax()) if a.max() > 0.08 else rules[0] - PITCH
+    v = cv2.blur((cv2.morphologyEx(red, cv2.MORPH_OPEN, np.ones((41, 1), np.uint8)) > 0).mean(0).reshape(1, -1), (15, 1)).ravel()
+    v = v[:len(v) // 3]
+    return y, int(v.argmax()) if len(v) and v.max() > 0.02 else 0
+
+
+def straighten(img: np.ndarray) -> Page:
+    """Turns the photo the right way up and levels its ruled lines. Raises PhotoError if no ruled page is seen."""
+    lost = PhotoError("The ruled lines of the page cannot be seen. Take the photo again, closer and in good light.")
+    flat = improve(img)
+    dark = _dark(flat)
+    strength = [float(_thin_lines(d).mean()) for d in (dark, cv2.rotate(dark, cv2.ROTATE_90_CLOCKWISE))]
+    turned = 0 if strength[0] >= strength[1] else 90
+    if turned:
+        img, flat, dark = (cv2.rotate(i, cv2.ROTATE_90_CLOCKWISE) for i in (img, flat, dark))
+    lines = _thin_lines(dark)
+    pitch = _pitch(lines)
+    if pitch == 0:
+        raise lost
+    if _upside_down(red_print(flat)):
+        turned += 180
+        img, flat, lines = (cv2.rotate(i, cv2.ROTATE_180) for i in (img, flat, lines))
+    brightness = float(np.median(_paper(img)))
+    h, w = lines.shape
+    maps = _flatten_map(lines, pitch)
+    if maps is None:
+        raise lost
+    level = _thin_lines(_dark(cv2.remap(flat, *maps, cv2.INTER_LINEAR, borderValue=(245, 245, 245))), 61)
+    rows = _fill_gaps(_rule_rows(level, pitch), pitch)
+    if len(rows) < 5:
+        raise lost
+    # Crop to the page and scale it, fetching straight from the photo so it is resampled only once.
+    left, right = _page_sides(level, rows, pitch)
+    top, bottom = max(0, int(rows[0] - 6 * pitch)), min(h, int(rows[-1] + pitch))
+    scale = PITCH / float(np.median(np.diff(rows)))
+    size = (int((right - left) * scale), int((bottom - top) * scale))
+    maps = tuple(cv2.resize(m[top:bottom, left:right], size, interpolation=cv2.INTER_LINEAR) for m in maps)
+    rules = [round((y - top) * scale) for y in rows]
+    # Second, finer pass on the page alone: the first one also had to fit the table and the page next to it.
+    level = _thin_lines(_dark(cv2.remap(flat, *maps, cv2.INTER_LINEAR, borderValue=(245, 245, 245))), 61)
+    fine = _flatten_map(level, PITCH)
+    if fine:
+        found = _fill_gaps(_rule_rows(cv2.remap(level, *fine, cv2.INTER_LINEAR), PITCH), PITCH)
+        if len(found) >= len(rules) - 1:
+            maps = tuple(cv2.remap(m, *fine, cv2.INTER_LINEAR, borderValue=-1) for m in maps)
+            rules = found
+    image = cv2.remap(flat, *maps, cv2.INTER_CUBIC, borderValue=(245, 245, 245))
+    seen = cv2.remap(np.full((h, w), 255, np.uint8), *maps, cv2.INTER_NEAREST, borderValue=0)
+    red_y, margin_x = _red_lines(red_print(image), rules)
+    return Page(image, rules, red_y, margin_x, seen, turned, pitch, brightness, (left <= 2, right >= w - 2))
+
+
+def sharpness(page: Page) -> float:
+    """How steep the edges of the pen strokes are at page scale: about 0.5 for a crisp photo, under BLURRED when digits smear."""
+    red = page.image[page.red_y + PITCH // 2:, :, 2].astype(np.float32)
+    if red.shape[0] < PITCH:
+        return 0.0
+    step = np.abs(red[:, 2:] - red[:, :-2])             # sideways only, so the ruled lines do not count
+    ink = 245 - red[:, 1:-1]
+    strong = ink > np.percentile(ink, 97)
+    near = cv2.dilate(strong.astype(np.uint8), np.ones((3, 7), np.uint8)) > 0
+    return float(np.percentile(step[near], 85) / (np.median(ink[strong]) + 1))
+
+
+def _very_soft(img: np.ndarray) -> bool:
+    """True when a photo has marks but no fine detail at all: too blurred even for the ruled lines to be found."""
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    a, b = cv2.GaussianBlur(gray, (0, 0), 1.5), cv2.GaussianBlur(gray, (0, 0), 6)
+    marks = float(np.std(a - b))
+    return marks > 1.5 and float(np.std(gray - a)) < 0.22 * marks
+
+
+def _cut_rows(page: Page, side: int) -> int:
+    """Number of written lines whose ink runs into the left (0) or right (1) edge of the photo."""
+    if not page.at_edge[side] or (side == 0 and page.margin_x):
+        return 0                                        # the red margin line is in the photo, so nothing left of it is lost
+    ink = 245 - page.image[:, :, 2].astype(np.int16)
+    ink[(page.seen == 0) | (red_print(page.image) > 0)] = 0
+    ink[:, np.percentile(ink[page.red_y:], 75, axis=0) > 45] = 0        # shadow at the edge of the page
+    hits = 0
+    for a, b in zip(page.rules, page.rules[1:]):
+        if a < page.red_y:
+            continue
+        seen = np.flatnonzero(page.seen[(a + b) // 2])
+        if len(seen) == 0:
+            continue
+        strip = ink[a + 9:b - 8, seen[0] + 1:seen[0] + 6] if side == 0 else ink[a + 9:b - 8, seen[-1] - 5:seen[-1]]
+        rows = (strip > 90).all(1).sum()
+        hits += 3 <= rows <= 0.2 * PITCH                # a pen stroke; more than that is the edge of the page
+    return hits
+
+
+def judge(photo: np.ndarray | Page) -> str:
+    """"" when the photo is good enough to read, otherwise what is wrong and what to do. Give the Page if it exists already."""
+    if isinstance(photo, Page):
+        page = photo
+    else:
+        if max(photo.shape[:2]) < 600:
+            return "The photo is too small. Send the original photo, not a small copy."
+        if float(np.median(_paper(photo))) < DARK:
+            return "The photo is too dark. Take it again in good light."
+        try:
+            page = straighten(photo)
+        except PhotoError as e:
+            return BLURRED_TEXT if _very_soft(photo) else str(e)
+    if page.brightness < DARK:
+        return "The photo is too dark. Take it again in good light."
+    if page.photo_pitch < MIN_PITCH:
+        return "The writing is too small in the photo. Hold the phone closer, so the page fills the photo."
+    if sharpness(page) < BLURRED:
+        return BLURRED_TEXT
+    for side, name in ((1, "right"), (0, "left")):
+        if _cut_rows(page, side) >= 3:
+            return f"The page is cut off at the {name}. Take the photo again with the whole page in it."
+    return ""

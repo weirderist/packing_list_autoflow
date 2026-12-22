@@ -1,0 +1,127 @@
+"""The photo side of the reader, on notebook pages drawn here. All values are made up."""
+import cv2
+import numpy as np
+import pytest
+
+from packflow.reader import prepare
+from packflow.reader.lines import find_lines
+from packflow.reader.prepare import PITCH, PhotoError, judge, load, straighten
+
+ROWS = ["1-3 - 36 - 3x40 = 120 = 9.200 - 8.200", "4 - 38 - 1x12 = 12 = 3.900 - 3.200", "5-6 - 40 - 2x35 = 70 = 8.800 - 7.800",
+        "7 - 42 - 1x30 = 30 = 7.700 - 6.700", "8-9 - 44 - 2x25 = 50 = 6.500 - 5.500", "10 - 46 - 1x18 = 18 = 5.600 - 4.600"]
+PEN, RULE, RED = (120, 50, 35), (125, 120, 110), (120, 105, 215)
+
+
+def page(rows: list[str] = ROWS, left: int = 110) -> np.ndarray:
+    """A notebook page, 1200 x 1500, ruled lines 70 apart, red margins, header, carton lines and a total."""
+    img = np.full((1500, 1200, 3), 225, np.uint8)
+    for y in range(350, 1480, 70):
+        cv2.line(img, (0, y), (1199, y), RULE, 2)
+    for d in (0, 10):
+        cv2.line(img, (0, 280 + d), (1199, 280 + d), RED, 3)
+        cv2.line(img, (70 + d, 0), (70 + d, 1499), RED, 3)
+    cv2.putText(img, "classmate", (930, 90), cv2.FONT_HERSHEY_SIMPLEX, 0.9, RED, 2)
+    cv2.rectangle(img, (880, 110), (1140, 200), RED, 2)
+    write = lambda text, x, y: cv2.putText(img, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX, 1.35, PEN, 4, cv2.LINE_AA)
+    for i, text in enumerate(("Style: AB12-TEST", "Order: 990000001", "Colour: Green")):
+        write(text, 130, 80 + 70 * i)
+    for i, text in enumerate(rows):
+        write(text, left, 414 + 70 * i)
+    write("300", 620, 414 + 70 * len(rows) + 60)
+    return img
+
+
+def shaded(img: np.ndarray) -> np.ndarray:
+    h, w = img.shape[:2]
+    light = np.linspace(1.0, 0.55, w)[None, :, None] * np.linspace(1.0, 0.8, h)[:, None, None]
+    return (img * light).astype(np.uint8)
+
+
+def tilted(img: np.ndarray, degrees: float) -> np.ndarray:
+    h, w = img.shape[:2]
+    return cv2.warpAffine(img, cv2.getRotationMatrix2D((w / 2, h / 2), degrees, 1), (w, h), borderValue=(200, 200, 200))
+
+
+def kinds(img: np.ndarray) -> list[str]:
+    return [line.kind for line in find_lines(straighten(img))]
+
+
+@pytest.mark.parametrize("quarter", [0, 1, 2, 3])
+def test_any_side_up(quarter):
+    img = np.ascontiguousarray(np.rot90(page(), quarter))       # counter-clockwise
+    assert straighten(img).turned == 90 * quarter
+    assert kinds(img).count("carton") == len(ROWS)
+
+
+@pytest.mark.parametrize("degrees", [-4, 3])
+def test_tilt_is_removed(degrees):
+    p = straighten(tilted(page(), degrees))
+    gray = p.image.min(axis=2)
+    for y in p.rules[3:-3]:                     # each ruled line stays on its row from left to right
+        found = [y - 12 + int(gray[y - 12:y + 13, x:x + 60].mean(1).argmin()) for x in (60, p.image.shape[1] - 160)]
+        assert abs(found[0] - found[1]) <= 6
+    assert np.allclose(np.diff([y for y in p.rules if y > p.red_y + PITCH / 2]), PITCH, atol=5)
+
+
+def test_bent_page():
+    img = page()
+    y, x = np.mgrid[0:1500, 0:1200].astype(np.float32)
+    bent = cv2.remap(img, x, y + 25 * np.sin(x / 1200 * np.pi), cv2.INTER_LINEAR, borderValue=(225, 225, 225))
+    assert kinds(bent).count("carton") == len(ROWS)
+
+
+def test_lines_in_reading_order_in_shadow():
+    p = straighten(shaded(page()))
+    lines = find_lines(p)
+    assert [x.kind for x in lines] == ["header"] * 3 + ["carton"] * len(ROWS) + ["total"]
+    tops = [x.box[1] for x in lines]
+    assert tops == sorted(tops)
+    for line in lines[3:-1]:
+        assert line.crop.dtype == np.uint8 and line.crop.ndim == 2
+        assert line.crop.shape[0] < 1.3 * PITCH and line.crop.shape[1] > 9 * PITCH
+        assert np.median(line.crop) == 255 and line.crop.min() < 110
+
+
+def test_red_print_and_ruled_lines_are_gone():
+    rows = list(ROWS)
+    line = [x for x in find_lines(straighten(page(rows))) if x.kind == "carton"][1]
+    longest = max(int(np.diff(np.flatnonzero(np.r_[True, r > 200, True])).max()) for r in line.crop)
+    assert longest < 0.8 * PITCH            # no dark run longer than a dash
+    assert line.box[0] > 75                 # does not start at the red margin
+
+
+def test_heading_below_the_red_line_is_not_a_carton_line():
+    assert kinds(page(["Ship : Sea", ""] + ROWS)).count("carton") == len(ROWS)
+
+
+def test_good_page_passes():
+    assert judge(page()) == ""
+    assert judge(shaded(page())) == ""
+
+
+def test_poor_photos_are_named():
+    assert "blurred" in judge(cv2.GaussianBlur(page(), (0, 0), 5))
+    assert "dark" in judge((page() * 0.18).astype(np.uint8))
+    assert "small" in judge(cv2.resize(page(), (320, 400), interpolation=cv2.INTER_AREA))
+    assert "small" in judge(cv2.copyMakeBorder(cv2.resize(page(), (360, 450), interpolation=cv2.INTER_AREA),
+                                               400, 400, 500, 500, cv2.BORDER_CONSTANT, value=(90, 90, 90)))
+    assert "ruled lines" in judge(np.full((1200, 1000, 3), 200, np.uint8))
+
+
+def test_cut_off_at_the_right():
+    assert "cut off at the right" in judge(page()[:, :770])
+
+
+def test_load(tmp_path):
+    from PIL import Image
+    path = tmp_path / "a.jpg"
+    exif = Image.Exif()
+    exif[0x0112] = 6                        # the phone's mark for "turn 90 degrees clockwise"
+    Image.fromarray(np.ascontiguousarray(np.rot90(page()))[:, :, ::-1]).save(path, exif=exif)
+    img = load(path)
+    assert img.shape == (1500, 1200, 3) and straighten(img).turned == 0
+    Image.new("RGB", (4000, 3000)).save(path)
+    assert max(load(path).shape) == prepare.LONG_SIDE
+    path.write_bytes(b"not a photo")
+    with pytest.raises(PhotoError):
+        load(path)
