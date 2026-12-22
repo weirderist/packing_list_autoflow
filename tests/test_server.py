@@ -1,0 +1,154 @@
+"""The local page: who may ask, and that the password never comes out."""
+import http.client
+import json
+import logging
+import threading
+
+import pytest
+
+from packflow import inbox, paths, server, settings
+from tests.fakes import HEAD, World, until
+
+PASSWORD = "Made-Up-Pass-77"
+FORM = {"erp_url": "http://erp.example", "user": "someone", "password": PASSWORD, "login": "master", "browser": "edge", "ship": "ask",
+        "practice": False, "over_percent": "10"}
+
+
+class Page:
+    def __init__(self, app, server):
+        self.app, self.port = app, server.server_port
+        self.here = f"127.0.0.1:{self.port}"
+        self.cookie = f"packflow_{self.port}={app.token}"
+
+    def ask(self, method, path, body=None, **change):
+        headers = {"Host": self.here, "Cookie": self.cookie} | ({"Origin": f"http://{self.here}"} if method == "POST" else {}) | change
+        line = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        line.request(method, path, body, {k: v for k, v in headers.items() if v is not None})
+        answer = line.getresponse()
+        data = answer.read()
+        line.close()
+        return answer.status, data, answer.headers
+
+    def get(self, path):
+        status, data, _ = self.ask("GET", path)
+        assert status == 200, data
+        return json.loads(data)
+
+    def post(self, path, body=b""):
+        status, data, _ = self.ask("POST", path, body)
+        assert status == 200, data
+        return json.loads(data)
+
+
+@pytest.fixture
+def page(tmp_path, monkeypatch):
+    monkeypatch.setenv("PACKFLOW_HOME", str(tmp_path))
+    server._start_log()
+    world = World()
+    app = server.App(world.parts, inbox.Inbox(settle=0))
+    web = server.Server(app)
+    threading.Thread(target=web.serve_forever, args=(0.05,), daemon=True).start()
+    page = Page(app, web)
+    page.world = world
+    yield page
+    app.ended.set()
+    web.shutdown()
+    web.server_close()
+    if app.engine.mode != "closed":
+        app.close()
+    for handler in list(server.log.handlers):
+        handler.close()
+        server.log.removeHandler(handler)
+
+
+def test_requests_from_elsewhere_are_refused(page):
+    for path in ("/", "/app.js", "/api/state", "/api/settings", "/api/photo?id=1", "/api/csv?id=1", "/api/alive"):
+        assert page.ask("GET", path, Cookie=None)[0] == 403
+        assert page.ask("GET", path, Cookie=f"packflow_{page.port}=wrong")[0] == 403
+        assert page.ask("GET", path, Host="evil.example")[0] == 403
+        assert page.ask("GET", path, Origin="http://evil.example")[0] == 403
+    for change in (dict(Cookie=None), dict(Origin="http://evil.example"), dict(Origin=None), dict(Origin="null"), dict(Host=f"localhost:{page.port}")):
+        assert page.ask("POST", "/api/start", b"", **change)[0] == 403
+    assert page.ask("POST", "/open", b"")[0] == 403
+    assert page.ask("POST", "/open", b"", Origin=None, **{"X-Packflow": "wrong"})[0] == 403
+
+
+def test_the_link_works_once(page):
+    key = page.app.add_key()
+    assert page.ask("GET", f"/up?key={key}", Cookie=None)[0] == 204
+    status, _, headers = page.ask("GET", f"/?key={key}", Cookie=None)
+    assert status == 303 and "HttpOnly; SameSite=Strict" in headers["Set-Cookie"]
+    assert page.ask("GET", f"/?key={key}", Cookie=None)[0] == 403
+    assert page.ask("GET", "/?key=", Cookie=None)[0] == 403
+    assert page.ask("GET", "/")[0] == 200
+
+
+def test_a_batch_through_the_page_and_the_password_stays_inside(page, tmp_path):
+    answers = [page.ask("POST", "/api/settings", json.dumps(FORM).encode())[1]]
+    assert settings.load().password == PASSWORD and settings.load().browser == "edge"
+    page.post("/api/settings", json.dumps(FORM | {"password": ""}))
+    assert settings.load().password == PASSWORD            # empty keeps the saved one
+    for name, text in [("a", "100000001"), ("b", "100000777"), ("c", "100000666"), ("d", "100000004 wrong"), ("e", "100000888")]:
+        page.post(f"/api/add?name={name}.jpg", HEAD + text.encode())
+    assert page.get("/api/state")["inbox"]["ready"] == 5
+    page.post("/api/start")
+    until(lambda: page.get("/api/state")["mode"] == "paused")
+    page.post("/api/resume")
+    until(lambda: page.get("/api/state")["mode"] == "idle")
+    sheets = page.get("/api/batch?id=1")["sheets"]
+    assert [s["state"] for s in sheets] == ["entered", "unsure", "skipped", "skipped", "unsure"]
+    wrong = page.get(f"/api/sheet?id={sheets[3]['id']}")
+    assert wrong["problems"][0]["row"] == 1 and wrong["values"]["rows"][1]["net"] == "7.400" and wrong["boxes"][1] == [10, 70, 300, 40]
+    assert page.ask("GET", f"/api/page?id={sheets[3]['id']}")[1].startswith(HEAD)
+
+    csv = page.ask("GET", "/api/csv?id=1")[1]
+    assert csv.startswith(b"\xef\xbb\xbfBatch,Sheet") and b"100000001" in csv and csv.count(b"\n") == 6
+    answers += [csv] + [page.ask("GET", p)[1] for p in ("/api/state", "/api/settings", "/api/batches", "/api/batch?id=1",
+                                                       *(f"/api/sheet?id={s['id']}" for s in sheets))]
+    logging.getLogger("packflow").error("typed %s", PASSWORD)
+    logs = b"".join(p.read_bytes() for p in paths.logs().iterdir())
+    assert b"typed ***" in logs and b"broke in the save" in logs
+    page.app.close()
+    files = [p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()]
+    for data in answers + files:
+        assert PASSWORD.encode() not in data and PASSWORD.encode("utf-16-le") not in data
+
+
+def test_wrong_settings_and_refusals_are_explained(page):
+    for change in ({"erp_url": "ftp://x"}, {"over_percent": "abc"}, {"login": "boss"}, {"practice": "yes"}):
+        status, data, _ = page.ask("POST", "/api/settings", json.dumps(FORM | change).encode())
+        assert status == 409 and json.loads(data)["error"]
+    status, data, _ = page.ask("POST", "/api/start", b"")
+    assert status == 409 and json.loads(data)["error"] == "There are no new photos"
+    assert page.ask("POST", "/api/settings", b"{")[0] == 400
+    assert page.ask("GET", "/api/sheet?id=abc")[0] == 400
+    assert page.ask("GET", "/api/sheet?id=99")[0] == 409
+    assert page.ask("GET", "/../server.py")[0] == 404
+
+
+def test_restart_and_settings_are_refused_during_a_save(page):
+    page.post("/api/settings", json.dumps(FORM))
+    gate = page.world.hold("save", "100000001")
+    page.post("/api/add?name=a.jpg", HEAD + b"100000001")
+    page.post("/api/start")
+    until(lambda: ("save", "100000001") in page.world.reached)
+    assert page.ask("POST", "/api/restart", b"")[0] == 409
+    assert page.ask("POST", "/api/settings", json.dumps(FORM).encode())[0] == 409
+    gate.set()
+    until(lambda: page.get("/api/state")["mode"] == "idle")
+    key = page.post("/api/restart")["next"]
+    assert key and page.app.ended.wait(3)
+
+
+def test_the_program_ends_when_no_window_is_left(page, monkeypatch):
+    monkeypatch.setattr(server, "QUIET", 0.2)
+    page.app.engine.mode = "running"
+    waiting = threading.Thread(target=server._wait_for_the_end, args=(page.app, 0.05), daemon=True)
+    waiting.start()
+    assert not page.app.ended.wait(0.5)             # a batch runs without a window
+    page.app.engine.mode = "idle"
+    assert page.app.ended.wait(2)
+
+
+def test_no_formula_in_the_table():
+    assert server._plain("=1+1") == "'=1+1" and server._plain("") == "" and server._plain(5) == "5"

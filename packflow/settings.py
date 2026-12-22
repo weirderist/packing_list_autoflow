@@ -1,0 +1,124 @@
+"""Settings of this PC. The password is sealed with Windows (DPAPI): only this Windows user on this PC can open it."""
+from __future__ import annotations
+
+import base64
+import ctypes
+import json
+import logging
+import os
+from ctypes import wintypes
+from dataclasses import asdict, dataclass, field, replace
+from urllib.parse import urlsplit
+
+from . import paths
+
+CHOICES = {"login": ("supplier", "master"), "browser": ("chrome", "edge"), "ship": ("ask", "sea", "air")}
+
+
+class Invalid(Exception):
+    """A value the person must correct. The text is shown to them."""
+
+
+@dataclass(frozen=True)
+class Settings:
+    erp_url: str = ""
+    login: str = "supplier"          # "supplier" or "master"
+    user: str = ""
+    sealed: str = field(default="", repr=False)   # the password, sealed; read it with .password
+    browser: str = "chrome"          # "chrome" or "edge"
+    practice: bool = True
+    over_percent: int = 10           # allowed difference from the ordered quantity
+    ship: str = "ask"                # when the sheet does not say: "ask" (skip the sheet), "sea" or "air"
+
+    @property
+    def password(self) -> str:
+        return unseal(self.sealed) if self.sealed else ""
+
+    def missing(self) -> list[str]:
+        names = {"erp_url": "ERP address", "user": "user name", "sealed": "password"}
+        return [text for key, text in names.items() if not getattr(self, key)]
+
+    def public(self) -> dict:
+        """What the page may see: everything except the password."""
+        out = asdict(self)
+        out["password_saved"] = bool(out.pop("sealed"))
+        return out
+
+    def scrub(self, text: str) -> str:
+        """The text without the password, for logs and messages."""
+        try:
+            secret = self.password
+        except OSError:
+            return text
+        return text.replace(secret, "***") if secret else text
+
+
+def load() -> Settings:
+    try:
+        saved = json.loads(paths.settings().read_text("utf-8"))
+        return Settings(**{k: v for k, v in saved.items() if k in Settings.__dataclass_fields__})
+    except FileNotFoundError:
+        return Settings()
+    except (ValueError, AttributeError, TypeError):
+        logging.getLogger("packflow").error("The settings file is damaged; the standard settings are used")
+        return Settings()
+
+
+def save(settings: Settings) -> None:
+    path = paths.settings()
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(asdict(settings), indent=1), "utf-8")
+    os.replace(temporary, path)
+
+
+def changed(old: Settings, form: dict) -> Settings:
+    """The settings after the person saved the form. An empty password keeps the saved one."""
+    url = str(form.get("erp_url", "")).strip()
+    if url:
+        try:
+            parts = urlsplit(url)
+            good = parts.scheme in ("http", "https") and parts.hostname and not parts.username
+        except ValueError:
+            good = False
+        if not good:
+            raise Invalid("The ERP address must start with http:// or https://")
+    for key, allowed in CHOICES.items():
+        if form.get(key) not in allowed:
+            raise Invalid(f"Choose a value for {key}")
+    if not isinstance(form.get("practice"), bool):
+        raise Invalid("Choose practice mode on or off")
+    percent = str(form.get("over_percent", "")).strip()
+    if not (percent.isascii() and percent.isdigit() and int(percent) <= 100):
+        raise Invalid("The allowed difference must be a whole number from 0 to 100")
+    password = str(form.get("password") or "")
+    return replace(old, erp_url=url, user=str(form.get("user", "")).strip(), practice=form["practice"], over_percent=int(percent),
+                   sealed=seal(password) if password else old.sealed, **{key: form[key] for key in CHOICES})
+
+
+# --- Windows data protection -------------------------------------------------------------------------------------------
+
+class _Blob(ctypes.Structure):
+    _fields_ = [("size", wintypes.DWORD), ("data", ctypes.POINTER(ctypes.c_char))]
+
+
+def seal(text: str) -> str:
+    return base64.b64encode(_protect("CryptProtectData", text.encode("utf-8"))).decode("ascii")
+
+
+def unseal(sealed: str) -> str:
+    return _protect("CryptUnprotectData", base64.b64decode(sealed)).decode("utf-8")
+
+
+def _protect(function: str, data: bytes) -> bytes:
+    crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    buffer = ctypes.create_string_buffer(data, len(data))
+    source, result = _Blob(len(data), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_char))), _Blob()
+    no_window = 1
+    if not getattr(crypt32, function)(ctypes.byref(source), None, None, None, None, no_window, ctypes.byref(result)):
+        raise OSError("Windows could not open the saved password. Type it again in Settings.")
+    try:
+        return ctypes.string_at(result.data, result.size)
+    finally:
+        kernel32.LocalFree(ctypes.cast(result.data, ctypes.c_void_p))

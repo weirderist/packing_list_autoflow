@@ -1,0 +1,471 @@
+"""The local web page of the program. It listens on this PC only, and every request must carry the token of this start."""
+from __future__ import annotations
+
+import csv
+import io
+import json
+import logging
+import logging.handlers
+import msvcrt
+import os
+import secrets
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+import webbrowser
+import winreg
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from . import __version__, checks, inbox, paths, settings
+from .engine import Engine, load_parts
+from .inbox import Refused
+from .store import Store, to_sheet
+
+log = logging.getLogger("packflow")
+UI = Path(__file__).parent / "ui"
+FILES = {"/": "index.html", "/app.css": "app.css", "/app.js": "app.js", "/icon.svg": "icon.svg"}
+TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml",
+         ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
+LARGEST_PHOTO = 40 * 1024 * 1024
+KEY_LIFE = 120                 # seconds a one-time link can be used
+QUIET = 60                     # seconds without a window before the program ends
+STATE_NAMES = {"waiting": "Waiting", "reading": "Reading", "ready": "Ready", "entering": "Being typed", "saving": "Being saved", "entered": "Entered",
+               "practised": "Practised, not saved", "skipped": "Skipped", "retake": "New photo needed", "unsure": "Look in the ERP"}
+
+
+class App:
+    """Everything one running program has. The handler below only translates requests into calls here."""
+
+    def __init__(self, parts=load_parts, box: inbox.Inbox | None = None):
+        self.store = Store(paths.database())
+        self.inbox = box or inbox.Inbox()
+        self.engine = Engine(self.store, self.inbox, parts)
+        self.token, self.secret = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+        self.active = threading.Event()      # a window asked for something since the last look
+        self.ended = threading.Event()
+        self.next_key = ""                   # set when the program must start again
+        self._keys: dict[str, float] = {}
+        self._key_lock = threading.Lock()
+
+    # --- one-time links
+
+    def add_key(self, key: str = "") -> str:
+        key = key or secrets.token_urlsafe(24)
+        with self._key_lock:
+            self._keys[key] = time.monotonic() + KEY_LIFE
+        return key
+
+    def key_is_good(self, key: str, use: bool) -> bool:
+        with self._key_lock:
+            good = self._keys.get(key, 0) > time.monotonic()
+            if use:
+                self._keys.pop(key, None)
+        return good
+
+    # --- what the page shows
+
+    def state(self) -> dict:
+        ready, copying, other = self.inbox.look()
+        engine = self.engine
+        with engine.changed:
+            batches = self.store.batches()
+            shown = engine.batch if any(b["id"] == engine.batch for b in batches) else batches[0]["id"] if batches else None
+            chosen = settings.load()
+            return {"version": __version__, "practice": chosen.practice, "mode": engine.mode, "stopped_by": engine.stopped_by,
+                    "inbox": {"ready": len(ready), "copying": copying, "other": other[:20]},
+                    "waiting": len(self.store.in_state("waiting")), "batch": self.batch(shown) if shown else None,
+                    "unsure": [_short(s) for s in self.store.in_state("unsure") if s["batch"] != shown]}
+
+    def batch(self, number: int) -> dict:
+        found = self.store.batch(number)
+        if not found:
+            raise Refused("This batch is not in the list")
+        return found | {"sheets": [_short(s) for s in self.store.sheets(number)]}
+
+    def sheet(self, number: int) -> dict:
+        record = self._record(number)
+        out = _short(record) | {"problems": record["problems"], "boxes": record["boxes"], "straight": bool(record["page"]), "values": None}
+        if record["sheet"]:
+            sheet = to_sheet(record)
+            rows = [{"cartons": str(r.first) if r.first == r.last else f"{r.first} to {r.last}", "size": r.size, "count": f"{r.cartons} x {r.pieces}",
+                     "total": r.total, "gross": checks.kg(r.gross), "net": checks.kg(r.net)} for r in sheet.rows]
+            out["values"] = {"order": sheet.order, "style": sheet.style, "article": sheet.article, "colour": sheet.colour, "ship": sheet.ship,
+                             "total": sheet.total, "rows": rows}
+        return out
+
+    def picture(self, number: int, page: bool) -> Path:
+        record = self._record(number)
+        path = Path(record["page"] if page and record["page"] else record["path"])
+        if path.suffix.lower() not in inbox.PHOTOS or not path.is_file():
+            raise Refused("The photo file is missing")
+        return path
+
+    def _record(self, number: int) -> dict:
+        record = self.store.sheet(number)
+        if not record or record["state"] == "removed":
+            raise Refused("This sheet is not in the list")
+        return record
+
+    def table(self, number: int) -> bytes:
+        """A batch as a CSV file that Excel opens."""
+        self.batch(number)
+        out = io.StringIO()
+        write = csv.writer(out)
+        write.writerow(["Batch", "Sheet", "Photo", "Result", "Order", "Style", "Article", "Colour", "Ship", "Cartons", "Pieces", "Gross kg", "Net kg",
+                        "ERP number", "Reason", "Time"])
+        for s in self.store.sheets(number):
+            v = s["sheet"] or {}
+            rows = v.get("rows", [])
+            cells = [number, s["pos"], s["name"], STATE_NAMES[s["state"]], s["order_no"], *(v.get(k, "") for k in ("style", "article", "colour", "ship"))]
+            cells += [sum(r["cartons"] for r in rows), sum(r["total"] for r in rows), *(checks.kg(sum(r["cartons"] * r[k] for r in rows)) for k in ("gross", "net"))] if rows else [""] * 4
+            cells += [s["erp_no"], "; ".join(p["text"] for p in s["problems"]), s["updated"]]
+            write.writerow([_plain(c) for c in cells])
+        return out.getvalue().encode("utf-8-sig")
+
+    # --- what the page asks for
+
+    def save_settings(self, form: dict) -> dict:
+        with self.engine.changed:
+            if self.engine.mode not in ("idle", "paused"):
+                raise Refused("Settings can be changed when no batch is running. Press Pause or Stop first.")
+            settings.save(settings.changed(settings.load(), form))
+        return settings.load().public()
+
+    def new_photo(self, number: int, name: str, data: bytes) -> None:
+        record = self._record(number)
+        if record["state"] not in ("skipped", "retake"):
+            raise Refused("Only a skipped sheet can get a new photo")
+        self.engine.retry(number, inbox.keep(paths.batch(record["batch"]), name, data))
+
+    def restart(self) -> dict:
+        self.engine.close()
+        self.next_key = secrets.token_urlsafe(24)
+        threading.Timer(0.3, self.ended.set).start()      # after the answer has reached the page
+        return {"next": self.next_key}
+
+    def close(self) -> None:
+        self.engine.close()
+        self.store.close()
+
+
+def _short(record: dict) -> dict:
+    values = record["sheet"] or {}
+    return {k: record[k] for k in ("id", "batch", "pos", "name", "state", "erp_no")} | {
+        "order": record["order_no"], "style": values.get("style", ""), "pieces": sum(r["total"] for r in values.get("rows", [])) or None,
+        "reason": record["problems"][0]["text"] if record["problems"] else "", "more": max(len(record["problems"]) - 1, 0)}
+
+
+def _plain(value) -> str:
+    """Excel must show a value, never run it as a formula."""
+    text = str(value)
+    return "'" + text if text[:1] in "=+-@\t\r" and text else text
+
+
+class Handler(BaseHTTPRequestHandler):
+    server: Server
+    timeout = 60
+
+    def log_message(self, *args) -> None:      # addresses contain one-time keys
+        pass
+
+    # --- who may ask
+
+    def _allowed(self, app: App, writing: bool) -> bool:
+        here = f"127.0.0.1:{self.server.server_port}"
+        origin = self.headers.get("Origin")
+        if self.headers.get("Host") != here or (origin or writing) and origin != f"http://{here}":
+            return False
+        cookies = [c.strip().partition("=") for c in self.headers.get("Cookie", "").split(";")]
+        token = next((value for name, _, value in cookies if name == self._cookie()), "")
+        return secrets.compare_digest(token.encode(), app.token.encode())
+
+    def _cookie(self) -> str:
+        return f"packflow_{self.server.server_port}"
+
+    # --- requests
+
+    def do_GET(self) -> None:
+        app, url = self.server.app, urlsplit(self.path)
+        ask = {k: v[0] for k, v in parse_qs(url.query).items()}
+        if self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}":
+            return self._send(403)
+        if url.path == "/" and "key" in ask:
+            if not app.key_is_good(ask["key"], use=True):
+                return self._send(403, b"This link was already used. Start the program again from its icon.", "text/plain")
+            app.active.set()
+            return self._send(303, extra={"Location": "/", "Set-Cookie": f"{self._cookie()}={app.token}; HttpOnly; SameSite=Strict; Path=/"})
+        if url.path == "/up":                  # after a restart the page waits for the new program
+            return self._send(204 if app.key_is_good(ask.get("key", ""), use=False) else 403)
+        if not self._allowed(app, writing=False):
+            return self._send(403, b"Start the program from its icon.", "text/plain")
+        app.active.set()
+        if url.path in FILES:
+            file = UI / FILES[url.path]
+            return self._send(200, file.read_bytes(), TYPES[file.suffix])
+        if url.path == "/api/alive":
+            return self._stay_connected(app)
+        self._answer(lambda: self._get(app, url.path, ask))
+
+    def do_POST(self) -> None:
+        app, url = self.server.app, urlsplit(self.path)
+        ask = {k: v[0] for k, v in parse_qs(url.query).items()}
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            return self._send(400)
+        if url.path == "/open":                # a second start of the program asks for a link to this one
+            good = secrets.compare_digest(self.headers.get("X-Packflow", "").encode(), app.secret.encode()) and not self.headers.get("Origin")
+            return self._json({"key": app.add_key()}) if good else self._send(403)
+        if not self._allowed(app, writing=True):
+            return self._send(403)
+        app.active.set()
+        if not 0 <= length <= LARGEST_PHOTO:
+            return self._json({"error": "This photo is larger than 40 MB"}, 413)
+        body = self.rfile.read(length)
+        self._answer(lambda: self._post(app, url.path, ask, body))
+
+    def _get(self, app: App, path: str, ask: dict):
+        number = int(ask.get("id", 0))
+        match path:
+            case "/api/state": return app.state()
+            case "/api/batches": return {"batches": app.store.batches()}
+            case "/api/batch": return app.batch(number)
+            case "/api/sheet": return app.sheet(number)
+            case "/api/settings": return settings.load().public()
+            case "/api/photo" | "/api/page":
+                file = app.picture(number, page=path == "/api/page")
+                return self._send(200, file.read_bytes(), TYPES[file.suffix.lower()])
+            case "/api/csv":
+                return self._send(200, app.table(number), "text/csv; charset=utf-8", {"Content-Disposition": f'attachment; filename="batch {number}.csv"'})
+        return self._send(404)
+
+    def _post(self, app: App, path: str, ask: dict, body: bytes):
+        engine, number = app.engine, int(ask.get("id", 0))
+        match path:
+            case "/api/start": engine.start()
+            case "/api/pause": engine.pause()
+            case "/api/resume": engine.resume()
+            case "/api/stop": engine.stop()
+            case "/api/skip": engine.skip(number)
+            case "/api/retry": engine.retry(number)
+            case "/api/remove": engine.remove(number)
+            case "/api/in_erp": engine.found_in_erp(number, True)
+            case "/api/not_in_erp": engine.found_in_erp(number, False)
+            case "/api/for_real": engine.enter_for_real(number)
+            case "/api/add": inbox.keep(paths.inbox(), ask.get("name", ""), body)
+            case "/api/new_photo": app.new_photo(number, ask.get("name", ""), body)
+            case "/api/settings": return app.save_settings(json.loads(body))
+            case "/api/shortcut": inbox.make_shortcut()
+            case "/api/open_inbox": os.startfile(paths.inbox())
+            case "/api/restart": return app.restart()
+            case _: return self._send(404)
+        return {}
+
+    def _answer(self, work) -> None:
+        try:
+            result = work()
+            if result is not None:
+                self._json(result)
+        except (Refused, settings.Invalid) as no:
+            self._json({"error": str(no)}, 409)
+        except ConnectionError:
+            pass
+        except (ValueError, AttributeError):
+            self._json({"error": "The request was not understood"}, 400)
+        except Exception:
+            log.exception("request")
+            self._json({"error": "The program had an internal error"}, 500)
+
+    def _stay_connected(self, app: App) -> None:
+        """An open window keeps this answer open. Its timers may sleep when it is minimised, this does not."""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            while not app.ended.wait(5):
+                self.wfile.write(b": here\n\n")
+                self.wfile.flush()
+                app.active.set()
+        except OSError:
+            pass
+
+    def _json(self, value: dict, status: int = 200) -> None:
+        self._send(status, json.dumps(value).encode(), "application/json")
+
+    def _send(self, status: int, body: bytes = b"", kind: str = "text/plain", extra: dict | None = None) -> None:
+        try:
+            self.send_response(status)
+            headers = {"Content-Type": kind, "Content-Length": str(len(body)), "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+                       "Referrer-Policy": "no-referrer",
+                       "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}
+            for name, value in (headers | (extra or {})).items():
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(body)
+        except OSError:                        # the window was closed in the meantime
+            pass
+
+
+class Server(ThreadingHTTPServer):
+    allow_reuse_address = False                # on Windows "reuse" would let another program share the port
+    daemon_threads = True
+
+    def __init__(self, app: App, port: int = 0):
+        self.app = app
+        super().__init__(("127.0.0.1", port), Handler)
+
+    def server_bind(self) -> None:
+        self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+    def handle_error(self, request, client_address) -> None:
+        if not isinstance(sys.exception(), OSError):
+            log.exception("connection")
+
+
+# --- starting and ending ------------------------------------------------------------------------------------------------
+
+def run(parts=load_parts, window: bool = True, key: str = "") -> int:
+    """Start the program, or show the window of the one that already runs. `key`: this start is a restart."""
+    _start_log()
+    lock = _only_one(wait=20 if key else 0)
+    if lock is None:
+        link = _running_link()
+        if link and window:
+            open_window(link)
+        return 0 if link else 1
+    note = paths.home() / "running.json"
+    try:
+        app = App(parts)
+        server, same_port = _listen(app)
+        note.write_text(json.dumps({"port": server.server_port, "secret": app.secret}), "utf-8")
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        app.add_key(key)
+        if window and not (key and same_port):
+            open_window(f"http://127.0.0.1:{server.server_port}/?key={app.add_key()}")
+        log.info("started, version %s", __version__)
+        _wait_for_the_end(app)
+        server.shutdown()
+        server.server_close()
+        app.close()
+        log.info("ended")
+    finally:
+        note.unlink(missing_ok=True)
+        lock.close()
+    if app.next_key:
+        subprocess.Popen([sys.executable, *_program(), "--restarted"], cwd=Path(__file__).parent.parent, close_fds=True,
+                         env=os.environ | {"PACKFLOW_KEY": app.next_key}, creationflags=subprocess.CREATE_NO_WINDOW)
+    return 0
+
+
+def _program() -> list[str]:
+    """How this program was started: `-m packflow`, or another script."""
+    main = sys.modules["__main__"]
+    return ["-m", main.__spec__.name.removesuffix(".__main__")] if main.__spec__ else [str(Path(main.__file__).absolute())]
+
+
+def _wait_for_the_end(app: App, tick: float = 5) -> None:
+    """Ends after a restart request, or when no window was there for a minute and no batch runs.
+    Ticks are counted instead of time, so that a PC waking from sleep does not end the program."""
+    quiet = 0.0
+    while not app.ended.wait(tick):
+        quiet = 0 if app.active.is_set() else quiet + tick
+        app.active.clear()
+        if quiet >= QUIET and app.engine.mode in ("idle", "paused"):
+            app.ended.set()
+
+
+def _start_log() -> None:
+    if any(isinstance(h, logging.handlers.RotatingFileHandler) for h in log.handlers):
+        return
+    handler = logging.handlers.RotatingFileHandler(paths.logs() / "packflow.log", maxBytes=1_000_000, backupCount=3, encoding="utf-8", delay=True)
+    handler.setFormatter(ScrubbedLines("%(asctime)s %(levelname)s %(message)s"))
+    log.addHandler(handler)
+    log.setLevel(logging.INFO)
+    log.propagate = False
+
+
+class ScrubbedLines(logging.Formatter):
+    """Errors from the browser can quote what was typed, so the password is taken out of every line."""
+    def format(self, record: logging.LogRecord) -> str:
+        return settings.load().scrub(super().format(record))
+
+
+def _only_one(wait: float):
+    """The lock file, held while the program runs. Windows frees it even after a crash. None when another program has it."""
+    file = open(paths.home() / "running.lock", "a+b")
+    end = time.monotonic() + wait
+    while True:
+        try:
+            file.seek(0)
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+            return file
+        except OSError:
+            if time.monotonic() >= end:
+                file.close()
+                return None
+            time.sleep(0.2)
+
+
+def _running_link() -> str:
+    """A one-time link to the program that already runs. It may still be starting."""
+    for _ in range(30):
+        try:
+            there = json.loads((paths.home() / "running.json").read_text("utf-8"))
+            address = f"http://127.0.0.1:{int(there['port'])}"
+            request = urllib.request.Request(address + "/open", method="POST", data=b"", headers={"X-Packflow": there["secret"]})
+            direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))      # an office proxy must not see this
+            with direct.open(request, timeout=3) as answer:
+                return f"{address}/?key={json.load(answer)['key']}"
+        except (OSError, ValueError, KeyError):
+            time.sleep(0.3)
+    return ""
+
+
+def _listen(app: App) -> tuple[Server, bool]:
+    """The same port as last time if it is free."""
+    file = paths.home() / "port.txt"
+    try:
+        return Server(app, int(file.read_text())), True
+    except (OSError, ValueError, OverflowError):
+        server = Server(app)
+        file.write_text(str(server.server_port))
+        return server, False
+
+
+def open_window(link: str) -> None:
+    names = ["chrome.exe", "msedge.exe"]
+    if settings.load().browser == "edge":
+        names.reverse()
+    for name in names:
+        if program := find_browser(name):
+            try:
+                subprocess.Popen([program, f"--app={link}", f"--user-data-dir={paths.home() / 'Window'}", "--no-first-run",
+                                  "--no-default-browser-check", "--window-size=1280,740"], close_fds=True)
+                return
+            except OSError:
+                log.exception("opening the window")
+    webbrowser.open(link)
+
+
+def find_browser(name: str) -> str:
+    for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            path = winreg.QueryValue(root, rf"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{name}").strip('"')
+            if Path(path).is_file():
+                return path
+        except OSError:
+            pass
+    folder = r"Google\Chrome\Application" if name == "chrome.exe" else r"Microsoft\Edge\Application"
+    for base in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+        path = Path(os.environ.get(base, "C:/")) / folder / name
+        if path.is_file():
+            return str(path)
+    return ""

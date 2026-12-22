@@ -1,0 +1,91 @@
+"""A made-up reader and ERP. The photo's text says what happens to it: b"JPG order what"."""
+import threading
+import time
+from types import SimpleNamespace
+
+from packflow import engine
+from packflow.sheet import Row, Sheet
+
+HEAD = b"\xff\xd8\xff "
+
+
+def good(order: str) -> Sheet:
+    rows = [Row(1, 3, "44/46", 3, 20, 60, 6000, 5000), Row(4, 4, "48/50", 1, 30, 30, 9000, 8000)]
+    return Sheet("T10-ABC-DEMO-100", order, "100200", "BLUE", "SEA", 90, rows)
+
+
+class StopBatch(Exception):
+    pass
+
+
+class World:
+    """What the fakes saw, and gates that hold them where a test wants."""
+    def __init__(self):
+        self.saved, self.practised, self.sessions = [], [], []
+        self.gates = {}                 # (place, order) -> Event the fake waits for
+        self.reached = set()
+        self.login_fails = ""
+
+    def hold(self, place, order):
+        self.gates[place, order] = threading.Event()
+        return self.gates[place, order]
+
+    def _at(self, place, order):
+        self.reached.add((place, order))
+        if (place, order) in self.gates:
+            assert self.gates[place, order].wait(10)
+
+    def read_photo(self, path):
+        order, _, what = path.read_bytes()[len(HEAD):].decode().partition(" ")
+        self._at("read", order)
+        if what == "crash":
+            raise RuntimeError("reader broke")
+        if what == "blurred":
+            return SimpleNamespace(sheet=None, retake="The photo is blurred. Take it again from closer.", page=None, row_boxes=[])
+        sheet = good(order)
+        if what == "wrong":
+            sheet.rows[1].net = 7400
+        if what == "noship":
+            sheet.ship = ""
+        return SimpleNamespace(sheet=sheet, retake=None, page=path, row_boxes=[(10, 20, 300, 40), (10, 70, 300, 40)])
+
+    def session(self, chosen):
+        world = self
+
+        class Session:
+            def __enter__(self):
+                if world.login_fails:
+                    raise StopBatch(world.login_fails)
+                world.sessions.append(threading.get_ident())
+                return self
+
+            def __exit__(self, *exc):
+                assert threading.get_ident() == world.sessions[-1]
+
+            def enter(self, sheet, saving=None):
+                world._at("type", sheet.order)
+                if sheet.order == "100000666":
+                    raise RuntimeError(f"broke before the save, typed {chosen.password}")
+                if chosen.practice:
+                    world.practised.append(sheet.order)
+                    return SimpleNamespace(state="practised", reason="Everything fitted", erp_no="")
+                saving()
+                world._at("save", sheet.order)
+                if sheet.order == "100000777":
+                    raise RuntimeError(f"broke in the save, typed {chosen.password}")
+                if sheet.order == "100000888":
+                    raise StopBatch(f"The ERP refused {chosen.password}")
+                world.saved.append(sheet.order)
+                return SimpleNamespace(state="entered", reason="", erp_no=f"PK-{len(world.saved)}")
+        return Session()
+
+    def parts(self):
+        return engine.Parts(self.read_photo, self.session, StopBatch)
+
+
+def until(test, seconds=8):
+    end = time.monotonic() + seconds
+    while not (got := test()):
+        assert time.monotonic() < end, "waited too long"
+        time.sleep(0.01)
+    return got

@@ -1,0 +1,380 @@
+"use strict";
+// Text from files and from the server only ever goes into the page as text, never as HTML.
+
+const $ = id => document.getElementById(id);
+const NAMES = { waiting: "Waiting", reading: "Reading", ready: "Ready", entering: "Typing", saving: "Saving", entered: "Entered",
+  practised: "Practised, not saved", skipped: "Skipped", retake: "New photo needed", unsure: "Look in the ERP" };
+const TROUBLE = ["skipped", "retake", "unsure"];
+
+let place = { name: "main" };   // the screen that is open
+let state = null;               // last answer of /api/state
+let drawn = "";                 // what the screen was drawn from, so that nothing is redrawn without a change
+let gone = false;
+
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key === "class") node.className = value;
+    else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else if (key in node) node[key] = value;
+    else node.setAttribute(key, value);
+  }
+  node.append(...children.flat(Infinity).filter(c => c !== null && c !== undefined && c !== false).map(c => c instanceof Node ? c : String(c)));
+  return node;
+}
+const button = (text, work, kind = "", more = {}) => el("button", { type: "button", class: kind, onclick: work, ...more }, text);
+const count = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+
+async function api(path, body) {
+  const answer = await fetch("/api/" + path, body === undefined ? {} : { method: "POST", body });
+  const data = await answer.json().catch(() => ({}));
+  if (!answer.ok) throw new Error(data.error || "The program did not answer. Start it again from its icon.");
+  return data;
+}
+
+let messageTimer = 0;
+function say(text, bad = false) {
+  clearTimeout(messageTimer);
+  $("message").textContent = text;
+  $("message").className = bad ? "bad" : "";
+  $("message").hidden = !text;
+  if (text && !bad) messageTimer = setTimeout(() => say(""), 8000);
+}
+
+// Runs one request of the person; what goes wrong is shown on top of the screen.
+async function act(path, body = "", after = null) {
+  say("");
+  try {
+    const answer = await api(path, body);
+    if (after) after(answer);
+  } catch (error) {
+    say(error.message, true);
+  }
+  await refresh();
+}
+
+function ask(text, yes) {
+  const box = $("ask");
+  box.querySelector("p").textContent = text;
+  box.querySelector("button").textContent = yes;
+  box.returnValue = "no";
+  box.showModal();
+  return new Promise(done => box.addEventListener("close", () => done(box.returnValue === "yes"), { once: true }));
+}
+for (const b of $("ask").querySelectorAll("button")) b.addEventListener("click", () => $("ask").close(b.value));
+
+// --- moving between screens
+
+function go(name, id = 0, from = null) {
+  place = { name, id, from };
+  drawn = "";
+  say("");
+  $("view").replaceChildren();
+  scrollTo(0, 0);
+  refresh();
+}
+
+const nameOf = node => (node.getAttribute("aria-label") || node.textContent) + node.id;
+function draw(...nodes) {
+  const old = $("view").contains(document.activeElement) ? nameOf(document.activeElement) : null;
+  $("view").replaceChildren(...nodes.filter(Boolean));
+  if (old) [...$("view").querySelectorAll("button, a, input")].find(n => nameOf(n) === old)?.focus({ preventScroll: true });
+}
+let pressed = false;            // a redraw between mouse down and mouse up would lose the click
+addEventListener("pointerdown", () => { pressed = true; });
+for (const end of ["pointerup", "pointercancel", "blur"]) addEventListener(end, () => setTimeout(() => { pressed = false; }));
+
+async function refresh() {
+  if (gone) return;
+  const here = place;
+  try {
+    state = await api("state");
+    let data = state;
+    if (here.name === "history") data = await api("batches");
+    if (here.name === "batch") data = await api("batch?id=" + here.id);
+    if (here.name === "sheet") data = await api("sheet?id=" + here.id);
+    if (here.name === "settings") data = drawn ? null : await api("settings");
+    if (here !== place) return;
+    $("practice").hidden = !state.practice;
+    for (const name of ["main", "history", "settings"]) $("nav-" + name).classList.toggle("here", name === here.name);
+    const text = data && JSON.stringify(here.name === "main" ? data : [data, state.practice, state.mode]);
+    if (data === null || text === drawn || pressed) return;
+    drawn = text;
+    SCREENS[here.name](data);
+  } catch (error) {
+    if (here !== place) return;
+    if (here.name === "sheet" && !(error instanceof TypeError)) return go("main");
+    say(error instanceof TypeError ? "The program is closed. Start it again from its icon." : error.message, true);
+  }
+}
+
+// --- main screen
+
+const SCREENS = {
+  main(s) {
+    draw(s.mode === "idle" ? idlePanel(s) : runPanel(s),
+      s.inbox.other.length > 0 && el("p", { class: "notice" }, "Not used, because only JPG and PNG photos can be read: " + s.inbox.other.join(", ")),
+      s.unsure.length > 0 && el("div", { class: "notice" },
+        el("span", {}, `${count(s.unsure.length, "sheet")} from an earlier batch must be looked up in the ERP.`),
+        button("Open", () => go("sheet", s.unsure[0].id), "small")),
+      ...(s.batch ? [batchTitle(s.batch, s.mode), ...sheetTables(s.batch)] : []));
+  },
+  history(data) {
+    const rows = data.batches.map(b => el("tr", {}, el("td", { class: "number" }, b.id), el("td", {}, when(b.started)),
+      ...["entered", "practised"].map(k => el("td", { class: "number" }, b.counts[k] || 0)),
+      el("td", { class: "number" }, TROUBLE.reduce((n, k) => n + (b.counts[k] || 0), 0)),
+      el("td", { class: "number" }, Object.values(b.counts).reduce((a, n) => a + n, 0)),
+      el("td", {}, { running: "Running", stopped: "Stopped", finished: "Finished" }[b.state]),
+      el("td", { class: "act" }, el("span", { class: "buttons" }, button("Open", () => go("batch", b.id), "small"), csvLink(b.id, "small")))));
+    draw(el("div", { class: "title" }, el("h2", {}, "History")),
+      rows.length ? table(["#Batch", "Started", "#Entered", "#Practised", "#Needs attention", "#All sheets", "State", ""], rows)
+        : el("p", {}, "No batches yet."));
+  },
+  batch(b) {
+    draw(el("div", { class: "title" }, el("div", {}, el("h2", {}, `Batch ${b.id}`), el("p", {}, `Started ${when(b.started)}. ${summary(b)}`)),
+      el("div", { class: "buttons" }, forReal(b), csvLink(b.id), button("Back", () => go("history")))), ...sheetTables(b));
+  },
+  sheet: sheetScreen,
+  settings: settingsScreen,
+};
+
+function idlePanel(s) {
+  const { ready, copying } = s.inbox, all = ready + s.waiting;
+  const lines = [];
+  if (s.waiting) lines.push(`${count(s.waiting, "sheet")} from an earlier batch ${s.waiting === 1 ? "waits" : "wait"} to be entered.`);
+  if (copying) lines.push(`${count(copying, "photo")} still being copied.`);
+  if (!all && !copying) lines.push("Drop photos of packing lists here, or put them in the Inbox folder.");
+  const add = button("Add photos", () => $("files").click(), all ? "" : "main big");
+  const folder = button("Open Inbox folder", () => act("open_inbox"));
+  return el("section", { class: "panel" },
+    el("div", { class: "grow" }, el("h2", {}, ready || !s.waiting ? (ready ? count(ready, "new photo") : "No new photos") : count(s.waiting, "sheet") + " waiting"),
+      lines.map(l => el("p", {}, l))),
+    el("div", { class: "buttons" }, all ? [folder, add, button("Start", () => act("start"), "main big")] : [folder, add]));
+}
+
+function runPanel(s) {
+  const sheets = s.batch ? s.batch.sheets : [];
+  const left = sheets.filter(x => ["waiting", "reading", "ready", "entering", "saving"].includes(x.state));
+  const now = left.find(x => ["entering", "saving"].includes(x.state)) || left.find(x => x.state === "ready") || left.find(x => x.state === "reading");
+  const done = sheets.length - left.length;
+  const paused = s.mode === "paused";
+  let line = "Closing the ERP.";
+  if (now) line = `Sheet ${now.pos}: ` + { reading: "reading the photo", ready: "opening the ERP", entering: `typing order ${now.order} into the ERP`,
+    saving: `saving order ${now.order}` }[now.state];
+  if (paused) line = left.length ? `${count(left.length, "sheet")} left.` : "";
+  const title = { paused: "Paused", pausing: "Pausing after this sheet", stopping: "Stopping after this sheet" }[s.mode] || "Entering";
+  const buttons = [
+    now && !paused && button("Skip this sheet", () => act("skip?id=" + now.id), "", { disabled: now.state === "saving" }),
+    s.mode !== "stopping" && button("Stop", () => act("stop")),
+    ["paused", "pausing"].includes(s.mode) ? button("Resume", () => act("resume"), "main big") : button("Pause", () => act("pause"), "", { disabled: s.mode !== "running" }),
+  ];
+  return el("section", { class: "panel" },
+    el("div", { class: "grow" }, el("h2", {}, `${title}: ${done} of ${sheets.length} done`),
+      s.stopped_by && el("p", { class: "bad" }, s.stopped_by), line && el("p", {}, line),
+      s.inbox.ready > 0 && el("p", {}, `${count(s.inbox.ready, "new photo")} for the next batch.`),
+      el("progress", { max: sheets.length || 1, value: done, "aria-label": "Sheets done" })),
+    el("div", { class: "buttons" }, buttons.filter(Boolean)));
+}
+
+function batchTitle(b, mode) {
+  const text = mode === "idle" && b.ended ? `${b.state === "finished" ? "Finished" : "Stopped"} ${when(b.ended)}. ${summary(b)}` : summary(b);
+  return el("div", { class: "title", style: "margin-top: 22px" }, el("div", {}, el("h2", {}, `Batch ${b.id}`), el("p", {}, text)),
+    el("div", { class: "buttons" }, forReal(b), mode === "idle" && csvLink(b.id)));
+}
+
+function forReal(b) {
+  return b.counts.practised && !state.practice ? button("Enter these for real", async () => {
+    if (await ask(`${count(b.counts.practised, "practised sheet")} will be typed again and saved in the ERP.`, "Enter for real")) {
+      await act("for_real?id=" + b.id);
+      go("main");
+    }
+  }) : null;
+}
+
+function summary(b) {
+  const c = b.counts, parts = [];
+  if (c.entered) parts.push(`${c.entered} entered`);
+  if (c.practised) parts.push(`${c.practised} practised, not saved`);
+  if (c.skipped) parts.push(`${c.skipped} skipped`);
+  if (c.retake) parts.push(count(c.retake, "needs a new photo", "need a new photo"));
+  if (c.unsure) parts.push(`${c.unsure} to look up in the ERP`);
+  const left = ["waiting", "reading", "ready", "entering", "saving"].reduce((n, k) => n + (c[k] || 0), 0);
+  if (left) parts.push(`${left} left`);
+  return parts.join(", ") + ".";
+}
+
+function sheetTables(b) {
+  const bad = b.sheets.filter(s => TROUBLE.includes(s.state)), rest = b.sheets.filter(s => !TROUBLE.includes(s.state));
+  const row = s => el("tr", { class: ["reading", "entering", "saving"].includes(s.state) ? "now" : "" },
+    el("td", { class: "number" }, s.pos), el("td", { class: "state is-" + s.state }, NAMES[s.state]), el("td", {}, s.order || s.name),
+    TROUBLE.includes(s.state) ? el("td", {}, s.reason + (s.more ? ` (and ${s.more} more)` : "")) : el("td", {}, s.style),
+    TROUBLE.includes(s.state) ? null : [el("td", { class: "number" }, s.pieces ?? ""), el("td", {}, s.erp_no)],
+    el("td", { class: "act" }, ["waiting", "ready"].includes(s.state)
+      ? button("Skip", () => act("skip?id=" + s.id), "small", { "aria-label": `Skip sheet ${s.pos}` })
+      : button("Open", () => go("sheet", s.id, place), "small", { "aria-label": `Open sheet ${s.pos}` })));
+  return [
+    bad.length > 0 && el("h3", {}, "Needs attention"),
+    bad.length > 0 && table(["#Sheet", "State", "Order", "Reason", ""], bad.map(row)),
+    rest.length > 0 && bad.length > 0 && el("h3", {}, "Other sheets"),
+    rest.length > 0 && table(["#Sheet", "State", "Order", "Style", "#Pieces", "ERP number", ""], rest.map(row)),
+  ].filter(Boolean);
+}
+
+function table(heads, rows, kind = "") {
+  return el("table", { class: kind }, el("thead", {}, el("tr", {}, heads.map(h => el("th", { class: h.startsWith("#") ? "number" : "", scope: "col" }, h.replace("#", ""))))),
+    el("tbody", {}, rows));
+}
+const csvLink = (id, kind = "") => el("a", { class: "button " + kind, href: "/api/csv?id=" + id, download: "" }, "Save as CSV");
+
+function when(text) {
+  const day = new Date(text.replace(" ", "T")), time = day.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  return day.toDateString() === new Date().toDateString() ? `today ${time}` : `${day.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })} ${time}`;
+}
+
+// --- one sheet
+
+function sheetScreen(s) {
+  const back = place.from || { name: "main" };
+  const leave = () => go(back.name, back.id, back.from);
+  const actions = [];
+  if (s.state === "unsure") actions.push(
+    button("It is in the ERP", () => act("in_erp?id=" + s.id, "", leave)),
+    button("It is not in the ERP", async () => {
+      if (await ask(`The sheet will be entered again at the next start. Is order ${s.order} really not in the ERP list?`, "It is not in the ERP")) act("not_in_erp?id=" + s.id, "", leave);
+    }));
+  if (["skipped", "retake"].includes(s.state)) actions.push(
+    button("Remove from list", () => act("remove?id=" + s.id, "", leave)),
+    button("Try again", () => act("retry?id=" + s.id, "", () => go("main"))),
+    button("Choose a new photo", () => pickNewPhoto(s.id), "main"));
+  actions.push(button("Back", leave));
+
+  const wrong = new Set(s.problems.map(p => p.row).filter(r => r !== null));
+  const paper = el("div", { class: "paper" });
+  const photo = el("div", { class: "photo", tabIndex: 0 }, paper);
+  const image = el("img", { alt: `Photo of sheet ${s.pos}`, src: `/api/page?id=${s.id}&v=${encodeURIComponent(s.name + s.straight)}`, onload() {
+    for (const row of wrong) if (s.boxes[row]) {
+      const [x, y, w, h] = s.boxes[row], mark = el("div", { class: "mark" });
+      mark.style.left = 100 * x / image.naturalWidth + "%";
+      mark.style.top = 100 * y / image.naturalHeight + "%";
+      mark.style.width = 100 * w / image.naturalWidth + "%";
+      mark.style.height = 100 * h / image.naturalHeight + "%";
+      paper.append(mark);
+      if (row === Math.min(...wrong)) photo.scrollTop = Math.max(0, mark.offsetTop - photo.clientHeight / 2);
+    }
+  } });
+  paper.append(image);
+  const larger = button("Larger photo", () => { larger.textContent = photo.classList.toggle("large") ? "Smaller photo" : "Larger photo"; }, "small");
+
+  const v = s.values, facts = v && [["Order", v.order], ["Style", v.style], ["Article", v.article], ["Colour", v.colour], ["Ship", v.ship], ["Page total", v.total ?? ""]];
+  draw(el("div", { class: "title" }, el("div", {}, el("h2", {}, `Sheet ${s.pos}: ${NAMES[s.state].toLowerCase().replace("erp", "ERP")}`),
+      el("p", {}, `Batch ${s.batch}, ${s.name}` + (s.erp_no ? `, ERP number ${s.erp_no}` : ""))), el("div", { class: "buttons" }, actions)),
+    el("div", { class: "sheet" },
+      el("div", {}, photo, el("div", { class: "under" }, el("span", {}, wrong.size && s.boxes.length ? "The wrong lines are marked in red." : ""), larger)),
+      el("div", {},
+        s.problems.length > 0 && el("ul", { class: "reasons" }, s.problems.map(p => el("li", {}, p.text))),
+        v ? el("dl", { class: "facts" }, facts.map(([name, value]) => [el("dt", {}, name), el("dd", {}, value === "" ? "-" : value)]))
+          : el("p", {}, "No values were read from this photo."),
+        v && table(["Cartons", "Size", "Cartons x pieces", "#Total", "#Gross kg", "#Net kg", ""], v.rows.map((r, i) =>
+          el("tr", { class: wrong.has(i) ? "wrong" : "" }, el("td", {}, r.cartons), el("td", {}, r.size), el("td", {}, r.count),
+            ...[r.total, r.gross, r.net].map(n => el("td", { class: "number" }, n)), el("td", {}, wrong.has(i) ? el("strong", {}, "Wrong") : ""))), "values"))));
+}
+
+let newPhotoFor = 0;
+function pickNewPhoto(id) {
+  newPhotoFor = id;
+  $("file").value = "";
+  $("file").click();
+}
+$("file").addEventListener("change", () => {
+  const file = $("file").files[0];
+  if (file) act(`new_photo?id=${newPhotoFor}&name=${encodeURIComponent(file.name)}`, file, () => go("main"));
+});
+
+// --- settings
+
+function settingsScreen(s) {
+  const field = (name, note, control, id = "") => el("div", { class: "field" }, el(id ? "label" : "div", id ? { htmlFor: id } : { class: "name" }, name, note && el("small", { style: "font-weight: 400" }, note)), control);
+  const text = (id, value, more = {}) => el("input", { id, type: "text", value, autocomplete: "off", spellcheck: false, ...more });
+  const choice = (name, value, options) => el("div", { role: "radiogroup" }, Object.entries(options).map(([key, label]) =>
+    el("label", { class: "choice" }, el("input", { type: "radio", name, value: key, checked: key === value }), label)));
+  const picked = name => document.querySelector(`input[name=${name}]:checked`)?.value;
+  const save = () => act("settings", JSON.stringify({
+    erp_url: $("erp_url").value, user: $("user").value, password: $("password").value, over_percent: $("over_percent").value,
+    login: picked("login"), browser: picked("browser"), ship: picked("ship"), practice: picked("practice") === "on",
+  }), () => { drawn = ""; say("Settings saved."); });
+  draw(el("div", { class: "title" }, el("h2", {}, "Settings")), el("section", { class: "form" },
+    field("ERP address", "Starts with http://", text("erp_url", s.erp_url), "erp_url"),
+    field("Login type", "", choice("login", s.login, { supplier: "Supplier", master: "Master" })),
+    field("User name", "", text("user", s.user), "user"),
+    field("Password", s.password_saved ? "A password is saved. Leave empty to keep it." : "No password is saved.",
+      text("password", "", { type: "password", autocomplete: "new-password", placeholder: s.password_saved ? "Saved" : "" }), "password"),
+    field("Browser", "", choice("browser", s.browser, { chrome: "Chrome", edge: "Edge" })),
+    field("Practice mode", "On: everything is typed, nothing is saved.", choice("practice", s.practice ? "on" : "off", { on: "On", off: "Off, save in the ERP" })),
+    field("Allowed difference from the ordered quantity, in percent", "", text("over_percent", s.over_percent, { type: "number", min: 0, max: 100 }), "over_percent"),
+    field("When the sheet does not say Sea or Air", "", choice("ship", s.ship, { ask: "Skip the sheet", sea: "Use Sea", air: "Use Air" })),
+    field("Inbox shortcut on the desktop", "Photos put in this folder become the next batch.", el("div", {}, button("Create shortcut", () => act("shortcut", "", () => say("The shortcut Inbox is on the desktop."))))),
+    el("div", { class: "buttons" }, button("Save settings", save, "main"), button("Cancel", () => go("main")))));
+}
+
+// --- header, photos dropped into the window, start
+
+$("nav-main").addEventListener("click", () => go("main"));
+$("nav-history").addEventListener("click", () => go("history"));
+$("nav-settings").addEventListener("click", () => go("settings"));
+$("nav-update").addEventListener("click", () => say("Updates are not set up yet."));
+$("nav-restart").addEventListener("click", async () => {
+  if (state && state.mode !== "idle" && !await ask("A batch is open. The sheets that are left will wait for the next start.", "Restart")) return;
+  try {
+    const { next } = await api("restart", "");
+    gone = true;
+    say("The program is starting again.");
+    for (let i = 0; i < 120; i++) {
+      await new Promise(done => setTimeout(done, 500));
+      const up = await fetch("/up?key=" + next).catch(() => null);
+      if (up && up.ok) return location.replace("/?key=" + next);
+    }
+    say("The program did not start again. Start it from its icon.", true);
+  } catch (error) {
+    say(error.message, true);
+  }
+});
+
+async function add(files) {
+  say("");
+  const failed = [];
+  let n = 0;
+  for (const file of files) {
+    say(`Adding photo ${++n} of ${files.length}.`);
+    try {
+      if (file.size > 40 * 1024 * 1024) throw new Error(`${file.name} is larger than 40 MB`);
+      await api("add?name=" + encodeURIComponent(file.name), file);
+    } catch (error) {
+      failed.push(error instanceof TypeError ? `${file.name} could not be added` : error.message);
+    }
+  }
+  say(failed.length ? failed.join(". ") : `${count(files.length, "photo")} added.`, failed.length > 0);
+  refresh();
+}
+$("files").addEventListener("change", async () => { await add([...$("files").files]); $("files").value = ""; });
+
+let hideDrop = 0;
+addEventListener("dragover", event => {
+  event.preventDefault();
+  clearTimeout(hideDrop);
+  hideDrop = setTimeout(() => { $("drop").hidden = true; }, 250);
+  $("drop").hidden = !event.dataTransfer.types.includes("Files");
+});
+addEventListener("drop", event => {
+  event.preventDefault();
+  $("drop").hidden = true;
+  if (event.dataTransfer.files.length) {
+    if (place.name !== "main") go("main");
+    add([...event.dataTransfer.files]);
+  }
+});
+
+new EventSource("/api/alive");      // tells the program that a window is open
+(async function poll() {
+  await refresh();
+  setTimeout(poll, state && state.mode !== "idle" ? 1000 : 2000);
+})();
