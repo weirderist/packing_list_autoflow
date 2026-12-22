@@ -35,7 +35,7 @@ class PracticeErp(ThreadingHTTPServer):
     """`mode` changes how it misbehaves: "", "silent_save" (no message), "refuse_save", "lost_save" (says saved, keeps nothing),
     "late_list" (the list stays empty for a second), "embed" (an entry opens in a frame
     that covers the list, as in the real one). Several can be combined: "embed lost_save".
-    "spoil": the page sends other numbers than it shows."""
+    "bad_line": the list page fails five times before it opens. "spoil": the page sends other numbers than it shows."""
     daemon_threads = True
 
     def __init__(self, port: int = 0, password: str = "demo", mode: str = "", delay_ms: int = 150):
@@ -45,6 +45,7 @@ class PracticeErp(ThreadingHTTPServer):
         self.saved: list[dict] = []
         self.save_requests = 0
         self.login_tries = 0
+        self.failures = 5
 
     @property
     def address(self) -> str:
@@ -96,6 +97,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/DefaultPage/DefaultPage":
             return self.page("home.html")
         if path == "/JobPackingListMain/JobPackingListMainIndex":
+            if "bad_line" in self.server.mode and self.server.failures:
+                self.server.failures -= 1
+                return self.connection.close()
             return self.page("list.html")
         if path == "/JobPackingListAdd/JobPackingListAddIndex":
             return self.page("add.html")

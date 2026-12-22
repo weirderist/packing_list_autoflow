@@ -66,7 +66,7 @@ def _number(text: str) -> Decimal | None:
 
 
 class Session:
-    def __init__(self, settings: ErpSettings, practice: bool = True, headless: bool = False, patience: float = 20):
+    def __init__(self, settings: ErpSettings, practice: bool = True, headless: bool = False, patience: float = 30):
         self.s, self.practice, self.headless, self.patience = settings, practice, headless, patience
         parts = urlsplit(settings.address if "//" in settings.address else "http://" + settings.address)
         if parts.scheme not in ("http", "https") or not parts.netloc:
@@ -212,12 +212,20 @@ class Session:
 
     # --- login and the list ---------------------------------------------------------------------------------------
     def _open(self, url: str) -> None:
+        """Tries for a while. A weak connection, or a page that is still moving on from the login, makes the first try fail."""
         self.frame = self.page.main_frame
         self.page.unroute(CHANGES)                 # a gate switches off the browser's cache, so it is there only while an entry is open
-        try:
-            self.page.goto(url, wait_until="domcontentloaded")
-        except BrowserError as e:
-            raise StopBatch("The ERP cannot be reached. Check the internet connection and the ERP address in Settings") from e
+        end = time.monotonic() + 3 * self.patience
+        while True:
+            try:
+                self.page.goto(url, wait_until="domcontentloaded", timeout=2000 * self.patience)
+                return
+            except BrowserError as e:
+                if self.page.is_closed():
+                    raise
+                if time.monotonic() > end:
+                    raise StopBatch("The ERP cannot be reached. Check the internet connection and the ERP address in Settings") from e
+            self.page.wait_for_timeout(1000)
 
     def _password_box(self):
         return self.page.locator("input[type=password]:visible").first

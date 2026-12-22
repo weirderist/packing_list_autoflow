@@ -131,6 +131,13 @@ def test_unreachable_erp_stops_the_batch(settings):
         run(replace(settings, address="http://127.0.0.1:9/"), sheet())
 
 
+def test_a_bad_line_is_tried_again(erp, settings):
+    """The first tour on a weak connection gave up after one failed try."""
+    erp.mode = "embed bad_line"
+    assert run(settings, sheet()).state == "entered"
+    assert erp.failures == 0 and erp.save_requests == 1
+
+
 def test_a_sheet_with_a_problem_never_reaches_the_erp(erp, settings):
     bad = sheet(); bad.rows[0].pieces = 21
     assert run(settings, bad).state == "skipped" and erp.login_tries == 0

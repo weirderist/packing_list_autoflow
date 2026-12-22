@@ -144,12 +144,16 @@ def tour(rec: Recorder, page: Page, address: str, look: list[str], sheet: Sheet 
     """The clicking, with the same code that later enters real sheets. Nothing is saved."""
     session = Session(ErpSettings(address, "supplier", "", "", difference_percent=100), practice=True)
     session.page, session.frame, session.messages = page, page.main_frame, rec.messages
-    page.set_default_timeout(20_000)
+    page.set_default_timeout(30_000)
     end = time.monotonic() + 600
     while "login" in page.url.lower() or page.locator("input[type=password]:visible").count():
         if time.monotonic() > end:
             return print("Nobody signed in within 10 minutes. Start again when you are ready.")
         page.wait_for_timeout(500)
+    try:
+        page.wait_for_load_state("load")           # the ERP is still moving on from the login
+    except BrowserError:
+        pass                                       # a slow page; the steps below try again by themselves
     print("Signed in. The program clicks by itself now. Please do not touch that window.")
     for order in look:
         _step(rec, page, f"Looking at the entry of order {order}", lambda: _look(rec, session, order))
@@ -162,7 +166,7 @@ def _step(rec: Recorder, page: Page, title: str, work: Callable[[], None]) -> No
     try:
         work()
     except (StopBatch, SkipSheet, BrowserError) as e:
-        rec.note(f"FAILED   {title}: {e}")
+        rec.note(f"FAILED   {title}: {e} {e.__cause__ or ''}")
         rec.picture(page, f"Stopped here: {str(e).splitlines()[0]}")
 
 
