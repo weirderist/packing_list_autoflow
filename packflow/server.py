@@ -25,8 +25,9 @@ from urllib.parse import parse_qs, urlsplit
 from . import __version__, checks, correct, inbox, paths, settings, update
 from .engine import Engine, load_parts
 from .inbox import Refused
+from .known import sure_pieces
 from .phones import Phones, Stuck
-from .store import Store, to_sheet
+from .store import OPEN, Store, to_sheet
 
 log = logging.getLogger("packflow")
 UI = Path(__file__).parent / "ui"
@@ -35,10 +36,12 @@ TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
          ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
 LARGEST_PHOTO = 40 * 1024 * 1024
 LISTED = 200                  # sheets that need attention, on the first page
+SHORT = 10                    # sheets there that need nothing
 KEY_LIFE = 120                 # seconds a one-time link can be used
 QUIET = 60                     # seconds without a window before the program ends
 STATE_NAMES = {"waiting": "Waiting", "reading": "Reading", "ready": "Ready", "entering": "Being typed", "saving": "Being saved", "entered": "Entered",
-               "practised": "Practised, not saved", "skipped": "Skipped", "retake": "New photo needed", "unsure": "Look in the ERP"}
+               "looking": "Looked up in the ERP", "practised": "Practised, not saved", "already": "Already entered", "no_order": "Order not found",
+               "skipped": "To correct", "retake": "New photo needed", "unsure": "Look in the ERP"}
 
 
 class App:
@@ -96,7 +99,9 @@ class App:
                     "inbox": {"photos": len(ready) + copying, "other": other[:20]},
                     "queue": [b for b in reversed(batches) if b["state"] in ("arriving", "queued", "running", "held")],
                     "batch": self.batch(shown) if shown else None,
-                    "attention": [_short(s) for s in reversed(self.store.in_state("skipped", "retake", "unsure")[-LISTED:])]}
+                    "wanted": None if engine.wanted is None else sorted(engine.wanted), "tally": self.store.tally(),
+                    "attention": sorted((_short(s) for k in ("unsure", "retake", "skipped") for s in self.store.listed(k, LISTED)), key=lambda s: (-s["batch"], s["pos"])),
+                    "no_order": [_short(s) for s in self.store.listed("no_order", LISTED)], "already": [_short(s) for s in self.store.listed("already", SHORT)]}
 
     def batch(self, number: int) -> dict:
         found = self.store.batch(number)
@@ -107,7 +112,7 @@ class App:
     def sheet(self, number: int) -> dict:
         record = self._record(number)
         out = _short(record) | {"problems": record["problems"], "boxes": record["boxes"], "straight": bool(record["page"]), "values": None,
-                                "form": correct.as_form(record) if record["state"] in ("skipped", "retake") else None, "changed": record["updated"],
+                                "form": correct.as_form(record) if record["state"] in OPEN else None, "changed": record["updated"],
                                 "by_hand": bool(record["by_hand"])}
         if record["sheet"]:
             sheet = to_sheet(record)
@@ -162,7 +167,7 @@ class App:
 
     def new_photo(self, number: int, name: str, data: bytes) -> None:
         record = self._record(number)
-        if record["state"] not in ("skipped", "retake"):
+        if record["state"] not in OPEN:
             raise Refused("Only a skipped sheet can get a new photo")
         self.engine.retry(number, inbox.keep(paths.batch(record["batch"]), name, data))
 
@@ -192,9 +197,11 @@ class App:
 
 
 def _short(record: dict) -> dict:
-    values = record["sheet"] or {}
+    values, pieces = record["sheet"] or {}, None
+    if values and (total := sum(r["total"] for r in values["rows"])) in sure_pieces(to_sheet(record)):       # a number that is not clear must not look like one
+        pieces = total
     return {k: record[k] for k in ("id", "batch", "pos", "name", "state", "erp_no")} | {
-        "order": record["order_no"], "style": values.get("style", ""), "pieces": sum(r["total"] for r in values.get("rows", [])) or None,
+        "order": record["order_no"], "style": values.get("style", ""), "pieces": pieces or None,
         "reason": record["problems"][0]["text"] if record["problems"] else "", "more": max(len(record["problems"]) - 1, 0),
         "only_ship": [p["code"] for p in record["problems"]] == ["ship"] and record["state"] == "skipped"}
 
@@ -275,6 +282,7 @@ class Handler(BaseHTTPRequestHandler):
             case "/api/batches": return {"batches": app.store.batches()}
             case "/api/batch": return app.batch(number)
             case "/api/sheet": return app.sheet(number)
+            case "/api/list": return {"sheets": [_short(s) for s in app.store.listed(ask.get("state", ""), 500)]}
             case "/api/settings": return settings.load().public()
             case "/api/photo" | "/api/page":
                 file = app.picture(number, page=path == "/api/page")
@@ -287,12 +295,13 @@ class Handler(BaseHTTPRequestHandler):
     def _post(self, app: App, path: str, ask: dict, body: bytes):
         engine, number = app.engine, int(ask.get("id", 0))
         match path:
-            case "/api/start": engine.start()
+            case "/api/start": engine.start_batch(number) if "id" in ask else engine.start()
             case "/api/pause": engine.pause()
             case "/api/resume": engine.resume()
             case "/api/stop": engine.stop()
             case "/api/skip": engine.skip(number)
             case "/api/retry": engine.retry(number)
+            case "/api/look_again": engine.look_again()
             case "/api/check": return app.judge(number, json.loads(body))
             case "/api/correct": return engine.correct(number, json.loads(body))
             case "/api/pause_batch": engine.hold(number)

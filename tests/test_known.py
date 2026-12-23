@@ -1,0 +1,49 @@
+"""What the ERP already has, compared with a sheet. Made-up numbers."""
+import copy
+
+import pytest
+
+from packflow.known import Entry, compare, not_found, sure_number, sure_pieces
+from packflow.sheet import Row, Sheet
+
+STYLE = "T10S54-ABC-ROSE-551"
+
+
+def sheet(**change) -> Sheet:
+    rows = [Row(1, 10, "36/38", 10, 40, 400, 9400, 8400), Row(11, 17, "40/42", 7, 40, 280, 9400, 8400)]
+    return copy.replace(Sheet(STYLE, "123456700", "100200", "BLUE", "SEA", 680, rows), **change)
+
+
+def test_the_office_takes_a_few_pieces_out_and_it_is_still_the_same_packing_list():
+    own, text = compare(sheet(), [Entry("PK-5", STYLE, 669)])
+    assert own and text == "Order 123456700 is already in the ERP: PK-5, 669 pieces. This sheet has 680"
+    assert compare(sheet(), [Entry("PK-5", STYLE, 680)]) == (True, "Order 123456700 is already in the ERP: PK-5, 680 pieces")
+    assert compare(sheet(), [Entry("PK-4", STYLE, 300), Entry("PK-5", STYLE, 675)])[1].startswith("Order 123456700 is already in the ERP: PK-5")
+
+
+def test_quite_another_quantity_or_style_is_shown_to_a_person():
+    own, text = compare(sheet(), [Entry("PK-5", STYLE, 320)])
+    assert not own and "PK-5, 320 pieces), but this sheet has 680 pieces" in text and "second packing list" in text
+    own, text = compare(sheet(), [Entry("PK-5", "Z99X11-QQQ-LILY-90", 680)])
+    assert not own and "Compare the order number with the paper" in text
+    assert compare(sheet(doubts=["style"]), [Entry("PK-5", "Z99X11-QQQ-LILY-90", 680)])[0]            # an unclear style proves nothing
+
+
+def test_only_clear_numbers_are_compared():
+    unclear = sheet(total=690, doubts=["page total"])
+    assert sure_pieces(unclear) == {680}
+    unclear.rows[0].doubts = ["pieces"]
+    assert sure_pieces(unclear) == set() and compare(unclear, [Entry("PK-5", STYLE, 320)])[0]
+    assert sure_number(sheet()) and not sure_number(sheet(doubts=["order number"])) and not sure_number(sheet(order="1234567"))
+
+
+def test_an_unknown_order_gets_a_hint_but_is_never_put_right():
+    orders = {"123456790": ["ABC-" + STYLE], "999999999": ["ABC-" + STYLE], "123456701": ["Z99X11-QQQ-LILY-90"]}
+    assert "Order 123456790 has this style: is that the number on the paper?" in not_found(sheet(), orders)
+    assert "has this style" not in not_found(sheet(), {}) and "looks again at every start" in not_found(sheet(), {})
+    assert "has this style" not in not_found(sheet(), orders | {"123456780": [STYLE]})                 # two could be meant
+
+
+@pytest.mark.parametrize("order", ["", "12345", "1234567890"])
+def test_a_strange_number_never_breaks_it(order):
+    assert not_found(sheet(order=order), {"123456790": [STYLE]})

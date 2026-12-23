@@ -1,0 +1,68 @@
+"""What the ERP knows before anything is typed: its orders, and the packing lists that are already in it. No browser here."""
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+
+from .sheet import Sheet, same_style
+
+PIECES = ("pieces", "number of cartons", "carton numbers", "line total", "line")       # doubts about a line that make its pieces unsure
+
+
+@dataclass(frozen=True)
+class Entry:
+    """A packing list in the ERP."""
+    no: str
+    style: str
+    pieces: int
+
+    def __str__(self) -> str:
+        return f"{self.no}, {self.pieces} pieces"
+
+
+@dataclass
+class Known:
+    orders: dict[str, list[str]] = field(default_factory=dict)           # order number -> styles
+    entries: dict[str, list[Entry]] = field(default_factory=dict)        # order number -> packing lists
+
+
+def sure_number(sheet: Sheet) -> bool:
+    return bool(re.fullmatch(r"\d{9}", sheet.order, re.ASCII)) and "order number" not in sheet.doubts
+
+
+def sure_pieces(sheet: Sheet) -> set[int]:
+    """The page total and the sum of the lines, each only when it is clear."""
+    out = {sheet.total} if sheet.total and "page total" not in sheet.doubts else set()
+    if sheet.rows and not any(d in PIECES for r in sheet.rows for d in r.doubts) and not {"carton lines", "corrections"} & set(sheet.doubts):
+        out.add(sum(r.total for r in sheet.rows))
+    return out
+
+
+def compare(sheet: Sheet, entries: Iterable[Entry]) -> tuple[bool, str]:
+    """Is one of these entries of the order the sheet itself? And what to tell the person. The office often takes a few pieces out before it types a
+    sheet. Quite another number of pieces may be a second packing list, and another style a wrong order number: these a person must see."""
+    entries, mine = list(entries), sure_pieces(sheet)
+    fits = [e for e in entries if not e.style or "style" in sheet.doubts or same_style(sheet.style, e.style)]
+    if not fits:
+        return False, f"Order {sheet.order} is already in the ERP ({entries[0].no}), but with the style {entries[0].style}. Compare the order number with the paper"
+    own = [e for e in fits if not mine or any(abs(e.pieces - n) <= max(3, n // 10) for n in mine)]
+    if not own:
+        return False, (f"Order {sheet.order} is already in the ERP ({fits[0]}), but this sheet has {_all(mine)} pieces. "
+                       "If it is a second packing list, enter it by hand")
+    best = min(own, key=lambda e: min((abs(e.pieces - n) for n in mine), default=0))
+    also = f". This sheet has {_all(mine)}" if mine and best.pieces not in mine else ""
+    return True, f"Order {sheet.order} is already in the ERP: {best}{also}"
+
+
+def _all(numbers: set[int]) -> str:
+    return " or ".join(map(str, sorted(numbers)))
+
+
+def not_found(sheet: Sheet, orders: Mapping[str, list[str]]) -> str:
+    """The number is never put right by itself, but an order that differs by one or two digits and has the same style is worth a hint."""
+    near = [no for no, styles in orders.items() if 0 < sum(a != b for a, b in zip(no, sheet.order, strict=False)) <= 2 and len(no) == len(sheet.order)
+            and any(same_style(sheet.style, s) for s in styles)]
+    hint = f" Order {near[0]} has this style: is that the number on the paper?" if len(near) == 1 else ""
+    return (f"Order {sheet.order} is not in the ERP.{hint} If the number is right, the order has not been made in the ERP yet. "
+            "The program looks again at every start and enters the sheet as soon as the order is there.")

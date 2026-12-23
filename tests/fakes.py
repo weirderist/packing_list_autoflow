@@ -4,6 +4,7 @@ import time
 from types import SimpleNamespace
 
 from packflow import engine
+from packflow.known import Entry, Known, compare
 from packflow.reader import ReaderError
 from packflow.sheet import Row, Sheet
 
@@ -30,6 +31,10 @@ class World:
         self.loaded = 0
         self.typed = []                 # every sheet that reached the ERP, with what the person had confirmed
         self.asks = ()                  # what the ERP part finds unusual
+        self.known = None               # the ERP's orders and entries; None: this ERP has no lists
+        self.copied = 0                 # how often the lists were copied
+        self.colours = 1                # of every order
+        self.looked_up = []
 
     def hold(self, place, order):
         self.gates[place, order] = threading.Event()
@@ -40,7 +45,7 @@ class World:
         if (place, order) in self.gates:
             assert self.gates[place, order].wait(10)
 
-    def read_photo(self, path):
+    def read_photo(self, path, orders=None):
         order, _, what = path.read_bytes()[len(HEAD):].decode().partition(" ")
         self._at("read", order)
         if self.no_reader:
@@ -52,6 +57,8 @@ class World:
         sheet = good(order)
         if what == "wrong":
             sheet.rows[1].net = 7400
+        if what == "unclear":
+            sheet.rows[1].doubts = ["net weight", "gross weight"]
         if what == "noship":
             sheet.ship = ""
         return SimpleNamespace(sheet=sheet, retake=None, page=path, row_boxes=[(10, 20, 300, 40), (10, 70, 300, 40)])
@@ -68,6 +75,19 @@ class World:
 
             def __exit__(self, *exc):
                 assert threading.get_ident() == world.sessions[-1]
+
+            def known(self):
+                world.copied += 1
+                if world.known == "broken":
+                    raise RuntimeError("the list did not load")
+                return world.known
+
+            def look_up(self, sheet, known=None):
+                world.looked_up.append(sheet.order)
+                if world.colours > 1:
+                    return None
+                own, text = compare(sheet, world.known.entries[sheet.order])
+                return SimpleNamespace(state="already" if own else "skipped", reason=text)
 
             def enter(self, sheet, saving=None, confirmed=(), known=None):
                 world._at("type", sheet.order)
@@ -91,12 +111,17 @@ class World:
         return Session()
 
     def parts(self):
-        return engine.Parts(self.read_photo, self.session, StopBatch, self.load_models)
+        return engine.Parts(self.read_photo, self.session, StopBatch, self.load_models, lists_orders=self.known is not None)
 
     def load_models(self):
         if self.no_reader:
             raise ReaderError(self.no_reader)
         self.loaded += 1
+
+
+def lists(orders: str, **entries) -> Known:
+    """lists("100000001 100000002", x100000001=90): two orders, and one of them is entered with 90 pieces."""
+    return Known({n: ["T10-ABC-DEMO-100"] for n in orders.split()}, {k[1:]: [Entry("PK-77", "T10-ABC-DEMO-100", n)] for k, n in entries.items()})
 
 
 def until(test, seconds=8):

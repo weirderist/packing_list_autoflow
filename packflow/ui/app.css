@@ -12,7 +12,7 @@ nav { display: flex; }
 nav button { border-color: transparent; background: none; padding: 6px 14px; border-radius: 0; border-bottom: 3px solid transparent; }
 nav button.here { border-bottom-color: var(--accent); font-weight: 600; }
 .strip { background: var(--warn-back); border-bottom: 1px solid #d8bd62; padding: 7px 24px; font-weight: 600; }
-#message { padding: 9px 24px; background: #fff; border-bottom: 1px solid var(--line); border-left: 6px solid var(--accent); }
+#message { position: sticky; top: 0; z-index: 2; padding: 9px 24px; background: #fff; border-bottom: 1px solid var(--line); border-left: 6px solid var(--accent); }
 #message.bad { border-left-color: var(--bad); color: var(--bad); font-weight: 600; }
 main { padding: 20px 24px 32px; max-width: 1400px; margin: 0 auto; }
 
@@ -45,8 +45,9 @@ td.number, th.number { text-align: right; font-variant-numeric: tabular-nums; wh
 td.act { text-align: right; white-space: nowrap; }
 td.act .buttons { justify-content: flex-end; flex-wrap: nowrap; }
 td.state { white-space: nowrap; font-weight: 600; }
-.is-entered { color: var(--good); }
-.is-skipped, .is-retake, .is-unsure { color: var(--bad); }
+td.order { min-width: 125px; }
+.is-entered, .is-already { color: var(--good); }
+.is-skipped, .is-retake, .is-unsure, .is-no_order { color: var(--bad); }
 .is-waiting { color: var(--soft); font-weight: 400 !important; }
 tr.now td { background: #e8f0f8; }
 .title { display: flex; justify-content: space-between; align-items: end; gap: 20px; margin-bottom: 14px; }
@@ -70,6 +71,8 @@ tr.wrong td:first-child { box-shadow: inset 6px 0 var(--bad); }
 th.number:first-child { width: 84px; }
 
 .sheet.correct { grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); }
+.sheet.correct > :first-child { position: sticky; top: 54px; }          /* the paper stays beside the line that is typed */
+.mark.here { border-color: var(--accent); }
 .reasons .told { color: var(--soft); font-weight: 400; }
 .reasons .done { color: var(--soft); }
 .reasons .good { color: var(--good); }
@@ -90,8 +93,17 @@ th.number:first-child { width: 84px; }
 td.act button + button { margin-left: 8px; }
 .top { display: flex; align-items: center; margin-bottom: 12px; font-weight: 600; color: var(--bad); }
 .top .tick { color: var(--ink); }
-.finish { position: sticky; bottom: 0; background: var(--back); padding: 12px 0; display: flex; justify-content: space-between; align-items: center; gap: 16px; border-top: 1px solid var(--line); }
+.finish { position: sticky; bottom: 0; z-index: 1; background: var(--back); padding: 12px 0; display: flex; justify-content: space-between; align-items: center; gap: 16px; border-top: 1px solid var(--line); }
 .sums { font-weight: 600; }
+
+.status { background: #fff; border: 1px solid var(--line); padding: 14px 24px 18px; margin-top: 14px; }
+.status h3 { margin: 0; }
+.counts { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 10px; }
+.count { flex: 1 1 130px; text-align: left; padding: 8px 14px; border: 1px solid var(--line); border-radius: 3px; background: #fff; }
+.count b { display: block; font-size: 28px; line-height: 1.2; }
+.count.done b { color: var(--good); }
+.count.open b { color: var(--bad); }
+.count.none { color: var(--soft); background: none; }
 
 .quiet { color: var(--soft); margin-top: 12px; }
 .notice + .panel, .quiet + .panel { margin-top: 14px; }

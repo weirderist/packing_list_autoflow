@@ -4,10 +4,10 @@ import time
 
 import pytest
 
-from packflow import engine, inbox, paths, settings
+from packflow import correct, engine, inbox, paths, settings
 from packflow.inbox import Refused
 from packflow.store import Store
-from tests.fakes import HEAD, World, until
+from tests.fakes import HEAD, World, lists, until
 
 A, B, C, D = "100000001", "100000002", "100000003", "100000004"
 
@@ -179,12 +179,136 @@ def test_same_photo_and_same_order_are_reported(run):
     r = run()
     r.go(A, A, A + " ")
     r.wait()
-    assert r.world.saved == [A] and r.states() == ["entered", "skipped", "skipped"]
+    assert r.world.saved == [A] and r.states() == ["entered", "already", "already"]
     texts = [s["problems"][0]["text"] for s in r.store.sheets(1)[1:]]
     assert texts[0].startswith("The same photo") and texts[1] == f"Order {A} was already entered in batch 1, sheet 1"
     r.go(A)
     r.wait()
-    assert r.world.saved == [A] and r.states(2) == ["skipped"]
+    assert r.world.saved == [A] and r.states(2) == ["already"]
+
+
+def test_an_entered_order_is_set_aside_even_when_the_sheet_is_not_clear(run):
+    """Nobody must correct a sheet that is in the ERP already. The office took one piece out of it."""
+    r = run()
+    r.world.known = lists(f"{A} {B} {C}", x100000001=89, x100000002=20)
+    r.go(A + " unclear", B + " unclear", C + " unclear")
+    r.wait()
+    assert r.states() == ["already", "skipped", "skipped"] and r.world.looked_up == [A, B] and r.world.saved == [] and r.world.copied == 1
+    texts = [s["problems"][0]["text"] for s in r.store.sheets(1)]
+    assert texts[0] == f"Order {A} is already in the ERP: PK-77, 89 pieces. This sheet has 90"
+    assert "second packing list" in texts[1] and "could not be read clearly" in texts[2]
+    assert len(r.store.sheets(1)[1]["problems"]) == 2                    # what was not clear is still told
+
+
+def test_an_order_with_several_colours_is_left_to_the_person(run):
+    r = run()
+    r.world.known, r.world.colours = lists(A, x100000001=90), 2
+    r.go(A + " unclear")
+    r.wait()
+    assert r.states() == ["skipped"] and r.world.looked_up == [A]
+
+
+def test_an_order_that_is_made_later_is_entered_by_itself(run):
+    r = run()
+    r.world.known = lists(B)
+    r.go(A, B)
+    r.wait()
+    assert r.states() == ["no_order", "entered"] and r.world.saved == [B] and r.world.typed[0][0].order == B       # no time was lost in the ERP
+    assert "not in the ERP" in r.store.sheets(1)[0]["problems"][0]["text"]
+    r.engine.retry(r.store.sheets(1)[0]["id"])                           # the person lets the program look again: a fresh list, still not there
+    r.wait()
+    assert r.states(1) == ["no_order", "entered"] and r.world.copied == 2
+    r.world.known = lists(f"{A} {B} {C}")
+    r.engine._known_from = r.engine._known_from[0], time.monotonic() - engine.RECENT - 1
+    r.go(C)                                                              # the next batch copies the lists, and A goes with it
+    until(lambda: sorted(r.world.saved) == [A, B, C])
+    r.wait()
+    assert r.states(1) == ["entered", "entered"]
+
+
+def test_looking_again_keeps_what_a_person_has_corrected(run):
+    r = run()
+    r.world.known = lists(D)
+    r.go(A + " wrong", B, C)
+    r.wait()
+    assert r.states() == ["no_order"] * 3
+    first = r.store.sheets(1)[0]
+    form = correct.as_form(first)
+    form["rows"][1]["net"] = "8"
+    assert r.engine.correct(first["id"], form)["ok"]
+    r.wait()
+    assert r.states() == ["no_order"] * 3 and r.store.sheets(1)[0]["by_hand"]
+    r.world.known = lists(f"{A} {C} {D}")
+    r.engine.look_again()
+    until(lambda: r.states() == ["entered", "no_order", "entered"])
+    r.wait()
+    assert sorted(r.world.saved) == [A, C]
+
+
+def test_without_the_lists_everything_goes_on_as_before(run):
+    r = run()
+    r.world.known = "broken"
+    r.go(A, B + " unclear")
+    r.wait()
+    assert r.states() == ["entered", "skipped"] and r.world.saved == [A]
+
+
+def test_an_unclear_save_is_settled_by_the_list(run):
+    r = run()
+    r.world.known = lists("100000777 100000888 " + A)
+    r.go("100000777")
+    r.wait()
+    assert r.states(1) == ["unsure"]
+    r.world.known = lists("100000777 " + A, x100000777=90)
+    r.engine._known_from = None, 0.0
+    r.go(A)
+    r.wait()
+    done = r.store.sheets(1)[0]
+    assert (done["state"], done["erp_no"], done["problems"]) == ("entered", "PK-77", []) and r.world.saved == [A]
+
+
+def test_another_quantity_in_the_list_does_not_settle_an_unclear_save(run):
+    r = run()
+    r.world.known = lists("100000777 " + A)
+    r.go("100000777")
+    r.wait()
+    r.world.known = lists("100000777 " + A, x100000777=80)
+    r.engine._known_from = None, 0.0
+    r.go(A)
+    r.wait()
+    assert r.states(1) == ["unsure"]
+
+
+def test_a_second_unclear_photo_of_the_same_paper_is_dropped_when_the_first_is_entered(run):
+    r = run()
+    r.go(A + " unclear", B, A)
+    r.wait()
+    assert r.states() == ["already", "entered", "entered"] and r.world.saved == [B, A]
+    assert r.store.sheets(1)[0]["problems"][0]["text"] == f"Order {A} was already entered in batch 1, sheet 3"
+    r.go(B + " unclear")                                                 # and one that comes later
+    r.wait()
+    assert r.states(2) == ["already"]
+
+
+def test_one_batch_is_started_and_the_others_wait(run):
+    r = run()
+    for text in (A, B, C):
+        r.photos(text)
+        r.engine.collect(now=True)
+    gate = r.world.hold("type", B)
+    r.engine.start_batch(2)
+    r.at("type", B)
+    with pytest.raises(Refused, match="not waiting"):
+        r.engine.start_batch(2)
+    r.engine.start_batch(3)                                              # joins while another one runs
+    with pytest.raises(Refused, match="in the queue"):
+        r.engine.start_batch(3)
+    gate.set()
+    r.wait()
+    assert r.world.saved == [B, C] and r.store.batch_state(1) == "queued"
+    r.engine.start_batch(1)
+    r.wait()
+    assert r.world.saved == [B, C, A]
 
 
 def test_practised_sheets_can_be_entered_for_real(run):

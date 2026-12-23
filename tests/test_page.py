@@ -7,7 +7,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from packflow import inbox, phones, server
 from test_relay_client import FakeRelay, picture, put
-from tests.fakes import HEAD, World, until
+from tests.fakes import HEAD, World, lists, until
 
 A, B = "100000001", "100000002"
 
@@ -66,7 +66,7 @@ def test_practised_sheets_for_real_and_a_new_photo(page):
     page.set_input_files("#files", [photo(page, "a.jpg", A), photo(page, "b.jpg", B + " blurred")])
     page.get_by_role("button", name="Start", exact=True).click()
     expect(page.get_by_text("Practised, not saved", exact=True)).to_be_visible()
-    expect(page.get_by_text("New photo needed")).to_be_visible()
+    expect(page.get_by_role("cell", name="New photo needed")).to_be_visible()
     expect(page.get_by_role("button", name="Enter these for real")).to_have_count(0)
     assert page.world.practised == [A] and page.world.saved == []
 
@@ -207,7 +207,7 @@ def test_a_sheet_that_does_not_say_sea_or_air_asks_with_two_buttons(page):
     page.set_input_files("#files", [photo(page, "a.jpg", A + " noship"), photo(page, "b.jpg", B + " wrong")])
     page.get_by_role("button", name="Start", exact=True).click()
     expect(page.get_by_text("The sheet does not say Sea or Air")).to_be_visible()
-    expect(page.get_by_text("Skipped", exact=True)).to_have_count(2)
+    expect(page.get_by_role("cell", name="To correct", exact=True)).to_have_count(2)
     until(lambda: page.evaluate("fetch('/api/state').then(r => r.json())")["mode"] == "idle")
     expect(page.get_by_role("button", name="Sea, sheet 2")).to_have_count(0)          # it has another problem
     page.get_by_role("button", name="Air, sheet 1 of batch 1").click()
@@ -231,3 +231,72 @@ def test_close_asks_during_a_batch_and_then_closes_the_window(page):
     expect(page.get_by_text("The program is closed. You can close this window.")).to_be_visible(timeout=20000)
     expect(page).to_have_title("closed")
     expect(page.get_by_role("button", name="Restart", exact=True)).to_be_disabled()
+
+
+def test_the_status_shows_what_is_done_and_what_needs_a_person(page):
+    page.world.known = lists(f"{A} {B} 100000004", x100000001=89)
+    login(page, practice=False)
+    expect(page.get_by_role("heading", name="Status")).to_have_count(0)                  # nothing to tell yet
+    page.set_input_files("#files", [photo(page, n, t) for n, t in (("a.jpg", A + " unclear"), ("b.jpg", B), ("c.jpg", "100000003"), ("d.jpg", "100000004 unclear"))])
+    page.get_by_role("button", name="Start", exact=True).click()
+    status = page.get_by_role("region", name="Status")
+    expect(status).to_contain_text("All sheets are processed. 2 need a person.")
+    for name in ("1 Entered today", "1 Already entered", "1 Order not found", "1 To correct"):
+        expect(status.get_by_role("button", name=name)).to_be_visible()
+    expect(page.get_by_text(f"Order {A} is already in the ERP: PK-77, 89 pieces. This sheet has 90")).to_be_visible()
+    expect(page.get_by_text("Order 100000003 is not in the ERP.")).to_be_visible()
+
+    status.get_by_role("button", name="Entered today").click()
+    expect(page.get_by_role("heading", name="Entered today")).to_be_visible()
+    expect(page.get_by_role("cell", name=B)).to_be_visible()
+    page.get_by_role("button", name="Back").click()
+    page.world.known = lists(f"{A} {B} 100000003 100000004")
+    page.get_by_role("button", name="Look again").click()                                # the office has made the order in the meantime
+    expect(status.get_by_role("button", name="2 Entered today")).to_be_visible()
+    expect(page.get_by_role("heading", name="Order not found")).to_have_count(0)
+
+    page.get_by_role("button", name="Open sheet 1 of batch 1").click()                   # nothing to correct there, unless the person says so
+    expect(page.get_by_role("button", name="Check and enter")).to_have_count(0)
+    page.get_by_role("button", name="This is wrong").click()
+    expect(page.get_by_role("button", name="Check and enter")).to_be_visible()
+
+
+def test_one_sheet_after_the_other_is_corrected_and_sent_to_the_queue(page):
+    login(page, practice=False)
+    page.set_input_files("#files", [photo(page, "a.jpg", A + " unclear"), photo(page, "b.jpg", B + " wrong")])
+    page.get_by_role("button", name="Start", exact=True).click()
+    expect(page.get_by_text("2 need a person")).to_be_visible()
+    page.get_by_role("button", name="Open sheet 1").click()
+    send = page.get_by_role("button", name="Check and enter")
+    send.click()
+    expect(page.locator("#message")).to_contain_text("Not entered yet. Carton 4: compare this line with the paper, then tick it")
+    page.get_by_label("Line 2 compared").check()
+    send.click()
+    expect(page.locator("#message")).to_contain_text("Sheet 1 is in the queue and is typed into the ERP next. This is the next one to correct: sheet 2 of batch 1.")
+    expect(page.get_by_role("heading", name="Sheet 2: to correct")).to_be_visible()
+    page.get_by_label("Line 2 net").fill("8")
+    send.click()
+    expect(page.get_by_role("button", name="2 Entered today")).to_be_visible()
+    assert page.world.saved == [A, B]
+
+
+def test_the_batches_have_their_own_start_pause_resume_and_cancel(page):
+    login(page, practice=False)
+    for text in (A, B, "100000003"):
+        page.set_input_files("#files", [photo(page, text + ".jpg", text)])
+        expect(page.get_by_role("button", name=f"Start batch {text[-1]}")).to_be_visible()
+    gate = page.world.hold("type", B)
+    page.get_by_role("button", name="Start batch 2").click()
+    until(lambda: ("type", B) in page.world.reached)
+    expect(page.get_by_role("button", name="Start batch 2")).to_have_count(0)
+    expect(page.get_by_text("Not started")).to_have_count(2)
+    page.get_by_role("button", name="Pause all").click()
+    gate.set()
+    page.get_by_role("button", name="Start batch 3").click()
+    expect(page.get_by_role("heading", name="Paused")).to_be_visible()
+    page.get_by_role("button", name="Resume all").click()
+    until(lambda: page.world.saved == [B, "100000003"])
+    page.get_by_role("button", name="Cancel batch 1").click()
+    page.locator("#ask").get_by_role("button", name="Cancel this batch").click()
+    expect(page.get_by_role("heading", name="Queue")).to_have_count(0)
+    assert page.world.saved == [B, "100000003"]

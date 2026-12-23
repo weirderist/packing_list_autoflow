@@ -12,10 +12,13 @@ from pathlib import Path
 from .sheet import Row, Sheet, colour_key
 
 # waiting -> reading -> ready -> entering -> saving -> entered, or practised (practice mode, nothing saved),
-# skipped, retake (new photo needed), unsure (a person must look in the ERP), removed (from the list)
+# skipped (a person must correct it), retake (new photo needed), no_order (the ERP does not know the order), already (entered before),
+# unsure (a person must look in the ERP), removed (from the list). looking: read, and now the ERP is asked about its order.
 # A batch: arriving -> queued -> running -> finished; held (paused by the person) and cancelled can go back to queued.
 # `by_hand`: a person corrected the sheet; it holds what the reader had found, "{}" for nothing. Such a sheet is never read from its photo again.
-IN_WORK = ("reading", "ready", "entering", "saving")
+IN_WORK = ("reading", "looking", "ready", "entering", "saving")
+OPEN = ("skipped", "retake", "no_order", "already")            # not entered; the person may correct it, try it again or remove it
+DONE_TODAY = ("entered", "practised", "already")               # counted per day; all other states are counted until they are settled
 
 TABLES = """
 create table if not exists batches (
@@ -123,6 +126,16 @@ class Store:
             where, args = where + " and batch = ?", args + [batch]
         return [_unpacked(r) for r in self._all(f"select * from sheets where {where} order by batch, pos", args)]
 
+    def tally(self) -> dict[str, int]:
+        """How many sheets are in each state: what is done today, and everything that is still open."""
+        return {r["state"]: r["n"] for r in self._all(f"select state, count(*) as n from sheets where state != 'removed' and (state not in ({_marks(DONE_TODAY)}) "
+                                                      "or updated >= ?) group by state", [*DONE_TODAY, now()[:10]])}
+
+    def listed(self, state: str, limit: int) -> list[dict]:
+        """The sheets behind a number of tally(), the latest batch first."""
+        return [_unpacked(r) for r in self._all("select * from sheets where state = ? and updated >= ? order by batch desc, pos limit ?",
+                                                [state, now()[:10] if state in DONE_TODAY else "", limit])]
+
     def move(self, sheet: int, before: Iterable[str], state: str, /, **values) -> bool:
         """Change the state, but only from one of the states in `before`. False when the sheet was in another state."""
         before = tuple(before)
@@ -154,6 +167,10 @@ class Store:
         return next((t for t in self._twins("order_no", record["order_no"], record, ("entering", "saving"), practice)
                      if not mine or colour(t) in ("", mine)), None)
 
+    def same_orders(self, record: dict, practice: bool) -> list[dict]:
+        """The other sheets of this order that are in work or entered, in any colour."""
+        return self._twins("order_no", record["order_no"], record, IN_WORK, practice)
+
     def entries(self, order: str) -> dict[str, str]:
         """The ERP's numbers of the packing lists of this order that were entered here, and their colours."""
         return {r["erp_no"]: json.loads(r["sheet"])["colour"] for r in self._all(
@@ -175,8 +192,8 @@ class Store:
         text = "The program stopped while this sheet was being saved. Look in the ERP whether the order is there."
         for s in self.in_state("saving", batch=batch):
             self.move(s["id"], ["saving"], "unsure", problems=[reason(text)])
-        for s in self.in_state("reading", "ready", "entering", batch=batch):
-            self.move(s["id"], ["reading", "ready", "entering"], "waiting")
+        for s in self.in_state("reading", "looking", "ready", "entering", batch=batch):
+            self.move(s["id"], ["reading", "looking", "ready", "entering"], "waiting")
 
     def recover(self) -> None:
         """After a start: put right what a power cut left behind. Unfinished batches are in the queue again."""

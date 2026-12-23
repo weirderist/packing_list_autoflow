@@ -18,6 +18,7 @@ from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import sync_playwright
 
 from ..checks import cartons_of, check, too_heavy, unanswered
+from ..known import Entry, Known, compare, not_found
 from ..sheet import Sheet, colour_key
 from .plan import NOT_ORDERED, TYPED, colour_questions, lines_for, orders_of, our_colour, quantity_problems, same_style, size_key, totals_for, wrong_in_request
 
@@ -47,7 +48,7 @@ class ErpSettings:
 
 @dataclass(frozen=True)
 class Outcome:
-    state: str                       # "entered", "practised", "skipped" or "unsure"
+    state: str                       # "entered", "practised", "skipped", "unsure", "already" (in the ERP) or "no_order" (not in the ERP)
     reason: str = ""
     erp_no: str = ""
     questions: tuple[str, ...] = ()  # unusual, but a person may confirm exactly these
@@ -59,9 +60,10 @@ class StopBatch(Exception):
 
 class SkipSheet(Exception):
     """This sheet cannot be entered. Nothing was saved."""
-    def __init__(self, text: str, questions: Sequence[str] = ()):
+    known = False                    # it is about an entry of the same order that the ERP has already
+    def __init__(self, text: str, questions: Sequence[str] = (), state: str = "skipped"):
         super().__init__(text)
-        self.questions = tuple(questions)
+        self.questions, self.state = tuple(questions), state
 
 
 def _number(text: str) -> Decimal | None:
@@ -69,6 +71,17 @@ def _number(text: str) -> Decimal | None:
         return Decimal(text.replace(",", "").strip())
     except InvalidOperation:
         return None
+
+
+def _entry(row: dict[str, str]) -> Entry:
+    return Entry(row["jobpackno"], row.get("style", ""), int(_number(row["quantity"]) or 0))
+
+
+def _already(sheet: Sheet, entries: Sequence[Entry]) -> SkipSheet:
+    own, text = compare(sheet, entries)
+    out = SkipSheet(text, state="already" if own else "skipped")
+    out.known = True
+    return out
 
 
 class Session:
@@ -81,7 +94,7 @@ class Session:
         self.messages: list[str] = []
         self.logins = 0
         self._confirmed: set[str] = set()        # what a person has answered for in this sheet
-        self._before: dict[str, str] = {}        # entries of this order that were in the ERP before: number -> number and pieces
+        self._before: list[Entry] = []           # entries of this order that were in the ERP before
         self._unknown: list[str] = []            # those of them whose colour we do not know
         self._ids: dict[tuple[int, ...], list[str]] = {}       # size -> the ERP's own numbers of our colour and that size
         self._in_use = False                     # the ERP says that this login is open somewhere else
@@ -202,7 +215,7 @@ class Session:
         el = self._find("control", label)
         return (el.evaluate("e => 'value' in e ? e.value : e.textContent") or "").strip() if el else ""
 
-    def _choose(self, label: str, search: str, fits: Callable[[str], bool], missing: str) -> str:
+    def _choose(self, label: str, search: str, fits: Callable[[str], bool], missing: str | SkipSheet) -> str:
         """Picks from a searchable drop-down. The choices may still be loading, so it looks again until time is up."""
         end = time.monotonic() + self.patience
         while True:
@@ -220,7 +233,7 @@ class Session:
             if box:
                 self._click(self._find("control", label))      # closes the list
             if time.monotonic() > end:
-                raise SkipSheet(missing)
+                raise missing if isinstance(missing, SkipSheet) else SkipSheet(missing)
             self.page.wait_for_timeout(500)
 
     def _open_choices(self, label: str):
@@ -333,12 +346,7 @@ class Session:
         self.messages.clear()
         try:
             self._open_list()
-            rows = {r["jobpackno"]: f"{r['jobpackno']}, {_number(r['quantity']):.0f} pieces" for r in self._saved_rows(sheet.order)}
-            known = {no: colour_key(colour) for no, colour in (known or {}).items() if colour_key(colour)}
-            for no, entry in rows.items():
-                if not colour_key(sheet.colour) or known.get(no) == colour_key(sheet.colour):
-                    return Outcome("skipped", f"Order {sheet.order} is already in the ERP: {entry}")
-            self._before, self._unknown = rows, [entry for no, entry in rows.items() if no not in known]
+            self._look_before(sheet, known)
             self._open_order(sheet)
             self._order_info(sheet)
             self._fill(sheet)
@@ -349,7 +357,7 @@ class Session:
                 return Outcome("practised", "Everything fitted. Practice mode is on, so nothing was saved")
         except SkipSheet as e:
             said = self._said()
-            return Outcome("skipped", str(e) + (f'. The ERP said: "{said}"' if said and said not in str(e) else ""), questions=e.questions)
+            return Outcome(e.state, str(e) + (f'. The ERP said: "{said}"' if said and said not in str(e) else ""), questions=e.questions)
         except BrowserError as e:
             if self.page.is_closed():
                 raise StopBatch("The ERP window was closed") from e
@@ -358,9 +366,40 @@ class Session:
             saving()
         return self._save(sheet)
 
-    def orders(self) -> dict[str, list[str]]:
-        """Every order that the ERP knows, with its styles. Only looks: nothing is typed or chosen."""
+    def _look_before(self, sheet: Sheet, known: Mapping[str, str] | None) -> None:
+        """The entries of this order that the ERP has already. Several colours of one order are packing lists of their own."""
+        self._before = [_entry(r) for r in self._saved_rows(sheet.order)]
+        known = {no: colour_key(colour) for no, colour in (known or {}).items() if colour_key(colour)}
+        if same := [e for e in self._before if e.no in known and known[e.no] == colour_key(sheet.colour)]:
+            raise _already(sheet, same)
+        self._unknown = [str(e) for e in self._before if e.no not in known]
+
+    def look_up(self, sheet: Sheet, known: Mapping[str, str] | None = None) -> Outcome | None:
+        """Is this packing list in the ERP already? For a sheet that is not clear enough to be typed. None: not sure. Only looks, nothing can be saved."""
+        self.messages.clear()
+        try:
+            self._open_list()
+            self._look_before(sheet, known)
+            if self._before:
+                self._open_order(sheet)
+                self._press("Packing Details")
+                self._wait(self._grid, "the carton lines")
+                if len({r["color"] for r in self._grid()}) == 1:
+                    raise _already(sheet, self._before)
+        except SkipSheet as e:
+            return Outcome(e.state, str(e)) if e.known else None
+        except BrowserError as e:
+            if self.page.is_closed():
+                raise StopBatch("The ERP window was closed") from e
+        return None
+
+    def known(self) -> Known:
+        """Every order that the ERP knows, with its styles, and every packing list in it. Only looks: nothing is typed or chosen."""
         self._open_list()
+        entries: dict[str, list[Entry]] = {}
+        for row in self._settled_rows():
+            if m := re.match(r"(\d{9})(?!\d)", row["refno"]):
+                entries.setdefault(m[1], []).append(_entry(row))
         self._open_add()
         seen, since = None, time.monotonic()
         while True:                                                     # the choices come some time after the window
@@ -371,7 +410,7 @@ class Session:
                 break
             self.page.wait_for_timeout(200)
         self._open(self.origin + LIST_PATH)
-        return orders_of(now)
+        return Known(orders_of(now), entries)
 
     def _open_add(self) -> None:
         self._press("ADD NEW")
@@ -379,7 +418,7 @@ class Session:
 
     def _open_order(self, sheet: Sheet) -> None:
         self._open_add()
-        self._choose("RefNo", sheet.order, lambda t: bool(re.match(rf"{sheet.order}(?!\d)", t)), f"Order {sheet.order} was not found in the ERP")
+        self._choose("RefNo", sheet.order, lambda t: bool(re.match(rf"{sheet.order}(?!\d)", t)), SkipSheet(not_found(sheet, {}), state="no_order"))
         self._press("LIST")
         table = self._wait(lambda: (t := self._js("read", FOUND)) and t["rows"] and t, "the order after LIST")
         rows = [dict(zip(table["head"], r)) for r in table["rows"]]
@@ -419,7 +458,7 @@ class Session:
         colours, asks = list(dict.fromkeys(r["color"] for r in grid)), []
         if len(colours) == 1:
             if self._before:
-                raise SkipSheet(f"Order {sheet.order} is already in the ERP: {next(iter(self._before.values()))}")
+                raise _already(sheet, self._before)
         else:
             if "colour" in sheet.doubts:
                 raise SkipSheet(f"This order has the colours {', '.join(colours)} in the ERP. The colour on the sheet could not be read clearly. Write it as the ERP has it")
@@ -541,7 +580,7 @@ class Session:
         pieces = sum(r.total for r in sheet.rows)
         try:
             self._open_list()
-            rows = [r for r in self._saved_rows(sheet.order) if r["jobpackno"] not in self._before]
+            rows = [r for r in self._saved_rows(sheet.order) if r["jobpackno"] not in {e.no for e in self._before}]
         except (SkipSheet, StopBatch, BrowserError):
             return Outcome("unsure", "SAVE was pressed, but the ERP list could not be read afterwards. Look in the ERP")
         if match := [r for r in rows if _number(r["quantity"]) == pieces]:

@@ -2,9 +2,9 @@
 // Text from files and from the server only ever goes into the page as text, never as HTML.
 
 const $ = id => document.getElementById(id);
-const NAMES = { waiting: "Waiting", reading: "Reading", ready: "Ready", entering: "Typing", saving: "Saving", entered: "Entered",
-  practised: "Practised, not saved", skipped: "Skipped", retake: "New photo needed", unsure: "Look in the ERP" };
-const TROUBLE = ["skipped", "retake", "unsure"];
+const NAMES = { waiting: "Waiting", reading: "Reading", looking: "Looked up in the ERP", ready: "Ready", entering: "Typing", saving: "Saving", entered: "Entered",
+  practised: "Practised, not saved", already: "Already entered", no_order: "Order not found", skipped: "To correct", retake: "New photo needed", unsure: "Look in the ERP" };
+const TROUBLE = ["skipped", "retake", "unsure"], OPEN = [...TROUBLE, "no_order"];
 
 let place = { name: "main" };   // the screen that is open
 let state = null;               // last answer of /api/state
@@ -95,13 +95,14 @@ async function refresh() {
     if (here.name === "history") data = await api("batches");
     if (here.name === "batch") data = await api("batch?id=" + here.id);
     if (here.name === "sheet") data = await api("sheet?id=" + here.id);
+    if (here.name === "list") data = await api("list?state=" + here.id);
     if (here.name === "phones") data = state.phone;
     if (here.name === "update") data = state.update;
     if (here.name === "settings") data = drawn ? null : await api("settings");
     if (here !== place) return;
     $("practice").hidden = !state.practice;
     for (const name of ["main", "history", "phones", "settings", "update"]) $("nav-" + name).classList.toggle("here", name === here.name);
-    const text = data && JSON.stringify(["main", "sheet"].includes(here.name) ? data : [data, state.practice, state.mode]);
+    const text = data && JSON.stringify(["main", "sheet"].includes(here.name) ? data : [data, state.practice, state.mode, state.wanted]);
     if (data === null || text === drawn || pressed) return;
     drawn = text;
     SCREENS[here.name](data);
@@ -116,24 +117,29 @@ async function refresh() {
 
 const SCREENS = {
   main(s) {
-    draw(s.mode !== "idle" ? runPanel(s) : s.missing.length ? firstPanel(s) : idlePanel(s), ...phoneNotes(s.phone),
+    draw(s.mode !== "idle" ? runPanel(s) : s.missing.length ? firstPanel(s) : idlePanel(s), ...phoneNotes(s.phone), ...statusPart(s),
       s.inbox.other.length > 0 && el("p", { class: "notice" }, "Not used, because only JPG and PNG photos can be read: " + s.inbox.other.join(", ")),
-      ...queueTable(s), ...attentionTable(s.attention), ...(s.batch ? lastBatch(s.batch, s.mode) : []));
+      ...queueTable(s), ...attentionTable(s.attention), ...noOrderTable(s.no_order), ...alreadyTable(s), ...(s.batch ? lastBatch(s.batch, s.mode) : []));
   },
   history(data) {
     const rows = data.batches.map(b => el("tr", {}, el("td", { class: "number" }, b.id), el("td", {}, when(b.started)),
-      ...["entered", "practised"].map(k => el("td", { class: "number" }, b.counts[k] || 0)),
-      el("td", { class: "number" }, TROUBLE.reduce((n, k) => n + (b.counts[k] || 0), 0)),
+      ...["entered", "practised", "already"].map(k => el("td", { class: "number" }, b.counts[k] || 0)),
+      el("td", { class: "number" }, OPEN.reduce((n, k) => n + (b.counts[k] || 0), 0)),
       el("td", { class: "number" }, Object.values(b.counts).reduce((a, n) => a + n, 0)),
       el("td", {}, BATCH[b.state]),
       el("td", { class: "act" }, el("span", { class: "buttons" }, button("Open", () => go("batch", b.id), "small"), csvLink(b.id, "small")))));
     draw(el("div", { class: "title" }, el("h2", {}, "History")),
-      rows.length ? table(["#Batch", "Arrived", "#Entered", "#Practised", "#Needs attention", "#All sheets", "State", ""], rows)
+      rows.length ? table(["#Batch", "Arrived", "#Entered", "#Practised", "#Already entered", "#Needs attention", "#All sheets", "State", ""], rows)
         : el("p", {}, "No batches yet."));
   },
   batch(b) {
     draw(el("div", { class: "title" }, el("div", {}, el("h2", {}, `Batch ${b.id}`), el("p", {}, `${BATCH[b.state]}. Arrived ${when(b.started)}${b.source && ", " + b.source}. ${summary(b)}`)),
       el("div", { class: "buttons" }, forReal(b), ...batchButtons(b), csvLink(b.id), button("Back", () => go("history")))), ...sheetTables(b));
+  },
+  list(data) {
+    const name = COUNTED.find(([key]) => key === place.id)[1];
+    draw(el("div", { class: "title" }, el("h2", {}, name), el("div", { class: "buttons" }, button("Back", () => go("main")))),
+      ...(!data.sheets.length ? [el("p", {}, "No sheets.")] : TROUBLE.includes(place.id) ? attentionTable(data.sheets) : place.id === "no_order" ? noOrderTable(data.sheets) : [doneTable(data.sheets)]));
   },
   sheet: sheetScreen,
   phones: phonesScreen,
@@ -141,7 +147,9 @@ const SCREENS = {
   settings: settingsScreen,
 };
 
-const LEFT = ["waiting", "reading", "ready", "entering", "saving"];
+const LEFT = ["waiting", "reading", "looking", "ready", "entering", "saving"];
+const COUNTED = [["entered", "Entered today"], ["practised", "Practised today"], ["already", "Already entered"], ["no_order", "Order not found"], ["skipped", "To correct"],
+  ["retake", "New photo needed"], ["unsure", "Look in the ERP"]];
 const BATCH = { arriving: "Arriving", queued: "Waiting", running: "Entering", held: "Paused", cancelled: "Cancelled", finished: "Finished", stopped: "Stopped" };
 const leftIn = b => LEFT.reduce((n, k) => n + (b.counts[k] || 0), 0);
 const allIn = b => Object.values(b.counts).reduce((a, n) => a + n, 0);
@@ -168,9 +176,23 @@ function idlePanel(s) {
     el("div", { class: "buttons" }, ready.length ? [folder, add, button("Start", () => { act("start", "", () => say("")); say("Starting."); }, "main big")] : [folder, add]));
 }
 
+// How much is done, and what waits for a person. Every number opens its list.
+function statusPart(s) {
+  const n = key => s.tally[key] || 0, left = LEFT.reduce((sum, key) => sum + n(key), 0);
+  const done = n("entered") + n("practised") + n("already"), open = OPEN.reduce((sum, key) => sum + n(key), 0);
+  if (!done && !open && !left) return [];
+  const shown = COUNTED.filter(([key]) => n(key) || !["practised", "unsure"].includes(key) && (key !== "entered" || !s.practice));
+  const cell = (number, name, kind, props) => el(props ? "button" : "div", { class: "count " + (number ? kind : "none"), ...props }, el("b", {}, number), el("span", {}, name));
+  return [el("section", { class: "status", "aria-label": "Status" },
+    el("h3", {}, "Status"), el("p", {}, (left ? `${done + open} of ${count(done + open + left, "sheet")} processed.` : "All sheets are processed.") + (open ? ` ${count(open, "needs", "need")} a person.` : "")),
+    el("div", { class: "counts" }, shown.map(([key, name]) => cell(n(key), name, OPEN.includes(key) ? "open" : "done", n(key) ? { type: "button", onclick: () => go("list", key) } : null)),
+      cell(left, "Still to do", "")))];
+}
+
 function queueTable(s) {
   if (!s.queue.length) return [];
-  const state = b => b.state === "running" ? `${s.mode === "paused" ? "Paused" : "Entering"}, ${allIn(b) - leftIn(b)} of ${allIn(b)} done` : BATCH[b.state];
+  const state = b => b.state === "running" ? `${s.mode === "paused" ? "Paused" : "Entering"}, ${allIn(b) - leftIn(b)} of ${allIn(b)} done`
+    : b.state === "queued" && s.mode !== "idle" && s.wanted && !s.wanted.includes(b.id) ? "Not started" : BATCH[b.state];
   return [el("h3", {}, "Queue"), table(["#Batch", "Arrived", "From", "#Photos", "State", ""], s.queue.map(b => el("tr", { class: b.state === "running" ? "now" : "" },
     el("td", { class: "number" }, b.id), el("td", {}, when(b.started)), el("td", {}, b.source), el("td", { class: "number" }, allIn(b)),
     el("td", { class: "state" }, state(b)), el("td", { class: "act" }, el("span", { class: "buttons" }, ...batchButtons(b, "small"))))))];
@@ -182,8 +204,11 @@ function batchButtons(b, kind = "") {
     const left = leftIn(b);
     if (await ask(`${count(left, "sheet")} of batch ${b.id} will not be entered. You can put the batch back from History.`, "Cancel this batch", "Keep it")) act("cancel_batch?id=" + b.id);
   };
+  const idle = state.mode === "idle", chosen = !idle && (!state.wanted || state.wanted.includes(b.id)), paused = b.state === "running" && ["paused", "pausing"].includes(state.mode);
   return [
-    ["queued", "running"].includes(b.state) && button("Pause", () => act("pause_batch?id=" + b.id), kind, label("Pause")),
+    b.state === "queued" && !chosen && !state.missing.length && button("Start", () => act("start?id=" + b.id), kind, label("Start")),
+    paused && button("Resume", () => act("resume"), kind, label("Resume")),
+    ["queued", "running"].includes(b.state) && !paused && button("Pause", () => act("pause_batch?id=" + b.id), kind, label("Pause")),
     b.state === "held" && button("Resume", () => act("resume_batch?id=" + b.id), kind, label("Resume")),
     b.state === "cancelled" && leftIn(b) > 0 && button("Put back in the queue", () => act("resume_batch?id=" + b.id, "", () => go("main")), kind, label("Put back")),
     ["arriving", "queued", "running", "held"].includes(b.state) && button("Cancel", cancel, kind, label("Cancel")),
@@ -193,11 +218,11 @@ function batchButtons(b, kind = "") {
 function runPanel(s) {
   const sheets = s.batch ? s.batch.sheets : [];
   const left = sheets.filter(x => LEFT.includes(x.state)), more = waitingIn(s).filter(b => b.id !== s.batch?.id);
-  const now = left.find(x => ["entering", "saving"].includes(x.state)) || left.find(x => x.state === "ready") || left.find(x => x.state === "reading");
+  const now = left.find(x => ["entering", "saving"].includes(x.state)) || left.find(x => ["looking", "ready"].includes(x.state)) || left.find(x => x.state === "reading");
   const done = sheets.length - left.length;
   const paused = s.mode === "paused";
-  let line = "Closing the ERP.";
-  if (now) line = `Sheet ${now.pos}: ` + { reading: "reading the photo", ready: "opening the ERP", entering: `typing order ${now.order} into the ERP`,
+  let line = left.length ? "Opening the ERP and looking up what is in it." : "Closing the ERP.";
+  if (now) line = `Sheet ${now.pos}: ` + { reading: "reading the photo", looking: `looking for order ${now.order} in the ERP`, ready: "opening the ERP", entering: `typing order ${now.order} into the ERP`,
     saving: `saving order ${now.order}` }[now.state];
   if (paused) line = left.length ? `${count(left.length, "sheet")} left in this batch.` : "";
   const title = { paused: "Paused", pausing: "Pausing after this sheet", stopping: "Stopping after this sheet" }[s.mode] || "Entering";
@@ -218,7 +243,7 @@ function runPanel(s) {
 function lastBatch(b, mode) {
   const text = b.ended ? `${BATCH[b.state]} ${when(b.ended)}. ${summary(b)}` : summary(b);
   return [el("div", { class: "title", style: "margin-top: 22px" }, el("div", {}, el("h2", {}, `Batch ${b.id}`), el("p", {}, text)),
-    el("div", { class: "buttons" }, forReal(b), mode === "idle" && csvLink(b.id))), restTable(b)].filter(Boolean);
+    el("div", { class: "buttons" }, forReal(b), mode === "idle" && csvLink(b.id))), restTable(b, [...OPEN, "already"])].filter(Boolean);
 }
 
 function forReal(b) {
@@ -234,7 +259,9 @@ function summary(b) {
   const c = b.counts, parts = [];
   if (c.entered) parts.push(`${c.entered} entered`);
   if (c.practised) parts.push(`${c.practised} practised, not saved`);
-  if (c.skipped) parts.push(`${c.skipped} skipped`);
+  if (c.already) parts.push(`${c.already} already entered before`);
+  if (c.no_order) parts.push(`${c.no_order} with an order that was not found`);
+  if (c.skipped) parts.push(`${c.skipped} to correct`);
   if (c.retake) parts.push(count(c.retake, "needs a new photo", "need a new photo"));
   if (c.unsure) parts.push(`${c.unsure} to look up in the ERP`);
   const left = leftIn(b);
@@ -243,7 +270,7 @@ function summary(b) {
 }
 
 function sheetTables(b) {
-  return [...attentionTable(b.sheets.filter(s => TROUBLE.includes(s.state)), false), restTable(b)].filter(Boolean);
+  return [...attentionTable(b.sheets.filter(s => TROUBLE.includes(s.state)), false), ...noOrderTable(b.sheets.filter(s => s.state === "no_order"), false), restTable(b)].filter(Boolean);
 }
 
 // Only Sea or Air was missing: one press answers it, and the sheet is entered. Every other rule is checked again.
@@ -258,20 +285,42 @@ async function shipBy(s, ship) {
 const openSheet = s => () => go("sheet", s.id, place);
 function attentionTable(sheets, all = true) {
   if (!sheets.length) return [];
-  return [el("h3", {}, "Needs attention"), table([...(all ? ["#Batch"] : []), "#Sheet", "State", "Order", "Reason", ""], sheets.map(s => el("tr", {},
+  return [el("h3", {}, "To correct"), table([...(all ? ["#Batch"] : []), "#Sheet", "State", "Order", "Reason", ""], sheets.map(s => el("tr", {},
     all && el("td", { class: "number" }, s.batch), el("td", { class: "number" }, s.pos), el("td", { class: "state is-" + s.state }, NAMES[s.state]),
-    el("td", {}, s.order || s.name), el("td", {}, s.reason + (s.more ? ` (and ${s.more} more)` : "")),
+    el("td", { class: "order" }, s.order || s.name), el("td", {}, s.reason + (s.more ? ` (and ${s.more} more)` : "")),
     el("td", { class: "act" }, s.only_ship && ["Sea", "Air"].map(name => button(name, () => shipBy(s, name.toUpperCase()), "small", { "aria-label": `${name}, sheet ${s.pos} of batch ${s.batch}` })),
       button(s.state === "unsure" ? "Open" : "Correct", openSheet(s), "small", { "aria-label": `Open sheet ${s.pos} of batch ${s.batch}` })))))];
 }
 
-function restTable(b) {
-  const rest = b.sheets.filter(s => !TROUBLE.includes(s.state));
+function noOrderTable(sheets, all = true) {
+  if (!sheets.length) return [];
+  return [el("div", { class: "title", style: "margin: 24px 0 8px" }, el("h3", { style: "margin: 0" }, "Order not found in the ERP"),
+    all && sheets.length > 1 && button("Look again for all", () => act("look_again"), "small")), table([...(all ? ["#Batch"] : []), "#Sheet", "Order", "Style", "What to do", ""], sheets.map(s => el("tr", {},
+    all && el("td", { class: "number" }, s.batch), el("td", { class: "number" }, s.pos), el("td", { class: "state is-no_order" }, s.order), el("td", {}, s.style), el("td", {}, s.reason),
+    el("td", { class: "act" }, button("Look again", () => act("retry?id=" + s.id), "small", { "aria-label": `Look again, sheet ${s.pos} of batch ${s.batch}` }),
+      button("Correct", openSheet(s), "small", { "aria-label": `Open sheet ${s.pos} of batch ${s.batch}` })))))];
+}
+
+function alreadyTable(s) {
+  if (!s.already.length) return [];
+  const more = (s.tally.already || 0) - s.already.length;
+  return [el("h3", {}, "Already entered before. Nothing to do."), doneTable(s.already), more > 0 && el("p", { class: "quiet" }, button(`Show ${more} more`, () => go("list", "already"), "small"))].filter(Boolean);
+}
+
+function doneTable(sheets) {
+  const why = sheets.some(s => s.reason);
+  return table(["#Batch", "#Sheet", "Order", "Style", "#Pieces", why ? "Why" : "ERP number", ""], sheets.map(s => el("tr", {}, el("td", { class: "number" }, s.batch), el("td", { class: "number" }, s.pos),
+    el("td", { class: "order" }, s.order || s.name), el("td", {}, s.style), el("td", { class: "number" }, s.pieces ?? ""), el("td", {}, why ? s.reason : s.erp_no),
+    el("td", { class: "act" }, button("Open", openSheet(s), "small", { "aria-label": `Open sheet ${s.pos} of batch ${s.batch}` })))));
+}
+
+function restTable(b, shown = OPEN) {
+  const rest = b.sheets.filter(s => !shown.includes(s.state));
   return rest.length > 0 && el("div", { style: "margin-top: 14px" }, table(["#Sheet", "State", "Order", "Style", "#Pieces", "ERP number", ""], rest.map(s =>
     el("tr", { class: ["reading", "entering", "saving"].includes(s.state) ? "now" : "" },
-      el("td", { class: "number" }, s.pos), el("td", { class: "state is-" + s.state }, NAMES[s.state]), el("td", {}, s.order || s.name), el("td", {}, s.style),
+      el("td", { class: "number" }, s.pos), el("td", { class: "state is-" + s.state }, NAMES[s.state]), el("td", { class: "order" }, s.order || s.name), el("td", {}, s.style),
       el("td", { class: "number" }, s.pieces ?? ""), el("td", {}, s.erp_no),
-      el("td", { class: "act" }, ["waiting", "ready"].includes(s.state)
+      el("td", { class: "act" }, ["waiting", "looking", "ready"].includes(s.state)
         ? button("Skip", () => act("skip?id=" + s.id), "small", { "aria-label": `Skip sheet ${s.pos}` })
         : button("Open", openSheet(s), "small", { "aria-label": `Open sheet ${s.pos} of batch ${s.batch}` }))))));
 }
@@ -298,15 +347,19 @@ function sheetScreen(s) {
     button("It is not in the ERP", async () => {
       if (await ask(`The sheet will be entered again at the next start. Is order ${s.order} really not in the ERP list?`, "It is not in the ERP")) act("not_in_erp?id=" + s.id, "", leave);
     }));
-  if (s.form) actions.push(
+  const before = s.state === "already" && !place.correct;        // nothing to do; the table opens only when the person says that this is wrong
+  if (before) actions.push(button("This is wrong", () => { place.correct = true; drawn = ""; refresh(); }), button("Look again", () => act("retry?id=" + s.id, "", () => go("main"))));
+  else if (s.form) actions.push(
     button("Remove from list", () => act("remove?id=" + s.id, "", leave)),
     button("Try again", () => act("retry?id=" + s.id, "", () => go("main"))),
     button("Choose a new photo", () => pickNewPhoto(s.id)));
+  const next = s.form && !before && nextSheet(s, back);
+  if (next) actions.push(button("Next sheet", () => go("sheet", next.id, back)));
   actions.push(button("Back", leave));
 
   const title = el("div", { class: "title" }, el("div", {}, el("h2", {}, `Sheet ${s.pos}: ${NAMES[s.state].toLowerCase().replace("erp", "ERP")}`),
     el("p", {}, `Batch ${s.batch}, ${s.name}` + (s.erp_no ? `, ERP number ${s.erp_no}` : "") + (s.by_hand ? ", corrected by hand" : ""))), el("div", { class: "buttons" }, actions));
-  if (s.form) return correctScreen(s, title);
+  if (s.form && !before) return correctScreen(s, title, back);
   const wrong = new Set(s.problems.map(p => p.row).filter(r => r !== null));
   const photo = photoOf(s);
   photo.mark(wrong);
@@ -325,26 +378,27 @@ function sheetScreen(s) {
 // The photo with a frame around the lines given to mark().
 function photoOf(s) {
   const paper = el("div", { class: "paper" }), photo = el("div", { class: "photo", tabIndex: 0 }, paper), note = el("span", {});
-  let lines = new Set(), loaded = false, moved = false;
+  let lines = new Set(), loaded = false, moved = false, here;
   const show = () => {
     if (!loaded) return;
     for (const old of paper.querySelectorAll(".mark")) old.remove();
-    for (const line of lines) if (s.boxes[line]) {
-      const [x, y, w, h] = s.boxes[line], mark = el("div", { class: "mark" });
+    for (const line of here === undefined ? lines : new Set([...lines, here])) if (s.boxes[line]) {
+      const [x, y, w, h] = s.boxes[line], mark = el("div", { class: line === here ? "mark here" : "mark" });
       mark.style.left = 100 * x / image.naturalWidth + "%";
       mark.style.top = 100 * y / image.naturalHeight + "%";
       mark.style.width = 100 * w / image.naturalWidth + "%";
       mark.style.height = 100 * h / image.naturalHeight + "%";
       paper.append(mark);
-      if (!moved) photo.scrollTop = Math.max(0, mark.offsetTop - photo.clientHeight / 2);
+      if (here === undefined ? !moved : line === here) photo.scrollTop = Math.max(0, mark.offsetTop - photo.clientHeight / 2);
       moved = true;
     }
-    note.textContent = paper.querySelector(".mark") ? "The lines to look at are marked in red." : "";
+    note.textContent = paper.querySelector(".mark:not(.here)") ? "The lines to look at are marked in red." : "";
   };
   const image = el("img", { alt: `Photo of sheet ${s.pos}`, src: `/api/page?id=${s.id}&v=${encodeURIComponent(s.name + s.straight)}`, onload() { loaded = true; show(); } });
   paper.append(image);
   const larger = button("Larger photo", () => { larger.textContent = photo.classList.toggle("large") ? "Smaller photo" : "Larger photo"; }, "small");
-  return { node: el("div", {}, photo, el("div", { class: "under" }, note, larger)), mark(wanted) { lines = new Set([...wanted].sort((a, b) => a - b)); show(); } };
+  return { node: el("div", {}, photo, el("div", { class: "under" }, note, larger)), mark(wanted) { lines = new Set([...wanted].sort((a, b) => a - b)); show(); },
+    follow(line) { if (line !== here) { here = line; show(); } } };       // the line that is typed now
 }
 
 // --- correcting a sheet by hand
@@ -354,7 +408,14 @@ const UNCLEAR = { "carton numbers": ["first", "last"], "number of cartons": ["fi
   "gross weight": ["gross"], "net weight": ["net"], line: ["first", "last", "size", "pieces", "net", "gross"] };
 const TOP = [["order", "Order"], ["style", "Style"], ["article", "Article"], ["colour", "Colour"], ["box", "Box size"]];
 
-function correctScreen(s, title) {
+// The one to correct after this one: from the same batch when the person came from there, else from the whole list. After the last comes the first.
+function nextSheet(s, from) {
+  const all = state.attention.filter(x => x.state === "skipped" && x.id !== s.id && (from.name !== "batch" || x.batch === s.batch));
+  return all.find(x => x.batch < s.batch || x.batch === s.batch && x.pos > s.pos) || all[0];
+}
+
+const SHOWN = 3;                // messages above the table, so that the table itself stays in view
+function correctScreen(s, title, from) {
   const key = s.id + " " + s.changed;
   if (!drafts.has(key)) drafts.set(key, structuredClone(s.form));
   const form = drafts.get(key), photo = photoOf(s);
@@ -362,15 +423,22 @@ function correctScreen(s, title) {
   const send = button("Check and enter", async () => {
     clearTimeout(timer);
     await act("correct?id=" + s.id, JSON.stringify(form), answer => {
-      if (!answer.ok) { judge(answer); return say("Not entered yet. Put right what is marked in red first.", true); }
+      if (!answer.ok) {
+        judge(answer);
+        const first = answer.problems.find(p => !p.confirmed);
+        body.rows[first.row]?.scrollIntoView({ block: "center" });
+        if (first.row === null) scrollTo(0, 0);
+        return say(`Not entered yet. ${first.text}`, true);
+      }
       drafts.delete(key);
-      const mode = state.mode;
-      go("main");
-      say(mode === "paused" || mode === "pausing" ? `Sheet ${s.pos} is typed into the ERP when you press Resume all.` : `Sheet ${s.pos} is typed into the ERP next.`);
+      const mode = state.mode, next = nextSheet(s, from);
+      next ? go("sheet", next.id, from) : go("main");
+      say((mode === "paused" || mode === "pausing" ? `Sheet ${s.pos} is in the queue. It is typed into the ERP when you press Resume all.` : `Sheet ${s.pos} is in the queue and is typed into the ERP next.`)
+        + (next ? ` This is the next one to correct: sheet ${next.pos} of batch ${next.batch}.` : ""));
     });
   }, "main big");
 
-  let timer = 0, asked = 0;
+  let timer = 0, asked = 0, all = false;
   const changed = () => { clearTimeout(timer); timer = setTimeout(look, 250); };
   async function look() {
     const mine = ++asked;
@@ -384,11 +452,15 @@ function correctScreen(s, title) {
     form.confirmed = answer.confirmed;
     const open = answer.problems.filter(p => !p.confirmed), wrong = new Set(open.map(p => p.row).filter(r => r !== null));
     const told = s.problems.filter(p => !p.code && p.text);      // what the ERP said, or what was wrong with the photo
-    list.replaceChildren(...told.map(p => el("li", { class: "told" }, p.text)), ...answer.problems.map(p => el("li", { class: p.confirmed ? "done" : "" }, p.text,
+    const dim = open.filter(p => p.code === "look" && p.row !== null), top = answer.problems.length > 1 && open.find(p => p.code === "look" && p.row === null);
+    const rest = answer.problems.filter(p => !dim.includes(p) && p !== top), short = rest.length > SHOWN + 1 && !all;
+    list.replaceChildren(...told.map(p => el("li", { class: "told" }, p.text)), ...(dim.length ? [el("li", {}, dim.length === 1 ? dim[0].text
+      : `${dim.length} lines are not clear. Compare each red line with the paper and tick it.`)] : []), ...(short ? rest.slice(0, SHOWN) : rest).map(p => el("li", { class: p.confirmed ? "done" : "" }, p.text,
       p.confirm && el("label", { class: "tick" }, el("input", { type: "checkbox", checked: p.confirmed, onchange(e) {
         form.confirmed = e.target.checked ? [...form.confirmed, p.text] : form.confirmed.filter(t => t !== p.text);
         look();
       } }), p.code === "colour" ? "Yes. I looked in the ERP." : p.code === "new_box" ? "Yes. This is the size of the box." : "This is right. We counted again."))));
+    if (short) list.append(el("li", {}, button(`Show ${rest.length - SHOWN} more`, () => { all = true; judge(answer); }, "small")));
     if (!open.length) list.append(el("li", { class: "good" }, "Everything fits."));
     list.classList.toggle("fits", !open.length);
     [...body.rows].forEach((row, i) => { row.classList.toggle("wrong", wrong.has(i)); row.querySelector(".product").textContent = answer.lines[i] || ""; });
@@ -405,7 +477,7 @@ function correctScreen(s, title) {
     body.replaceChildren(...form.rows.map((r, i) => {
       const doubt = new Set((r.doubts || []).flatMap(d => UNCLEAR[d] || []));
       const cell = (name, label, more = {}) => el("td", {}, field(r, name, `Line ${i + 1} ${label}`, { class: name + (doubt.has(name) ? " unclear" : ""), inputMode: "decimal", ...more }));
-      return el("tr", {}, cell("first", "first carton", { onchange: sort }), cell("last", "last carton"), cell("size", "size", { inputMode: "text" }), cell("pieces", "pieces"),
+      return el("tr", { onfocusin() { photo.follow(r.line ?? undefined); } }, cell("first", "first carton", { onchange: sort }), cell("last", "last carton"), cell("size", "size", { inputMode: "text" }), cell("pieces", "pieces"),
         el("td", { class: "number product" }), cell("net", "net"), cell("gross", "gross"),
         el("td", { class: "act" }, r.unclear && tick(r, `Line ${i + 1} compared`),
           button("Delete", () => { form.rows.splice(i, 1); lines(); look(); }, "small", { "aria-label": `Delete line ${i + 1}` })));

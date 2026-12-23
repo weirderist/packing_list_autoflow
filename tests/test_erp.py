@@ -53,7 +53,8 @@ def test_a_sheet_is_entered_exactly(erp, settings, login, mode):
 def test_the_list_of_orders_is_only_looked_at(erp, settings, login, mode):
     erp.mode = mode
     with Session(replace(settings, login=login), practice=False, headless=True, patience=6) as s:
-        found = s.orders()
+        known = s.known()
+        found = known.orders
         assert set(found) == {"123456700", "123456800", "123456900", "123457000", "123457100"} and len(found["123457000"]) == 2
         assert same_style("T10554-ABC-R0SE-551", found["123456700"][0]) and s.enter(sheet()).state == "entered"         # the page is ready for work again
     assert erp.save_requests == 1
@@ -67,7 +68,7 @@ def test_practice_never_saves_and_the_same_order_is_not_entered_twice(erp, setti
     assert run(settings, sheet(), practice=True).state == "practised"
     assert erp.save_requests == 0
     first, second = run(settings, sheet(), sheet())
-    assert first.state == "entered" and second.state == "skipped" and "already in the ERP" in second.reason
+    assert first.state == "entered" and second.state == "already" and "already in the ERP" in second.reason
     assert erp.save_requests == 1
 
 
@@ -102,8 +103,8 @@ def test_sheets_that_do_not_fit_the_order_are_skipped_and_the_next_one_goes_in(e
     two_styles = copy.replace(sheet(), order="123457000", style="T40S15-ABC-NERO1-51")
     short = copy.deepcopy(sheet()); short.rows = short.rows[:3]; short.total = 228
     got = run(settings, unknown, other_style, no_ship, colours, two_styles, short, sheet())
-    assert [g.state for g in got] == ["skipped"] * 6 + ["entered"], got
-    for outcome, words in zip(got, ["was not found", "style on the sheet", "by sea or by air", "colours RED, GREEN in the ERP. The sheet says BLUE", "2 different entries", "Size 40: 0 packed, 190 ordered"]):
+    assert [g.state for g in got] == ["no_order"] + ["skipped"] * 5 + ["entered"], got
+    for outcome, words in zip(got, ["is not in the ERP", "style on the sheet", "by sea or by air", "colours RED, GREEN in the ERP. The sheet says BLUE", "2 different entries", "Size 40: 0 packed, 190 ordered"]):
         assert words in outcome.reason
     assert erp.save_requests == 1
 
@@ -151,10 +152,31 @@ def test_every_colour_of_an_order_is_a_packing_list_of_its_own(erp, settings):
     assert [(r["colour"], r["size"], r["from"], r["pcs"]) for r in erp.saved[0]["rows"]] == [("RED", "36", 1, 20), ("RED", "38", 2, 20)]
     known = {red.erp_no: "Red"}
     again = run(settings, of_colour("RED"), known=known)
-    assert again.state == "skipped" and "already in the ERP: DEMO-IPL-00001" in again.reason and again.questions == ()
+    assert again.state == "already" and "already in the ERP: DEMO-IPL-00001" in again.reason and again.questions == ()
     green = run(settings, of_colour("GREEN", 21, 19), known=known)                    # the number of the new entry, not of the first one
     assert (green.state, green.erp_no) == ("entered", "DEMO-IPL-00002"), green
     assert [(r["colour"], r["pcs"]) for r in erp.saved[1]["rows"]] == [("GREEN", 21), ("GREEN", 19)] and erp.save_requests == 2
+
+
+def in_erp(no, order, style, pieces):
+    return {"no": no, "job": "X", "ref": f"{order}-DEMO-{style}", "style": style, "order": "X", "supplier": "X", "quantity": pieces, "rows": []}
+
+
+def test_what_is_entered_already_is_looked_up_without_typing(erp, settings):
+    erp.saved = [in_erp("DEMO-IPL-00031", "123456700", "T10S54-ABC-ROSE-551", 419), in_erp("DEMO-IPL-00032", "123456900", "T30S15-ABC-IRIS-553", 40)]
+    with Session(settings, practice=False, headless=True, patience=6) as s:
+        known = s.known()
+        assert {no: [str(e) for e in found] for no, found in known.entries.items()} == {
+            "123456700": ["DEMO-IPL-00031, 419 pieces"], "123456900": ["DEMO-IPL-00032, 40 pieces"], "100000100": ["DEMO-IPL-00000, 12 pieces"]}
+        found = s.look_up(sheet())
+        assert found.state == "already" and "DEMO-IPL-00031, 419 pieces. This sheet has 426" in found.reason
+        assert s.look_up(of_colour("GREEN")) is None                                        # two colours: only a person knows which one it is
+        assert s.look_up(of_colour("GREEN"), {"DEMO-IPL-00032": "Green"}).state == "already"   # entered by this program
+        assert s.look_up(replace(sheet(), order="123456800")) is None
+        erp.saved[0]["quantity"] = 200
+        assert s.look_up(sheet()).state == "skipped"
+        assert s.enter(replace(sheet(), order="999999999")).state == "no_order"
+    assert erp.save_requests == 0
 
 
 def test_an_entry_of_unknown_colour_is_a_question(erp, settings):

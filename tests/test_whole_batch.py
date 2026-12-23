@@ -50,9 +50,9 @@ def test_only_the_good_sheet_is_saved_and_only_once(office):
     office.engine.start()
     got = finish(office.engine)
     assert got["b.jpg"] == ("entered", "", "DEMO-IPL-00001"), got
-    assert got["a.jpg"][0] == "skipped" and "do not fit" in got["a.jpg"][1]
-    assert got["c.jpg"][0] == "skipped" and "was not found" in got["c.jpg"][1]
-    assert got["d.jpg"][0] == "skipped" and "already entered" in got["d.jpg"][1]
+    assert got["a.jpg"][0] == "already" and "was already entered in batch 1, sheet 2" in got["a.jpg"][1]          # the same order with a wrong weight: settled by b
+    assert got["c.jpg"][0] == "no_order" and "is not in the ERP" in got["c.jpg"][1]
+    assert got["d.jpg"][0] == "already" and "already entered" in got["d.jpg"][1]
     assert office.erp.save_requests == 1 and office.erp.saved[0]["quantity"] == 426
 
 
@@ -67,7 +67,7 @@ def test_the_erp_settles_an_unclear_order_number(office):
     office.engine._load_parts = lambda: Parts(read_photo, lambda s: Session(for_erp(ErpSettings, s), s.practice, headless=True, patience=6), StopBatch, lists_orders=True)
     office.engine.start()
     got = finish(office.engine)
-    assert seen == [5] * 4 and sorted(s for s, _, _ in got.values()) == ["entered", "skipped", "skipped", "skipped"], got
+    assert seen == [5] * 4 and sorted(s for s, _, _ in got.values()) == ["already", "already", "already", "entered"], got
     assert office.erp.save_requests == 1
 
 
