@@ -5,6 +5,7 @@ html, body { height: 100%; }
 body { margin: 0; font: 17px/1.45 "Segoe UI", Arial, sans-serif; color: var(--ink); background: var(--back); }
 h1, h2, h3, p { margin: 0; }
 h1 { font-size: 20px; font-weight: 600; }
+h1 small { margin-left: 8px; font-size: 14px; font-weight: 400; color: var(--soft); }
 h2 { font-size: 26px; font-weight: 600; line-height: 1.25; }
 h3 { font-size: 19px; font-weight: 600; margin: 24px 0 8px; }
 header { display: flex; align-items: center; justify-content: space-between; padding: 8px 24px; background: #fff; border-bottom: 1px solid var(--line); }

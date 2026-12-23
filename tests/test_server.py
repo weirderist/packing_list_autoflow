@@ -3,10 +3,11 @@ import http.client
 import json
 import logging
 import threading
+import zipfile
 
 import pytest
 
-from packflow import inbox, paths, server, settings, update
+from packflow import correct, inbox, learning, paths, server, settings, update
 from tests.fakes import HEAD, World, until
 
 PASSWORD = "Made-Up-Pass-77"
@@ -188,6 +189,48 @@ def test_a_version_that_cannot_report_ends_before_a_batch(tmp_path, monkeypatch,
     for handler in set(server.log.handlers) - set(before):
         handler.close()
         server.log.removeHandler(handler)
+
+
+def test_finished_sheets_go_into_one_file_for_training_once(page, monkeypatch):
+    opened = []
+    monkeypatch.setattr(server.os, "startfile", opened.append, raising=False)
+    page.post("/api/settings", json.dumps(FORM))
+    for name, text in [("a", "100000001"), ("b", "100000004 wrong"), ("c", "100000005 wrong")]:
+        page.post(f"/api/add?group=g&name={name}.jpg", HEAD + text.encode())
+    page.post("/api/added?group=g")
+    page.post("/api/start")
+    until(lambda: [s["state"] for s in page.app.store.sheets(1)] == ["entered", "skipped", "skipped"])
+    corrected = page.app.store.sheets(1)[1]
+    form = correct.as_form(corrected)
+    form["rows"][1]["net"] = "8"
+    assert page.post(f"/api/correct?id={corrected['id']}", json.dumps(form).encode())["ok"]
+    until(lambda: [s["state"] for s in page.app.store.sheets(1)] == ["entered", "entered", "skipped"])
+    answer = page.post("/api/for_training")
+    assert answer["sheets"] == 2 and opened == [paths.learning()]            # the skipped one is not proven
+    with zipfile.ZipFile(paths.learning() / answer["file"]) as file:
+        assert file.testzip() is None
+        sheets = json.loads(file.read("sheets.json"))["sheets"]
+        assert [file.read(s["photo"]) for s in sheets] == [HEAD + b"100000001", HEAD + b"100000004 wrong"]
+        everything = b"".join(file.read(n) for n in file.namelist())
+    assert sheets[1]["sheet"]["rows"][1]["net"] == 8000
+    assert sheets[0]["read_as"] is None and sheets[1]["read_as"]["rows"][1]["net"] == corrected["sheet"]["rows"][1]["net"] != 8000
+    assert not any(FORM[k].encode() in everything for k in ("erp_url", "user", "password"))
+    status, data, _ = page.ask("POST", "/api/for_training", b"")
+    assert status == 409 and "no new finished sheets" in json.loads(data)["error"]
+
+
+def test_a_full_disk_leaves_the_sheets_for_the_next_file(page, monkeypatch):
+    monkeypatch.setattr(server.os, "startfile", lambda folder: None, raising=False)
+    page.post("/api/settings", json.dumps(FORM))
+    page.post("/api/add?group=g&name=a.jpg", HEAD + b"100000001")
+    page.post("/api/added?group=g")
+    page.post("/api/start")
+    until(lambda: [s["state"] for s in page.app.store.sheets(1)] == ["entered"])
+    with monkeypatch.context() as m:
+        m.setattr(learning.zipfile.ZipFile, "write", lambda *a: (_ for _ in ()).throw(OSError(28, "full")))
+        status, data, _ = page.ask("POST", "/api/for_training", b"")
+    assert status == 409 and "disk full" in json.loads(data)["error"] and not list(paths.learning().iterdir())
+    assert page.post("/api/for_training")["sheets"] == 1
 
 
 def test_from_the_source_code_an_update_is_refused(page):

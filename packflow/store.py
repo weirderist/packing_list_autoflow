@@ -28,7 +28,7 @@ create table if not exists sheets (
     path text not null, hash text not null default '', state text not null default 'waiting', order_no text not null default '',
     sheet text not null default '', page text not null default '', boxes text not null default '[]',
     problems text not null default '[]', erp_no text not null default '', updated text not null,
-    confirmed text not null default '[]', by_hand text not null default '');
+    confirmed text not null default '[]', by_hand text not null default '', packed text not null default '');
 create index if not exists sheets_batch on sheets(batch, state);
 create index if not exists sheets_state on sheets(state);
 create index if not exists sheets_hash on sheets(hash);
@@ -53,7 +53,7 @@ class Store:
         self._db.execute("pragma journal_mode = wal")
         self._db.execute("pragma synchronous = full")     # a power cut must not lose "saving"
         self._db.executescript(TABLES)
-        for table, name, start in (("sheets", "confirmed", "[]"), ("sheets", "by_hand", ""), ("batches", "source", ""), ("batches", "grp", "")):
+        for table, name, start in (("sheets", "confirmed", "[]"), ("sheets", "by_hand", ""), ("sheets", "packed", ""), ("batches", "source", ""), ("batches", "grp", "")):
             if name not in {r["name"] for r in self._db.execute(f"pragma table_info({table})")}:       # a database from an older version
                 self._db.execute(f"alter table {table} add column {name} text not null default '{start}'")
 
@@ -135,6 +135,15 @@ class Store:
         """The sheets behind a number of tally(), the latest batch first."""
         return [_unpacked(r) for r in self._all("select * from sheets where state = ? and updated >= ? order by batch desc, pos limit ?",
                                                 [state, now()[:10] if state in DONE_TODAY else "", limit])]
+
+    def not_packed(self) -> list[dict]:
+        """Finished sheets that are in no file for the training yet."""
+        return [_unpacked(r) for r in self._all("select * from sheets where state in ('entered', 'practised') and packed = '' and sheet != '' order by id")]
+
+    def packed(self, sheets: Iterable[int], file: str) -> None:
+        with self._lock:
+            for sheet in sheets:
+                self._run("update sheets set packed = ? where id = ?", [file, sheet])
 
     def move(self, sheet: int, before: Iterable[str], state: str, /, **values) -> bool:
         """Change the state, but only from one of the states in `before`. False when the sheet was in another state."""

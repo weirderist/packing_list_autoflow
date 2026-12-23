@@ -101,6 +101,8 @@ async function refresh() {
     if (here.name === "settings") data = drawn ? null : await api("settings");
     if (here !== place) return;
     $("practice").hidden = !state.practice;
+    $("beta").hidden = !state.version.startsWith("0.");
+    $("beta").textContent = "Beta " + state.version;
     for (const name of ["main", "history", "phones", "settings", "update"]) $("nav-" + name).classList.toggle("here", name === here.name);
     const text = data && JSON.stringify(["main", "sheet"].includes(here.name) ? data : [data, state.practice, state.mode, state.wanted]);
     if (data === null || text === drawn || pressed) return;
@@ -628,6 +630,8 @@ function settingsScreen(s) {
     field("Allowed difference from the ordered quantity, in percent", "", text("over_percent", s.over_percent, { type: "number", min: 0, max: 100 }), "over_percent"),
     field("Address for phone photos", "Starts with https://. Leave empty if phones are not used.", text("phone_address", s.phone_address), "phone_address"),
     field("Inbox shortcut on the desktop", "Photos that are put in this folder together become one batch.", el("div", {}, button("Create shortcut", () => act("shortcut", "", () => say("The shortcut Inbox is on the desktop."))))),
+    field("Finished sheets for training", "One file with the photos and their right values, so that the program learns to read better. It stays on this PC until you copy it.", el("div", {}, button("Make the file", () => act("for_training", "",
+      a => say(`${a.sheets} ${a.sheets === 1 ? "sheet is" : "sheets are"} in the file "${a.file}". Its folder is open now.`))))),
     el("div", { class: "buttons" }, button("Save settings", save, "main"), button("Cancel", () => go("main")))));
 }
 

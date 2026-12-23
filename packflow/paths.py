@@ -24,6 +24,11 @@ def batch(number: int) -> Path:
     return _made(home() / "Batches" / f"{number:04d}")
 
 
+def learning() -> Path:
+    """Finished sheets, packed for the training of the readers."""
+    return _made(home() / "For training")
+
+
 def logs() -> Path:
     return _made(home() / "Logs")
 

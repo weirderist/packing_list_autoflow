@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import __version__, checks, correct, inbox, paths, settings, update
+from . import __version__, checks, correct, inbox, learning, paths, settings, update
 from .engine import Engine, load_parts
 from .inbox import Refused
 from .known import sure_pieces
@@ -164,6 +164,11 @@ class App:
             with settings.LOCK:
                 settings.save(settings.changed(settings.load(), form))
         return settings.load().public()
+
+    def for_training(self) -> dict:
+        file, count = learning.pack(self.store)
+        os.startfile(file.parent)
+        return {"file": file.name, "sheets": count}
 
     def new_photo(self, number: int, name: str, data: bytes) -> None:
         record = self._record(number)
@@ -318,6 +323,7 @@ class Handler(BaseHTTPRequestHandler):
             case "/api/phone_first": app.phones.first_code()
             case "/api/phone_new": app.phones.new_code(give_up="give_up" in ask)
             case "/api/phone_ok": app.phones.forget_problems()
+            case "/api/for_training": return app.for_training()
             case "/api/shortcut": inbox.make_shortcut()
             case "/api/open_inbox": os.startfile(paths.inbox())
             case "/api/update_look": app.updater.check()

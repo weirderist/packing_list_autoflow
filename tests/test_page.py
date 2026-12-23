@@ -53,6 +53,27 @@ def photo(page, name, text):
     return file
 
 
+def test_finished_sheets_are_packed_for_training(page, monkeypatch):
+    opened = []
+    monkeypatch.setattr(server.os, "startfile", opened.append, raising=False)
+    monkeypatch.setattr(server, "__version__", "0.9.1")
+    expect(page.locator("#beta")).to_have_text("Beta 0.9.1")
+    page.get_by_role("button", name="Settings", exact=True).click()
+    page.get_by_role("button", name="Make the file").click()
+    expect(page.get_by_text("There are no new finished sheets")).to_be_visible()
+    login(page)
+    page.set_input_files("#files", [photo(page, "a.jpg", A)])
+    page.get_by_role("button", name="Start", exact=True).click()
+    expect(page.get_by_text("Practised, not saved", exact=True)).to_be_visible()
+    assert opened == []
+    page.get_by_role("button", name="Settings", exact=True).click()
+    page.get_by_role("button", name="Make the file").click()
+    expect(page.get_by_text("1 sheet is in the file")).to_be_visible()
+    assert [f.suffix for f in opened[0].iterdir()] == [".zip"]
+    monkeypatch.setattr(server, "__version__", "1.0.0")
+    expect(page.locator("#beta")).to_be_hidden()
+
+
 def test_first_start_leads_to_the_settings(page):
     expect(page.get_by_role("heading", name="Fill in the ERP login")).to_be_visible()
     expect(page.get_by_role("button", name="Start", exact=True)).to_have_count(0)
