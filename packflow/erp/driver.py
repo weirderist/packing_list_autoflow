@@ -19,7 +19,7 @@ from playwright.sync_api import sync_playwright
 
 from ..checks import cartons_of, check, too_heavy, unanswered
 from ..sheet import Sheet, colour_key
-from .plan import NOT_ORDERED, TYPED, colour_questions, lines_for, our_colour, quantity_problems, same_style, size_key, totals_for, wrong_in_request
+from .plan import NOT_ORDERED, TYPED, colour_questions, lines_for, orders_of, our_colour, quantity_problems, same_style, size_key, totals_for, wrong_in_request
 
 TOOLS = (Path(__file__).with_name("page_tools.js")).read_text(encoding="utf-8")
 LIST_PATH = "/JobPackingListMain/JobPackingListMainIndex"
@@ -350,9 +350,27 @@ class Session:
             saving()
         return self._save(sheet)
 
-    def _open_order(self, sheet: Sheet) -> None:
+    def orders(self) -> dict[str, list[str]]:
+        """Every order that the ERP knows, with its styles. Only looks: nothing is typed or chosen."""
+        self._open_list()
+        self._open_add()
+        seen, since = None, time.monotonic()
+        while True:                                                     # the choices come some time after the window
+            now = self._js("choices", "RefNo") or []
+            if len(now) != seen:
+                seen, since = len(now), time.monotonic()
+            if time.monotonic() - since > (1.0 if len(now) > 1 else self.patience):
+                break
+            self.page.wait_for_timeout(200)
+        self._open(self.origin + LIST_PATH)
+        return orders_of(now)
+
+    def _open_add(self) -> None:
         self._press("ADD NEW")
         self._wait(lambda: self._js("scope", "Add PackingList", "LIST"), 'the window "Add PackingList"')
+
+    def _open_order(self, sheet: Sheet) -> None:
+        self._open_add()
         self._choose("RefNo", sheet.order, lambda t: bool(re.match(rf"{sheet.order}(?!\d)", t)), f"Order {sheet.order} was not found in the ERP")
         self._press("LIST")
         table = self._wait(lambda: (t := self._js("read", FOUND)) and t["rows"] and t, "the order after LIST")

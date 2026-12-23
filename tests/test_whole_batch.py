@@ -56,6 +56,21 @@ def test_only_the_good_sheet_is_saved_and_only_once(office):
     assert office.erp.save_requests == 1 and office.erp.saved[0]["quantity"] == 426
 
 
+def test_the_erp_settles_an_unclear_order_number(office):
+    """The list is copied once, before the first photo is read."""
+    seen = []
+
+    def read_photo(photo, orders=None):
+        seen.append(len(orders or {}))
+        unclear = copy.replace(sheet(), doubts=[] if "123456700" in (orders or {}) else ["order number"])
+        return SimpleNamespace(sheet=unclear, retake=None, page=None, row_boxes=[])
+    office.engine._load_parts = lambda: Parts(read_photo, lambda s: Session(for_erp(ErpSettings, s), s.practice, headless=True, patience=6), StopBatch, lists_orders=True)
+    office.engine.start()
+    got = finish(office.engine)
+    assert seen == [5] * 4 and sorted(s for s, _, _ in got.values()) == ["entered", "skipped", "skipped", "skipped"], got
+    assert office.erp.save_requests == 1
+
+
 def test_practice_first_then_for_real(office):
     office.chosen = settings.replace(office.chosen, practice=True)
     office.engine.start()

@@ -28,6 +28,12 @@
     }
     return best;
   }
+  // Every choice of a drop-down, also of one that the page hides behind its own search box.
+  function choices(label) {
+    let c = control(label);
+    if (c && c.tagName !== "SELECT") c = [...(c.closest(".select2-container")?.parentElement || c.parentElement).querySelectorAll("select")].pop();
+    return c && c.options ? [...c.options].map(o => o.textContent.trim()) : null;
+  }
   function button(text) {
     const want = tight(text), all = [...root().querySelectorAll("button, a, input[type=button], input[type=submit], [role=button], [role=tab], li, span, div")];
     return all.filter(e => seen(e) && tight(e.tagName === "INPUT" ? e.value : e.textContent) === want).pop() || null;
@@ -73,5 +79,5 @@
     const labels = [...w.querySelectorAll("[id^=Alertlabel]")].filter(seen).map(e => e.innerText.trim()).filter(Boolean);
     return labels.join(" ") || w.innerText.trim();
   }
-  window.__pf = {control, button, read, ids, cell, scope, popup};
+  window.__pf = {control, choices, button, read, ids, cell, scope, popup};
 })()

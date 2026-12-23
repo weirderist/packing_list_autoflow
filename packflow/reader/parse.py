@@ -39,7 +39,8 @@ class Parsed:
     head: dict[str, float] = field(default_factory=dict)            # the same for the header fields and the page total
     mended: list[set[str]] = field(default_factory=list)            # for each row: fields where decode.py chose something else than the most probable text says
     mended_total: bool = False
-
+    orders: dict[str, float] = field(default_factory=dict)          # every order number that the ink allows -> its cost in nats
+    orders_end: float = 0.0                                         # what was not looked at costs at least this
 
 @dataclass(frozen=True)
 class _Way:

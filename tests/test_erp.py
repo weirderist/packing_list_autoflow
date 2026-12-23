@@ -6,7 +6,7 @@ import pytest
 
 from packflow.checks import check, too_heavy
 from packflow.erp import ErpSettings, Session, StopBatch
-from packflow.erp.plan import colour_questions, our_colour, quantity_problems, same_style, totals_for
+from packflow.erp.plan import colour_questions, orders_of, our_colour, quantity_problems, same_style, totals_for
 from packflow.sheet import Row, Sheet
 from practice_erp.server import PracticeErp
 
@@ -47,6 +47,20 @@ def test_a_sheet_is_entered_exactly(erp, settings, login, mode):
     assert [(r["from"], r["to"], r["size"], r["no"], r["pcs"], r["nw"], r["gw"], r["box"]) for r in saved["rows"]] == [
         (1, 3, "36", 3, 20, 5, 6, "40X30X40"), (4, 4, "36", 1, 18, 4.5, 5.2, "40X30X20"), (5, 10, "38", 6, 25, 6.7, 7.7, "40X30X40"),
         (11, 18, "40", 8, 24, 6.9, 7.9, "40X30X40"), (19, 19, "40", 1, 6, 1.8, 2.5, "40X30X20")]
+
+
+@pytest.mark.parametrize("login, mode", [("supplier", "embed"), ("master", "")])
+def test_the_list_of_orders_is_only_looked_at(erp, settings, login, mode):
+    erp.mode = mode
+    with Session(replace(settings, login=login), practice=False, headless=True, patience=6) as s:
+        found = s.orders()
+        assert set(found) == {"123456700", "123456800", "123456900", "123457000", "123457100"} and len(found["123457000"]) == 2
+        assert same_style("T10554-ABC-R0SE-551", found["123456700"][0]) and s.enter(sheet()).state == "entered"         # the page is ready for work again
+    assert erp.save_requests == 1
+
+
+def test_references_become_orders():
+    assert orders_of(["--Select Ref No--", "123456789-T10-ABC", "123456789 - T20-XYZ(155)", "123456-OLD-11", "1234567890-TEN", ""]) == {"123456789": ["T10-ABC", "T20-XYZ(155)"]}
 
 
 def test_practice_never_saves_and_the_same_order_is_not_entered_twice(erp, settings):

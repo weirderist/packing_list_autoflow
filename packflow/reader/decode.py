@@ -532,8 +532,8 @@ NUMBER = re.compile(r"\d{4}")
 _known_label = lru_cache(4096)(_label)
 
 
-def _digits(prob: np.ndarray, name: str, several: bool = False) -> tuple[str, float, float] | None:
-    """Order or article number of a header line: value, cost, margin. `several`: the line has more than one entry."""
+def _digits(prob: np.ndarray, name: str, several: bool = False) -> tuple[dict[str, float], float]:
+    """All order or article numbers that a header line may show, with their costs, and the least cost of the others. `several`: more than one entry."""
     pieces, whole = _pieces(_merged(prob), SIGNS)
     (found, full), values = _joined(pieces), {}
     length = 9 if name == "order" else 6
@@ -544,11 +544,7 @@ def _digits(prob: np.ndarray, name: str, several: bool = False) -> tuple[str, fl
             value = re.sub(r"[ .,:\-/()]", "", text[at:])
             if label == name and value.isdigit() and len(value) == length:
                 _add(values, value, cost)
-    if not values:
-        return None
-    value = min(values, key=values.get)
-    rivals = [c for v, c in values.items() if v != value]
-    return value, max(0.0, values[value]), max(0.0, min([whole, full] + rivals) - values[value])
+    return values, min(whole, full)
 
 
 # --- all together
@@ -789,10 +785,13 @@ def _header(plain: Parsed, lines: Sequence[Written], tables: Sequence[np.ndarray
     out = Parsed(replace(plain.sheet, rows=[], doubts=[*plain.sheet.doubts]), [], [], dict(plain.head))
     for name in ("order", "article"):
         at = [i for i, line in enumerate(lines) if line.kind == "header" for entry in entries(line) if _label(entry.text)[0] == name]
-        got = _digits(tables[at[0]], name, len(parts(lines[at[0]].text)) > 1) if len(at) == 1 else None
-        if got is None:
+        values, end = _digits(tables[at[0]], name, len(parts(lines[at[0]].text)) > 1) if len(at) == 1 else ({}, 0.0)
+        if not values:
             continue
-        value, cost, margin = got
+        if name == "order":
+            out.orders, out.orders_end = values, end
+        value = min(values, key=values.get)
+        cost, margin = max(0.0, values[value]), max(0.0, min([end] + [c for v, c in values.items() if v != value]) - values[value])
         setattr(out.sheet, name, value)
         out.head[name] = sureness(margin)
         out.sheet.doubts = [d for d in out.sheet.doubts if d != HEAD[name]]

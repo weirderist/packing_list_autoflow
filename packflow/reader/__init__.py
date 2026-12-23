@@ -43,8 +43,8 @@ def load_models() -> list:
         return _models
 
 
-def read_photo(path: str | Path, development: bool = False) -> Reading:
-    """Reads one photo. `development` lets a single recogniser through; the program itself never sets it."""
+def read_photo(path: str | Path, development: bool = False, orders: dict[str, list[str]] | None = None) -> Reading:
+    """Reads one photo. `development` lets a single recogniser through; the program itself never sets it. `orders`: the ERP's orders and their styles."""
     models = load_models()
     from .decode import decode_page
     from .join import join                                      # OpenCV is loaded with the first photo, not with the program
@@ -75,7 +75,7 @@ def read_photo(path: str | Path, development: bool = False) -> Reading:
             seen = [model.look(line.crop, line.kind) for line in lines]
             readings.append(decode_page([Written(line.kind, t.text, tuple(t.confidence)) for line, (_, t) in zip(lines, seen)], [table for table, _ in seen]))
     boxes = [tuple(int(n) for n in lines[i].box) for i in readings[0].sources]
-    return Reading(join(readings, development=development), None, kept, boxes)
+    return Reading(join(readings, development=development, orders=orders), None, kept, boxes)
 
 
 def _keep(image, photo: str | Path) -> Path | None:

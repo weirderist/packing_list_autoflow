@@ -25,6 +25,7 @@ from .store import Store, reason, to_sheet
 log = logging.getLogger("packflow")
 STARTING = "The program is starting again"
 NO_SHIP = "The sheet does not say Sea or Air"
+FRESH = 6 * 3600             # seconds for which the ERP's list of orders is good
 QUIET = 90                   # seconds without another photo of a batch that is still arriving; then it is complete
 # A phone gives the photos that were chosen together the same first 16 digits, then how many there are and which one this is.
 PHONE = re.compile(r"([0-9a-f]{16})([0-9a-f]{2})([0-9a-f]{2})[0-9a-f]{12} (.+\.(?:jpg|png))")
@@ -38,6 +39,7 @@ class Parts:
     session: Callable[[settings.Settings], object]        # a context manager with enter(sheet, saving)
     stop_batch: type[Exception]
     load_models: Callable[[], object] = lambda: None      # raises ReaderError
+    lists_orders: bool = False                            # the session has orders(), and read_photo takes them
 
 
 class Cancelled(Exception):
@@ -55,7 +57,7 @@ def load_parts() -> Parts:
     except ImportError:
         log.exception("erp")
         raise Refused("The ERP connection is not available yet") from None
-    return Parts(read_photo, lambda chosen: Session(for_erp(ErpSettings, chosen), chosen.practice), StopBatch, load_models)
+    return Parts(read_photo, lambda chosen: Session(for_erp(ErpSettings, chosen), chosen.practice), StopBatch, load_models, lists_orders=True)
 
 
 def for_erp(kind: type, chosen: settings.Settings):
@@ -79,6 +81,8 @@ class Engine:
         self._ended = threading.Event()
         self.typing: int | None = None   # the sheet that is in the ERP now
         self.cancelled = False           # the person skipped it before SAVE
+        self.orders: dict[str, list[str]] = {}   # what the ERP knows: order number -> styles. It settles numbers that are not clear on the paper
+        self._orders_from = None, 0.0            # the address they came from, and when
         self.reading = False             # a photo is being read, also for a moment after Stop
         self.changed = threading.Condition(threading.RLock())
         store.recover()
@@ -406,6 +410,10 @@ class Engine:
                 if session is None:
                     chosen = self._load_settings()
                     session = self._open_session(chosen)
+                if step == "orders":
+                    if session is not None:
+                        self._look_up_orders(session, chosen)
+                    continue
                 if session is not None and not self._enter(session, step["id"], chosen):
                     self._close_session(session)
                     session = None
@@ -414,12 +422,36 @@ class Engine:
                 self.typing = None
                 self._halt("The program had an internal error. Press Resume to carry on.")
 
+    def _orders_due(self) -> bool:
+        """The list is copied before the first photo is read, and again when it is old or from another address."""
+        if self.mode != "running" or not self._parts.lists_orders or not self.store.in_state("waiting"):
+            return False
+        address, at = self._orders_from
+        return address != self._load_settings().erp_url or time.monotonic() - at > FRESH
+
+    def _look_up_orders(self, session, chosen: settings.Settings) -> None:
+        """Without the list every sheet is read as before, so nothing stops when it cannot be had."""
+        found = {}
+        try:
+            found = session.orders()
+        except self._parts.stop_batch as stop:
+            self._halt(chosen.scrub(str(stop)))
+            return
+        except Exception:
+            log.exception("the list of orders")
+        with self.changed:
+            self.orders, self._orders_from = found, (chosen.erp_url, time.monotonic())
+            log.info("the ERP knows %d orders", len(found))
+            self.changed.notify_all()
+
     def _next_step(self):
-        """None: wait. A sheet: type it. "rest": close the ERP, then settle. "quit": end."""
+        """None: wait. A sheet: type it. "orders": copy the ERP's list of orders. "rest": close the ERP, then settle. "quit": end."""
         if self.mode == "closed":
             return "quit"
         if self.mode in ("idle", "paused"):
             return None
+        if self._orders_due():
+            return "orders"
         if self.mode == "running":
             while True:
                 if self.store.batch_state(self.batch) == "running":
@@ -558,7 +590,7 @@ class Engine:
 
     def _next_photo(self) -> dict | None:
         """The next photo of this batch; after its last one the first photo of the batch that comes next."""
-        if self.mode != "running":
+        if self.mode != "running" or self._orders_due():
             return None
         for batch, state in ((self.batch, "running"), (self._coming(), "queued")):
             if self.store.batch_state(batch) != state:
@@ -587,7 +619,7 @@ class Engine:
         if twin := self.store.same_photo(record, fingerprint, chosen.practice):
             return "skipped", {"problems": [reason(f"The same photo {_where(twin)}")]}
         try:
-            reading = self._parts.read_photo(photo)
+            reading = self._parts.read_photo(photo, orders=self.orders) if self.orders else self._parts.read_photo(photo)
             values = {"page": str(reading.page or ""), "boxes": [[int(n) for n in box] for box in reading.row_boxes or []]}
             sheet = reading.sheet
             if sheet is not None:

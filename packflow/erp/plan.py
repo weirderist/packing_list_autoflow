@@ -8,22 +8,19 @@ from decimal import Decimal
 from difflib import SequenceMatcher
 
 from ..checks import boxes_of
-from ..sheet import Row, Sheet, colour_key
-
-_LOOKALIKE = str.maketrans("SOIZBG", "501286")
-
+from ..sheet import Row, Sheet, colour_key, same_style
 
 def size_key(text: str) -> tuple[int, ...]:
     return tuple(int(n) for n in re.findall(r"\d+", text))
 
 
-def same_style(sheet_style: str, erp_style: str) -> bool:
-    """Handwriting mixes up S and 5, O and 0. The order number has already matched, so this only confirms it."""
-    def plain(s: str) -> str:
-        s = re.sub(r"(\s*\([^)]*\))+\s*$", "", s.upper().strip())      # "(155)(CMIA)" at the end is the ERP's own note
-        return re.sub(r"[^A-Z0-9]", "", s).translate(_LOOKALIKE)
-    a, b = plain(sheet_style), plain(erp_style)
-    return bool(a and b) and SequenceMatcher(None, a, b, autojunk=False).ratio() >= 0.7
+def orders_of(references: list[str]) -> dict[str, list[str]]:
+    """The ERP's drop-down of references ("123456789-T10-ABC-...") as order number -> styles. Older orders have 6 digits and are never on our sheets."""
+    out: dict[str, list[str]] = {}
+    for text in references:
+        if m := re.match(r"(\d{9})(?!\d)\W*(.*)", text.strip()):
+            out.setdefault(m[1], []).append(m[2])
+    return out
 
 
 NOT_ORDERED = "is not in this order"         # nobody can confirm this one: the ERP has no line for it

@@ -86,6 +86,48 @@ def test_a_correction_only_one_reading_saw():
     assert unclear(join([a, b])) and unclear(join([b, a]))
 
 
+# --- an unclear order number and the ERP's own list
+
+STYLE, OTHER = "T10S10-ABC-DEMO-100", "W99X44-QQQ-OTHER-777"
+LISTED = {"990000001": [STYLE], "990000007": [OTHER], "980000001": [STYLE], "123456700": [STYLE]}
+
+
+def seen_as(orders, end=9.0, style=STYLE):
+    """A reading whose ink allows these order numbers, with their costs; nothing is sure."""
+    page = read({0: f"STYLE: {style}"}, weak=(1, 8))
+    page.orders, page.orders_end = dict(orders), end
+    return page
+
+
+def order_of(a, b, orders=LISTED):
+    sheet = join([a, b], orders=orders)
+    return "" if "order number" in sheet.doubts else sheet.order
+
+
+def test_the_erp_settles_an_unclear_order_number():
+    a, b = seen_as({"990000004": 0.2, "990000001": 1.9}), seen_as({"990000001": 0.4, "990000009": 0.6})         # neither 4 nor 9 is an order
+    assert order_of(a, b) == order_of(b, a) == "990000001"
+    assert order_of(a, b, None) == order_of(a, b, {}) == ""
+
+
+@pytest.mark.parametrize("a, b", [
+    (seen_as({"990000001": 0.4, "990000007": 0.9}), seen_as({"990000001": 0.4})),               # two orders of the ERP look alike here
+    (seen_as({"990000001": 0.4}), seen_as({"980000001": 0.4})),                                 # the readers find different orders
+    (seen_as({"990000001": 0.4}), seen_as({"990000004": 0.4})),                                 # one of them finds none
+    (seen_as({"990000001": 7.5}), seen_as({"990000001": 0.4})),                                 # it is hardly what stands there
+    (seen_as({"990000001": 0.4}, end=2.0), seen_as({"990000001": 0.4})),                        # not everything was looked at
+    (seen_as({"990000007": 0.4}), seen_as({"990000007": 0.4})),                                 # the style on the sheet belongs to another order
+    (seen_as({}), seen_as({}))])
+def test_the_erp_does_not_settle_what_is_not_proven(a, b):
+    assert order_of(a, b) == order_of(b, a) == ""
+
+
+def test_a_clear_order_number_is_never_replaced():
+    a, b = read(), read()
+    a.orders = b.orders = {"990000001": 0.0, "123456700": 3.5}
+    assert order_of(a, b, {"123456700": [STYLE]}) == "990000001"
+
+
 # --- from a photo
 
 class Fake:

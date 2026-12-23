@@ -1,7 +1,9 @@
 """One handwritten packing list, as data. Weights are whole grams per carton, so no rounding ever happens."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 
 
 @dataclass
@@ -40,3 +42,15 @@ class Problem:
 def colour_key(text: str) -> str:
     """Two spellings of one colour are the same: "Red - Navy" is "RED NAVY"."""
     return "".join(c for c in text.upper() if c.isalnum())
+
+
+_LOOKALIKE = str.maketrans("SOIZBG", "501286")
+
+
+def same_style(sheet_style: str, erp_style: str) -> bool:
+    """Handwriting mixes up S and 5, O and 0. The order number has already matched, so this only confirms it."""
+    def plain(s: str) -> str:
+        s = re.sub(r"(\s*\([^)]*\))+\s*$", "", s.upper().strip())      # "(155)(CMIA)" at the end is the ERP's own note
+        return re.sub(r"[^A-Z0-9]", "", s).translate(_LOOKALIKE)
+    a, b = plain(sheet_style), plain(erp_style)
+    return bool(a and b) and SequenceMatcher(None, a, b, autojunk=False).ratio() >= 0.7
