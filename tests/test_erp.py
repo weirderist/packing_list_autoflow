@@ -255,6 +255,30 @@ def test_the_program_signs_out_at_the_end(erp, settings):
     assert erp.logouts == 1 and not erp.sessions
 
 
+def test_a_window_that_somebody_closes_does_not_leave_the_login_open(erp, settings):
+    """The owner closed the ERP window without knowing what it was. The ERP then refused the next login of the program itself."""
+    with Session(settings, practice=False, headless=True, patience=6) as s:
+        assert s.enter(sheet()).state == "entered"
+        s.page.close()
+        with pytest.raises(StopBatch, match="window was closed.*Press Resume") as stop:
+            s.enter(sheet())
+        assert not stop.value.passing and erp.sessions
+    assert erp.logouts == 1 and not erp.sessions
+    assert run(settings, sheet()).state == "already" and erp.save_requests == 1
+
+
+@pytest.mark.parametrize("practice", [True, False])
+def test_the_window_says_what_it_is_and_the_label_is_in_nobodys_way(erp, settings, practice):
+    with Session(settings, practice=practice, headless=True, patience=6) as s:
+        s._open_list()
+        label = s.page.locator("packflow-label")
+        assert label.is_visible() and "Autoflow" not in s.page.locator("html").text_content()
+        box = label.bounding_box()
+        under = s.page.evaluate("([x, y]) => document.elementFromPoint(x, y).tagName", [box["x"] + 5, box["y"] + 5])
+        assert box["height"] > 20 and box["y"] > 700 and under != "PACKFLOW-LABEL"
+        s.page.screenshot(path=str(settings.profile_dir.parent / "label.png"))
+
+
 def test_a_person_who_signs_in_during_the_batch_is_not_thrown_out(erp, settings):
     with Session(settings, practice=False, headless=True, patience=6) as s:
         assert s.enter(sheet()).state == "entered"

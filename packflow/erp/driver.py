@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import re
 import time
+import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
@@ -32,6 +33,16 @@ GRID = ["CTN From", "CTN To", "Size", "PCS/CTN", "NO CTN"]
 IN_USE = re.compile(r"already\s+log", re.I)            # "User Already LogIn - ..., Do you want to Relogin ?"
 IN_USE_TEXT = ("Failed to log in: someone else is using the same credentials. If nobody is, sign in to the ERP yourself once, log out there, "
                "and try again")
+CLOSED = "The ERP window was closed. No sheet is lost. Press Resume to go on"
+# Says what this window is, so that nobody closes it. It cannot be clicked, and it is hidden from everything that looks for words on the page.
+LABEL = """if (window.top === window) addEventListener("DOMContentLoaded", () => {
+    const e = document.createElement("packflow-label");
+    e.style.cssText = "position:fixed;left:0;bottom:0;z-index:2147483647;pointer-events:none";
+    const text = e.attachShadow({mode: "closed"}).appendChild(document.createElement("div"));
+    text.style.cssText = "background:#1d3b53;color:#fff;font:600 15px 'Segoe UI',sans-serif;padding:8px 16px";
+    text.textContent = %s;
+    document.documentElement.append(e);
+})"""
 CHANGES = re.compile(r"/(Save|Update|Delete)JobPackingList\b", re.I)      # requests that change something in the ERP
 
 
@@ -102,6 +113,7 @@ class Session:
         self._ids: dict[tuple[int, ...], list[str]] = {}       # size -> the ERP's own numbers of our colour and that size
         self._in_use = False                     # the ERP says that this login is open somewhere else
         self._inside = False                     # we are signed in, so we must sign out
+        self._cookies = ""                       # what the ERP knows this window by; only in memory
         self._sheet: Sheet | None = None
         self._job = ""
         self._may_save = self._sent = False      # the gate is open for one save; a save went through
@@ -122,6 +134,8 @@ class Session:
             self._pw.stop()
             raise StopBatch("Chrome could not be started. Choose Edge in Settings, or close other ERP windows of this program") from e
         self._ctx.add_init_script(TOOLS)
+        self._ctx.add_init_script(LABEL % json.dumps("Packing List Autoflow is working in this window. Please do not close it."
+                                                     + (" Practice mode: nothing is saved." if self.practice else "")))
         self.page = self._ctx.pages[0] if self._ctx.pages else self._ctx.new_page()
         self.page.set_default_timeout(self.patience * 1000)
         self.page.on("dialog", self._on_message)
@@ -133,12 +147,20 @@ class Session:
             if self._inside:                       # else the ERP says "already logged in" the next time, to the person too
                 self.page.goto(self.origin + "/Login/Logout", wait_until="commit", timeout=10_000)
         except BrowserError:
-            pass
+            self._sign_out_without_window()
         try:
             self._ctx.close()
         except BrowserError:
             pass
         self._pw.stop()
+
+    def _sign_out_without_window(self) -> None:
+        """Somebody closed the window. The ERP would keep the login open and refuse the next one, ours and the person's."""
+        request = urllib.request.Request(self.origin + "/Login/Logout", headers={"Cookie": self._cookies})
+        try:
+            urllib.request.urlopen(request, timeout=10).close()
+        except (OSError, ValueError):
+            pass
 
     def _on_message(self, box) -> None:
         if IN_USE.search(box.message):
@@ -309,6 +331,7 @@ class Session:
             try:
                 if self._wait(lambda: "list" if self._find("button", "ADD NEW") else "login" if self._password_box().count() else None, "the list") == "list":
                     self._inside = True
+                    self._cookies = "; ".join(f"{c['name']}={c['value']}" for c in self.page.context.cookies(self.origin))
                     return
             except SkipSheet:
                 pass                               # signed out in a way we do not know: sign in again
@@ -363,7 +386,7 @@ class Session:
             return Outcome(e.state, str(e) + (f'. The ERP said: "{said}"' if said and said not in str(e) else ""), questions=e.questions)
         except BrowserError as e:
             if self.page.is_closed():
-                raise StopBatch("The ERP window was closed") from e
+                raise StopBatch(CLOSED) from e
             return Outcome("skipped", "The ERP page did not react as expected. Nothing was saved")
         if saving:
             saving()
@@ -393,7 +416,7 @@ class Session:
             return Outcome(e.state, str(e)) if e.known else None
         except BrowserError as e:
             if self.page.is_closed():
-                raise StopBatch("The ERP window was closed") from e
+                raise StopBatch(CLOSED) from e
         return None
 
     def known(self) -> Known:

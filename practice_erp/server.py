@@ -36,7 +36,7 @@ class PracticeErp(ThreadingHTTPServer):
     "late_list" (the list stays empty for a second), "embed" (an entry opens in a frame
     that covers the list, as in the real one). Several can be combined: "embed lost_save".
     "bad_line": the list page fails five times before it opens. `in_use`: somebody is signed in with
-    this login. "spoil": the page sends other numbers than it shows; "wrong_size": another size than it shows."""
+    this login, and so does a session that was never signed out. "spoil": the page sends other numbers than it shows; "wrong_size": another size than it shows."""
     daemon_threads = True
 
     def __init__(self, port: int = 0, password: str = "demo", mode: str = "", delay_ms: int = 150):
@@ -129,7 +129,8 @@ class Handler(BaseHTTPRequestHandler):
                                  .replace("<!--error-->", "<p class=error>Invalid user name or password</p>"))
             if "relogin" in form:                        # the program must never get here: it throws out a person
                 self.server.in_use = False
-            if self.server.in_use:
+                self.server.sessions.clear()
+            if self.server.in_use or self.server.sessions and not self.signed_in():
                 again = """<script>if (confirm("User Already LogIn - 203.0.113.5, Do you want to Relogin ?")) {
                     const f = document.querySelector("form"), i = (name, value) => Object.assign(document.createElement("input"), {type: "hidden", name, value});
                     f.append(i("relogin", "1"), i("password", PASS)); f.submit() } else alert("User Already LogIn-203.0.113.5")</script>"""
