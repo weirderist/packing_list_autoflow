@@ -166,10 +166,15 @@ class App:
             raise Refused("Only a skipped sheet can get a new photo")
         self.engine.retry(number, inbox.keep(paths.batch(record["batch"]), name, data))
 
-    def restart(self) -> dict:
+    def quit(self) -> dict:
+        """The Close button. The whole program ends, so nothing of it stays in memory, the readers included. Refused while a sheet is being saved."""
         self.engine.close()
-        self.next_key = secrets.token_urlsafe(24)
         threading.Timer(0.3, self.ended.set).start()      # after the answer has reached the page
+        return {}
+
+    def restart(self) -> dict:
+        self.quit()
+        self.next_key = secrets.token_urlsafe(24)
         return {"next": self.next_key}
 
     def switch_version(self) -> dict:
@@ -310,6 +315,7 @@ class Handler(BaseHTTPRequestHandler):
             case "/api/update_get": app.updater.start()
             case "/api/update_switch": return app.switch_version()
             case "/api/restart": return app.restart()
+            case "/api/close": return app.quit()
             case _: return self._send(404)
         return {}
 
@@ -439,7 +445,7 @@ def _program() -> list[str]:
 
 
 def _wait_for_the_end(app: App, tick: float = 5) -> None:
-    """Ends after a restart request, or when no window was there for a minute and no batch runs.
+    """Ends after Restart or Close, or when no window was there for a minute and no batch runs.
     Ticks are counted instead of time, so that a PC waking from sleep does not end the program."""
     quiet = 0.0
     while not app.ended.wait(tick):

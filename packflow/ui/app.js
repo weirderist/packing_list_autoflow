@@ -569,9 +569,29 @@ $("nav-update").addEventListener("click", async () => {
   go("update");
   if (state?.update.installed && !["checking", "loading", "testing", "ready"].includes(state.update.step)) await act("update_look");
 });
+const mayEnd = async yes => !state || state.mode === "idle" || await ask("Sheets are being entered. What is left stays in the queue until the next start.", yes);
 $("nav-restart").addEventListener("click", async () => {
-  if (state && state.mode !== "idle" && !await ask("Sheets are being entered. What is left stays in the queue until the next start.", "Restart")) return;
-  startAgain("restart", 60, "The program is starting again.");
+  if (await mayEnd("Restart")) startAgain("restart", 60, "The program is starting again.");
+});
+$("nav-close").addEventListener("click", async () => {
+  if (!await mayEnd("Close")) return;
+  gone = true;                  // no other request while it ends
+  say("The program is closing.");
+  clearTimeout(messageTimer);
+  try {
+    await api("close", "");
+  } catch (error) {
+    if (!(error instanceof TypeError)) {        // a TypeError: it does not answer, so it has ended already
+      gone = false;
+      say(error.message, true);
+      return refresh();
+    }
+  }
+  $("view").replaceChildren();
+  for (const b of document.querySelectorAll("nav button")) b.disabled = true;
+  say("The program is closed. You can close this window.");
+  clearTimeout(messageTimer);
+  window.close();
 });
 
 // Asks the program to end, and opens the page of the one that starts after it.

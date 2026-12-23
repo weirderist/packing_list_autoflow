@@ -143,6 +143,21 @@ def test_restart_and_settings_are_refused_during_a_save(page):
     assert key and page.app.ended.wait(3)
 
 
+def test_close_ends_the_program_but_not_during_a_save(page):
+    page.post("/api/settings", json.dumps(FORM))
+    gate = page.world.hold("save", "100000001")
+    page.post("/api/add?name=a.jpg", HEAD + b"100000001")
+    page.post("/api/start")
+    until(lambda: ("save", "100000001") in page.world.reached)
+    status, answer, _ = page.ask("POST", "/api/close", b"")
+    assert status == 409 and b"being saved" in answer and not page.app.ended.wait(0.5)
+    gate.set()
+    until(lambda: page.get("/api/state")["mode"] == "idle")
+    assert page.post("/api/close") == {}
+    assert page.app.ended.wait(3) and page.app.next_key == ""       # nothing starts after it
+    assert not any(t.is_alive() for t in page.app.engine._threads)
+
+
 def test_the_program_ends_when_no_window_is_left(page, monkeypatch):
     monkeypatch.setattr(server, "QUIET", 0.2)
     page.app.engine.mode = "running"

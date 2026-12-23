@@ -213,3 +213,21 @@ def test_a_sheet_that_does_not_say_sea_or_air_asks_with_two_buttons(page):
     page.get_by_role("button", name="Air, sheet 1 of batch 1").click()
     until(lambda: page.world.saved == [A])
     assert page.world.typed[-1][0].ship == "AIR"
+
+
+def test_close_asks_during_a_batch_and_then_closes_the_window(page):
+    login(page)
+    gate = page.world.hold("read", A)
+    page.set_input_files("#files", [photo(page, "a.jpg", A)])
+    page.get_by_role("button", name="Start", exact=True).click()
+    until(lambda: ("read", A) in page.world.reached)
+    page.get_by_role("button", name="Close", exact=True).click()
+    page.locator("#ask").get_by_role("button", name="Cancel").click()
+    expect(page.get_by_role("button", name="Pause all")).to_be_visible()       # nothing has ended
+    page.evaluate("window.close = () => { document.title = 'closed'; }")
+    page.get_by_role("button", name="Close", exact=True).click()
+    gate.set()
+    page.locator("#ask").get_by_role("button", name="Close").click()
+    expect(page.get_by_text("The program is closed. You can close this window.")).to_be_visible(timeout=20000)
+    expect(page).to_have_title("closed")
+    expect(page.get_by_role("button", name="Restart", exact=True)).to_be_disabled()

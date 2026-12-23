@@ -494,7 +494,9 @@ class Engine:
 
     def _open_session(self, chosen: settings.Settings):
         try:
-            return self._parts.session(chosen).__enter__()
+            session = self._parts.session(chosen)
+            session.leave = self._ended.is_set
+            return session.__enter__()
         except self._parts.stop_batch as stop:
             self._halt(chosen.scrub(str(stop)))
         except Exception:

@@ -92,6 +92,7 @@ class Session:
         self._stopped = ""                       # why the gate held a save back
         self._reply = None                       # the ERP's answer to the save
         self.answer = "", ""                     # its status and message
+        self.leave: Callable[[], bool] = lambda: False       # the person closes the program: do not go on waiting for the ERP
         self.frame = None        # where we work: the page itself, or the frame inside it that shows one entry
 
     # --- opening and closing -------------------------------------------------------------------------------------
@@ -166,9 +167,15 @@ class Session:
                 got = None
             if got:
                 return got
+            self._stop_if_closing()
             if time.monotonic() > end:
                 raise SkipSheet(f"The ERP did not show {what}")
             self.page.wait_for_timeout(100)
+
+    def _stop_if_closing(self) -> None:
+        """Never from SAVE on: its result must be seen."""
+        if self.leave() and not (self._may_save or self._sent):
+            raise StopBatch("The program was closed")
 
     def _js(self, call: str, *args):
         return self.frame.evaluate(f"a => __pf.{call}(...a)", list(args))
@@ -244,6 +251,7 @@ class Session:
             except BrowserError as e:
                 if self.page.is_closed():
                     raise
+                self._stop_if_closing()
                 if time.monotonic() > end:
                     raise StopBatch("The ERP cannot be reached. Check the internet connection and the ERP address in Settings") from e
             self.page.wait_for_timeout(1000)

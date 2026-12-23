@@ -89,3 +89,32 @@ def test_wrong_password_pauses_the_batch(office):
         time.sleep(0.1)
     assert "user name or password" in office.engine.stopped_by and office.erp.login_tries == 1 and not office.erp.saved
     office.engine.stop()
+
+
+def close_when(office, there):
+    """Close as soon as `there()`; gives back the seconds it took."""
+    end = time.monotonic() + 30
+    while not there():
+        assert time.monotonic() < end, office.engine.mode
+        time.sleep(0.02)
+    began = time.monotonic()
+    office.engine.close()
+    assert not any(t.is_alive() for t in office.engine._threads)
+    return time.monotonic() - began
+
+
+def test_closing_while_a_sheet_is_typed_signs_out_and_saves_nothing(office):
+    office.erp.delay_ms = 400
+    office.engine.start()
+    assert close_when(office, lambda: office.engine.typing and office.erp.sessions) < 10
+    office.engine.store.tidy()                              # what the next start does
+    states = {s["name"]: s["state"] for s in office.engine.store.sheets(office.engine.batch)}
+    assert states["b.jpg"] == "waiting" and "unsure" not in states.values(), states
+    assert office.erp.save_requests == 0 and office.erp.logouts == 1 and not office.erp.sessions
+
+
+def test_closing_does_not_wait_for_an_erp_that_cannot_be_reached(office):
+    office.chosen = settings.replace(office.chosen, erp_url="http://127.0.0.1:9/")
+    office.engine.start()
+    began = time.monotonic()
+    assert close_when(office, lambda: time.monotonic() - began > 3) < 6
