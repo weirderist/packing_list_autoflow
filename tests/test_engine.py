@@ -337,6 +337,39 @@ def test_what_only_a_person_can_fix_pauses_the_batch(run):
     assert r.world.saved == [A]
 
 
+def test_a_login_in_use_is_tried_again_by_itself(run, monkeypatch):
+    monkeypatch.setattr(engine, "AGAIN", 0.1)
+    r = run()
+    r.world.login_fails, r.world.login_busy = "Someone else is using this login", True
+    r.go(A)
+    until(lambda: r.world.tries >= 2, 15)           # nobody has pressed anything
+    assert r.states() == ["ready"] and r.engine.stopped_by == "Someone else is using this login"
+    r.world.login_fails = ""
+    r.wait()
+    assert r.world.saved == [A] and r.engine.stopped_by == "" and not r.engine.again_at
+
+
+def test_a_wrong_password_is_not_tried_again(run, monkeypatch):
+    monkeypatch.setattr(engine, "AGAIN", 0.1)
+    r = run()
+    r.world.login_fails = "The ERP did not accept the password"          # more tries could lock the login
+    r.go(A)
+    r.wait("paused")
+    time.sleep(2.5)
+    assert r.world.tries == 1 and r.engine.mode == "paused" and not r.engine.again_at
+
+
+def test_stop_ends_the_waiting_for_the_erp(run, monkeypatch):
+    r = run()
+    r.world.login_fails, r.world.login_busy = "Someone else is using this login", True
+    r.go(A)
+    r.wait("paused")
+    assert r.engine.again_at
+    r.engine.stop()
+    r.wait()
+    assert not r.engine.again_at and r.world.saved == [] and r.world.tries == 1
+
+
 def test_stop_batch_during_a_save_is_unsure(run):
     r = run()
     r.go("100000888", A)

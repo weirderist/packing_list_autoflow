@@ -17,7 +17,7 @@ def good(order: str) -> Sheet:
 
 
 class StopBatch(Exception):
-    pass
+    passing = False
 
 
 class World:
@@ -27,6 +27,8 @@ class World:
         self.gates = {}                 # (place, order) -> Event the fake waits for
         self.reached = set()
         self.login_fails = ""
+        self.tries = 0                  # how often the ERP was opened
+        self.login_busy = False         # the reason goes away by itself
         self.no_reader = ""             # why the reader itself cannot work
         self.loaded = 0
         self.typed = []                 # every sheet that reached the ERP, with what the person had confirmed
@@ -68,8 +70,11 @@ class World:
 
         class Session:
             def __enter__(self):
+                world.tries += 1
                 if world.login_fails:
-                    raise StopBatch(world.login_fails)
+                    stop = StopBatch(world.login_fails)
+                    stop.passing = world.login_busy
+                    raise stop
                 world.sessions.append(threading.get_ident())
                 return self
 

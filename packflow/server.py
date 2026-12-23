@@ -67,7 +67,7 @@ class App:
 
     def in_use(self) -> bool:
         """An open window is heard at least every 5 seconds."""
-        return self.engine.mode not in ("idle", "paused", "closed") or bool(self._seen) and time.monotonic() - self._seen < 15
+        return self.engine.mode not in ("idle", "paused", "closed") or bool(self.engine.again_at) or bool(self._seen) and time.monotonic() - self._seen < 15
 
     # --- one-time links
 
@@ -93,7 +93,7 @@ class App:
             batches = self.store.batches()
             shown = engine.batch if any(b["id"] == engine.batch for b in batches) else batches[0]["id"] if batches else None
             chosen = settings.load()
-            return {"version": __version__, "practice": chosen.practice, "mode": engine.mode, "stopped_by": engine.stopped_by,
+            return {"version": __version__, "practice": chosen.practice, "mode": engine.mode, "stopped_by": engine.stopped_by, "tries_again": bool(engine.again_at),
                     "missing": chosen.missing(), "phone": self.phones.status(),
                     "update": self.updater.state() | {"installed": update.installed() is not None, "busy": engine.is_busy()},
                     "inbox": {"photos": len(ready) + copying, "other": other[:20]},

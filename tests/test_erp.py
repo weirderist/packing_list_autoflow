@@ -244,9 +244,10 @@ def test_a_bad_line_is_tried_again(erp, settings):
 def test_a_login_that_someone_else_uses_is_never_taken_over(erp, settings):
     """The ERP lets one person in per login and asks "User Already LogIn ... Relogin?". Saying yes would throw out a colleague at work."""
     erp.in_use = True
-    with pytest.raises(StopBatch, match="someone else is using the same credentials"):
+    with pytest.raises(StopBatch, match="someone else is using the same credentials") as stop:
         run(settings, sheet())
     assert erp.in_use and erp.logouts == 0 and erp.login_tries == 1
+    assert stop.value.passing                   # worth trying again later, unlike a wrong password
 
 
 def test_the_program_signs_out_at_the_end(erp, settings):

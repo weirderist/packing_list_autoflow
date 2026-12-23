@@ -53,6 +53,18 @@ def photo(page, name, text):
     return file
 
 
+def test_a_busy_login_is_waited_for(page):
+    login(page, practice=False)
+    page.world.login_fails, page.world.login_busy = "Someone else is using this login", True
+    page.set_input_files("#files", [photo(page, "a.jpg", A)])
+    page.get_by_role("button", name="Start", exact=True).click()
+    expect(page.get_by_role("heading", name="Waiting for the ERP")).to_be_visible()
+    expect(page.get_by_text("tries again by itself every 5 minutes")).to_be_visible()
+    page.world.login_fails = ""
+    page.get_by_role("button", name="Try now").click()
+    until(lambda: page.world.saved == [A])
+
+
 def test_finished_sheets_are_packed_for_training(page, monkeypatch):
     opened = []
     monkeypatch.setattr(server.os, "startfile", opened.append, raising=False)

@@ -28,6 +28,7 @@ log = logging.getLogger("packflow")
 STARTING = "The program is starting again"
 NO_SHIP = "The sheet does not say Sea or Air"
 FRESH = 6 * 3600             # seconds for which the ERP's lists of orders and entries are good
+AGAIN = 300             # seconds until a batch that could not reach the ERP, or found the login in use, tries again by itself
 RECENT = 600                 # the same while a sheet waits for its order, or before a person is told that the ERP does not have it
 QUIET = 90                   # seconds without another photo of a batch that is still arriving; then it is complete
 # A phone gives the photos that were chosen together the same first 16 digits, then how many there are and which one this is.
@@ -81,6 +82,7 @@ class Engine:
         self.batch: int | None = None
         self.wanted: set[int] | None = None      # the batches that are entered; None: the whole queue
         self.stopped_by = ""             # why the batch paused by itself
+        self.again_at = 0.0              # when it goes on by itself, because the reason may be over by then; 0: a person must act
         self._arrived: dict[int, float] = {}     # when the last photo of an arriving batch came
         self._ended = threading.Event()
         self.typing: int | None = None   # the sheet that is in the ERP now
@@ -143,13 +145,14 @@ class Engine:
             if self.mode not in ("paused", "pausing"):
                 raise Refused("The batch is not paused")
             self._prepare()
-            self.stopped_by = ""
+            self.stopped_by, self.again_at = "", 0.0
             self._set("running")
 
     def stop(self) -> None:
         with self.changed:
             if self.mode == "idle":
                 raise Refused("No batch is running")
+            self.again_at = 0.0
             self._set("stopping")
 
     def hold(self, batch: int) -> None:
@@ -401,11 +404,23 @@ class Engine:
                 self.collect()
             except Exception:
                 log.exception("collecting photos")
+            self._go_on()
+
+    def _go_on(self) -> None:
+        """Try again by itself what may be over by now. The ERP never throws anybody out for us: when the login is still in use, we wait again."""
+        with self.changed:
+            if not (self.mode == "paused" and self.again_at and time.monotonic() >= self.again_at):
+                return
+            self.again_at = 0.0
+        try:
+            self.resume()
+        except Exception as e:                    # a person was quicker, or the settings are not complete any more
+            log.info("not going on by itself: %s", e)
 
     # --- the queue
 
     def _go(self, batch: int) -> None:
-        self.batch, self.stopped_by = batch, ""
+        self.batch, self.stopped_by, self.again_at = batch, "", 0.0
         self.store.set_batch(batch, "running")
         self._set("running")
 
@@ -414,10 +429,10 @@ class Engine:
             self.mode = mode
         self.changed.notify_all()
 
-    def _halt(self, text: str) -> None:
-        """Pause because of something only a person can put right."""
+    def _halt(self, text: str, passing: bool = False) -> None:
+        """Pause because of something only a person can put right, or for a while because it may be over by itself: a login in use, no internet."""
         with self.changed:
-            self.stopped_by = text
+            self.stopped_by, self.again_at = text, time.monotonic() + AGAIN if passing else 0.0
             if self.mode in ("running", "finishing"):
                 self._set("pausing")
 
@@ -465,7 +480,7 @@ class Engine:
         try:
             found = session.known()
         except self._parts.stop_batch as stop:
-            self._halt(chosen.scrub(str(stop)))
+            self._halt(chosen.scrub(str(stop)), getattr(stop, "passing", False))
             return
         except Exception:
             log.exception("the lists of orders and entries")
@@ -502,7 +517,7 @@ class Engine:
             elif left and mine.order in self.known.entries and (found := session.look_up(mine, self.store.entries(mine.order))):
                 state, text = found.state, found.reason
         except self._parts.stop_batch as stop:
-            self._halt(chosen.scrub(str(stop)))
+            self._halt(chosen.scrub(str(stop)), getattr(stop, "passing", False))
             good, state = False, "waiting"
         except Exception:
             log.exception("looking up an order")
@@ -567,7 +582,7 @@ class Engine:
             session.leave = self._ended.is_set
             return session.__enter__()
         except self._parts.stop_batch as stop:
-            self._halt(chosen.scrub(str(stop)))
+            self._halt(chosen.scrub(str(stop)), getattr(stop, "passing", False))
         except Exception:
             log.exception("opening the ERP")
             self._halt("The ERP could not be opened. Check the internet and the ERP address, then press Resume.")
@@ -615,7 +630,7 @@ class Engine:
             good = False
         except self._parts.stop_batch as stop:
             good, text = False, str(stop)
-            self._halt(chosen.scrub(text))
+            self._halt(chosen.scrub(text), getattr(stop, "passing", False))
             state = "ready"
         except Exception:
             log.exception("typing a sheet")

@@ -227,15 +227,16 @@ function runPanel(s) {
   if (now) line = `Sheet ${now.pos}: ` + { reading: "reading the photo", looking: `looking for order ${now.order} in the ERP`, ready: "opening the ERP", entering: `typing order ${now.order} into the ERP`,
     saving: `saving order ${now.order}` }[now.state];
   if (paused) line = left.length ? `${count(left.length, "sheet")} left in this batch.` : "";
-  const title = { paused: "Paused", pausing: "Pausing after this sheet", stopping: "Stopping after this sheet" }[s.mode] || "Entering";
+  const title = { paused: s.tries_again ? "Waiting for the ERP" : "Paused", pausing: "Pausing after this sheet", stopping: "Stopping after this sheet" }[s.mode] || "Entering";
   const buttons = [
     now && !paused && button("Skip this sheet", () => act("skip?id=" + now.id), "", { disabled: now.state === "saving" }),
     s.mode !== "stopping" && button("Stop", () => act("stop")),
-    ["paused", "pausing"].includes(s.mode) ? button("Resume all", () => act("resume"), "main big") : button("Pause all", () => act("pause"), "", { disabled: s.mode !== "running" }),
+    ["paused", "pausing"].includes(s.mode) ? button(s.tries_again ? "Try now" : "Resume all", () => act("resume"), "main big") : button("Pause all", () => act("pause"), "", { disabled: s.mode !== "running" }),
   ];
   return el("section", { class: "panel" },
     el("div", { class: "grow" }, el("h2", {}, s.batch ? `${title}: batch ${s.batch.id}, ${done} of ${sheets.length} done` : title),
-      s.stopped_by && el("p", { class: "bad" }, s.stopped_by), line && el("p", {}, line),
+      s.stopped_by && el("p", { class: "bad" }, s.stopped_by),
+      s.tries_again && el("p", {}, "The program tries again by itself every 5 minutes. You do not have to do anything."), line && el("p", {}, line),
       more.length > 0 && el("p", {}, `${count(more.length, "more batch", "more batches")} ${more.length === 1 ? "waits" : "wait"}.`),
       el("progress", { max: sheets.length || 1, value: done, "aria-label": "Sheets done" })),
     el("div", { class: "buttons" }, buttons.filter(Boolean)));

@@ -55,7 +55,10 @@ class Outcome:
 
 
 class StopBatch(Exception):
-    """Something only a person can put right. The batch stops until then."""
+    """The batch cannot go on. Only a person can put it right, unless it is `passing`: then it is worth trying again later."""
+    def __init__(self, text: str, passing: bool = False):
+        super().__init__(text)
+        self.passing = passing
 
 
 class SkipSheet(Exception):
@@ -266,7 +269,7 @@ class Session:
                     raise
                 self._stop_if_closing()
                 if time.monotonic() > end:
-                    raise StopBatch("The ERP cannot be reached. Check the internet connection and the ERP address in Settings") from e
+                    raise StopBatch("The ERP cannot be reached. Check the internet connection and the ERP address in Settings", passing=True) from e
             self.page.wait_for_timeout(1000)
 
     def _password_box(self):
@@ -276,7 +279,7 @@ class Session:
         self.logins += 1
         self._in_use = self._inside = False
         if self.logins > 4:
-            raise StopBatch("The ERP keeps signing out. Is this login open on another PC?")
+            raise StopBatch("The ERP keeps signing out. Is this login open on another PC?", passing=True)
         if not (self.s.user and self.s.password):
             raise StopBatch("The ERP user name and password are missing in Settings")
         self._open(self.start_url)
@@ -298,7 +301,7 @@ class Session:
             raise StopBatch("The ERP did not accept the user name or password. Check them in Settings") from None
         self._inside = not self._in_use
         if self._in_use:
-            raise StopBatch(IN_USE_TEXT)
+            raise StopBatch(IN_USE_TEXT, passing=True)
 
     def _open_list(self) -> None:
         for _ in range(2):
