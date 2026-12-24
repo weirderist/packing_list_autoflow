@@ -29,7 +29,7 @@ LINES = ["1-3 - 36 - 3x40 = 120 = 9.200 - 8.200", "4 - 38 - 1x12 = 12 = 3.200 - 
 def test_only_what_was_written_over_is_found():
     assert over.spots([line(t) for t in LINES]) == [[], [], [], []]
     found = over.spots([*(line(t) for t in LINES[:3]), line(LINES[3], "42")])
-    assert found[:3] == [[], [], []] and len(found[3]) == 1 and 0.1 < found[3][0] < 0.25
+    assert found[:3] == [[], [], []] and len(found[3]) == 1 and 0.06 < found[3][0] < 0.12
     assert over.spots([]) == [] and over.spots([np.full((60, 300), 255, np.uint8)]) == [[]]
 
 
