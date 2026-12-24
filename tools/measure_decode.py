@@ -32,7 +32,8 @@ from packflow.checks import check
 from packflow.correct import ABOUT_LINES
 from packflow.reader import decode as D
 from packflow.reader import recognise, recognise_b
-from packflow.reader.join import join
+from packflow.reader.join import join, row_sources
+from packflow.reader.over import doubt
 from packflow.reader.parse import FIELDS, Written, parse
 from packflow.reader.stages import each_stage
 from packflow.reader.recognise import ALPHABET
@@ -414,7 +415,15 @@ def page(rng: random.Random, patterns, signs) -> tuple[dict[str, list[np.ndarray
     kind = "without line totals" if bare and kind == "clean" else kind
     kind = "struck line" if double is not None and kind == "clean" else kind
     ways = list(patterns[0].signs[0].parts)
-    return {who: [writer.table(s, who) if s else WORD for _, s in lines] for who in ways}, [k for k, _ in lines], Sheet(total=total, rows=rows), kind
+    tables = {who: [writer.table(s, who) if s else WORD for _, s in lines] for who in ways}
+    tables["over"] = [written_over(s) if s else [] for _, s in lines]
+    return tables, [k for k, _ in lines], Sheet(total=total, rows=rows), kind
+
+
+def written_over(signs: list[Sign]) -> list[float]:
+    """Where in the line signs stand that were written over on the real sheet: the program finds them by their ink, see packflow/reader/over.py."""
+    ends = np.cumsum([len(s.parts["1A"]) for s in signs])
+    return [float(end - len(s.parts["1A"]) / 2) / float(ends[-1]) for s, end in zip(signs, ends) if getattr(s, "over", False)] if signs and "1A" in signs[0].parts else []
 
 
 HEAD = [Written("header", t, (1.0,) * len(t)) for t in ("STYLE NO:T10S10-ABC-DEMO-100", "ORDER NO:990000001", "AR.NO:100200")]
@@ -454,8 +463,11 @@ def stages(seconds: float, seed: int, scheme: str) -> None:
 
         note = dict(kind=kind, fits=not check(truth), rows=len(truth.rows), asked=asked)
         last = {pair: (sheet, readings) for pair, sheet, readings in each_stage(kinds_ + kinds, see, pairs)}
+        first = {i + len(HEAD): tuple((both[f"1{who}"][i], recognise.Text(_reads(both[f"1{who}"][i]), ())) for who in "AB") for i, k in enumerate(kinds) if k == "carton"}
+        places = {i + len(HEAD): some for i, some in enumerate(both["over"]) if some}
         for pair in range(pairs):
             sheet, readings = last.get(pair, last[0])                       # the bigger pair is not asked when nothing is left
+            doubt(sheet, row_sources(readings), first, places)
             note[pair] = _judged(sheet, truth)
             note["why", pair] = _evidence(sheet, readings, truth, len(out) % 20 == 0)
         out.append(note)

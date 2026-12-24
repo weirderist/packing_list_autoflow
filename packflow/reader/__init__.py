@@ -81,6 +81,7 @@ def read_page(page, models: list, development: bool = False, orders: dict[str, l
     """The sheet on a straightened page and the box of each row, or None when no carton line is found. `models`: a pair of readers that do not know
     of each other, or two such pairs, the smaller ones first."""
     from .lines import LOOKS, find_all, same_lines, shown
+    from .over import doubt, spots
     from .prepare import PITCH
     from .stages import in_stages
 
@@ -97,9 +98,15 @@ def read_page(page, models: list, development: bool = False, orders: dict[str, l
         two = models[2 * pair:2 * pair + 2]
         crops = {i: shown(line.crop, how) for i in which if (line := cuts[how.cut][i])}
         with _lock:
-            return {i: (two[0].look(crop, which[i]), two[-1].look(crop, which[i])) for i, crop in crops.items()}
+            read = {i: (two[0].look(crop, which[i]), two[-1].look(crop, which[i])) for i, crop in crops.items()}
+        if (look, pair) == (0, 0):
+            first.update(read)
+        return read
 
+    first: dict = {}
     sheet, sources = in_stages([line.kind for line in lines], see, max(1, len(models) // 2), development, orders)
+    table = [i for i, line in enumerate(lines) if line.kind == "carton"]
+    doubt(sheet, sources, first, dict(zip(table, spots([lines[i].crop for i in table]))))
     if not page.lined:
         sheet.doubts.append(BLANK)
     if page.places:                                                     # each row was put on a line of its own: show where it really is

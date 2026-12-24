@@ -306,8 +306,8 @@ def find_all(page: Page, look: Look = LOOKS[0], shared: dict | None = None) -> l
 
     # "TOTAL = 558" below the table, with scraps of the other page or of a shadow beside it, spans the page too. But its writing does not.
     wide = {k: _written(texts[k], stats) for k in range(len(full)) if full[k]}
-    usual = float(np.median([wide[k] for k in cartons if k in wide]))
-    short = lambda k: full[k] and wide[k] < 0.6 * usual
+    usual, end = (float(np.median([wide[k][n] for k in cartons if k in wide])) for n in (0, 1))
+    short = lambda k: full[k] and wide[k][0] < 0.6 * usual and wide[k][1] < end - 2.5 * PITCH          # narrow, and nothing where the weights stand
     while len(cartons) > 1 and short(cartons[-1]):
         cartons = cartons[:-1]
         while len(cartons) > 1 and not full[cartons[-1]]:
@@ -411,16 +411,17 @@ def _longest_run(full: list[bool], empty: list[bool]) -> list[int]:
     return max(runs, key=len)
 
 
-def _written(ids: list[int], stats: np.ndarray) -> float:
-    """How wide the writing of a line is: the longest run of strokes without a gap that is wider than any between two columns."""
-    best, start, end = 0.0, None, 0.0
+def _written(ids: list[int], stats: np.ndarray) -> tuple[float, float]:
+    """How wide the writing of a line is, without the gaps between its columns, and where it ends. Single strokes far from all others are scraps and do
+    not count."""
+    runs: list[list[float]] = []                                        # start, end, number of strokes
     for i in sorted((i for i in ids if stats[i, 3] > 0.25 * PITCH), key=lambda i: stats[i, 0]):
         a, b = float(stats[i, 0]), float(stats[i, 0] + stats[i, 2])
-        if start is None or a - end > 2.5 * PITCH:
-            start = a
-        end = max(end, b) if a - end <= 2.5 * PITCH else b
-        best = max(best, end - start)
-    return best
+        if runs and a - runs[-1][1] <= 0.6 * PITCH:
+            runs[-1][1:] = max(runs[-1][1], b), runs[-1][2] + 1
+        else:
+            runs.append([a, b, 1])
+    return sum(b - a for a, b, n in runs if n > 1), max((b for _, b, n in runs if n > 1), default=0.0)
 
 
 def _nearly_empty(ids: list[int], stats: np.ndarray) -> bool:
