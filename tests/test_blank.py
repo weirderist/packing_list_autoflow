@@ -230,6 +230,10 @@ def test_a_page_that_nobody_understands_stays_as_it_was_photographed(monkeypatch
     from packflow.reader import lines
     monkeypatch.setattr(lines, "find_all", lambda page: [SimpleNamespace(kind="carton", crop=np.zeros((1, 2)))] * 5)
     assert reader._right_way_up(np.zeros((40, 30, 3), np.uint8), lambda img, cut: (*img.shape, cut), [Sees()]) == (40, 30, 3, True)
+    monkeypatch.setattr(reader, "SEARCH", -1.0)                         # no time left: the first side that has rows
+    tried = []
+    reader._right_way_up(np.zeros((40, 30, 3), np.uint8), lambda img, cut: tried.append(1) or img, [Sees()])
+    assert len(tried) == 1
     with pytest.raises(PhotoError, match="first"):
         reader._right_way_up(np.zeros((40, 30, 3), np.uint8), lambda img, cut: (_ for _ in ()).throw(PhotoError("first")), [Sees()])
 

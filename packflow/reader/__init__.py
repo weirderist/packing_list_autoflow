@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import re
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,6 +26,7 @@ class Reading:
 
 
 SAMPLE = 8              # carton lines that are read to see which side of a page is up
+SEARCH = 8.0            # seconds for trying the other sides
 MISSING = "The files for reading handwriting are missing. Install the program again."
 _lock = threading.Lock()
 _models: list | None = None
@@ -89,9 +91,11 @@ def _right_way_up(photo, straighten: Callable, models: list):
 
     from .lines import find_all
     from .prepare import PhotoError
-    best, most, first = None, -1, None
+    best, most, first, end = None, -1, None, time.monotonic() + SEARCH
     turns = (None, cv2.ROTATE_180, cv2.ROTATE_90_CLOCKWISE, cv2.ROTATE_90_COUNTERCLOCKWISE)
     for turn, cut in ((None, True), (None, False), *((turn, cut) for cut in (True, False) for turn in turns[1:])):
+        if best is not None and time.monotonic() > end:
+            break
         try:
             page = straighten(photo if turn is None else cv2.rotate(photo, turn), cut)
         except PhotoError as e:
