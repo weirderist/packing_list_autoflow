@@ -1,7 +1,7 @@
 """Photo -> upright, flat, evenly lit page. Works at about 1600 px so a slow PC with 4 GB can do it."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import cv2
@@ -32,7 +32,9 @@ class Page:
     photo_pitch: float      # distance between ruled lines in the photo as it came
     brightness: float       # 0..255, of the paper in the photo
     at_edge: tuple[bool, bool]   # the page reaches the left / right edge of the photo
-    lined: bool = True      # False: see blank.py
+    lined: bool = True      # False: see blank.py. `image` then shows each row on a line of its own, and these say where it really is:
+    shown: np.ndarray | None = None                                     # the page as a person sees it
+    places: list[tuple[int, int, int, int]] = field(default_factory=list)       # x, y, width, height of each row there
 
 
 def load(path: str | Path) -> np.ndarray:

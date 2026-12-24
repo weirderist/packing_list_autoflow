@@ -1,51 +1,56 @@
-"""Paper without ruled lines: the rows of writing themselves show how the page lies. Nothing on such a page proves that a row was levelled rightly, and a
+"""Paper without ruled lines: the rows of writing themselves show how the page lies. Nothing on such a page proves that a row was followed rightly, and a
 row joined with the weights of the next one still adds up. So the sheet carries the doubt BLANK, and a person compares every line of it."""
 from __future__ import annotations
+
+from dataclasses import dataclass
 
 import cv2
 import numpy as np
 
-from .prepare import PITCH, Page, PhotoError, _paper, _terms, improve
+from .prepare import PITCH, Page, PhotoError, _paper, improve
 
 INK = 25                # darkness from which on a point counts as writing
 ROWS = 5                # fewer rows of writing are no packing list
-LEANS = np.arange(-0.06, 0.0601, 0.004)
-LOST = ("The rows of writing cannot be told apart. Take the photo again, closer and in good light, and use a white page with lines.")
+DIGIT = 33              # height of a digit on a straightened page; the readers have learned from such pages
+NEAR = 0.46             # of the distance between two rows: a word further off the line of a row than this is not part of it
+SMALL = 0.7             # of the usual height of a sign: smaller ones follow the rows that the others make
+LOST = "The rows of writing cannot be told apart. Take the photo again, closer and in good light, and use a white page with lines."
+
+
+@dataclass
+class Word:
+    """Strokes that stand close together."""
+    x0: float
+    x1: float
+    y0: float
+    y1: float
+    strokes: list[int]
+    x: float = 0.0
+    y: float = 0.0              # the middle of its digits
 
 
 def straighten_blank(img: np.ndarray) -> Page:
-    """Like straighten(), for a page without ruled lines. It has to be photographed upright. Raises PhotoError when no rows of writing are seen."""
+    """Like straighten(), for a page without ruled lines: every row of writing is followed from word to word, however it climbs, and put on a line of its
+    own. The page has to be photographed upright. Raises PhotoError when no rows of writing are seen."""
     corners = _corners(img)
     if corners is not None:
         img = _cut_out(img, corners)
     flat = _without_edges(improve(img))
     dark = _writing(flat)
     pitch = _distance(dark)
-    maps = _level_map(dark, pitch) if pitch else None
-    if maps is None:
+    if not pitch:
         raise PhotoError(LOST)
-    level = cv2.remap(dark, *maps, cv2.INTER_LINEAR)
-    pitch = _distance(level) or pitch
-    rows = _rows(level, pitch)
+    count, parts, stats, _ = cv2.connectedComponentsWithStats(_without_rings((dark > INK).astype(np.uint8), pitch))
+    strokes, dots, brackets = _kinds(parts, stats, pitch)
+    strokes = _without_sums(strokes, stats, brackets, pitch)
+    full = SMALL * float(np.median([stats[i, 3] for i in strokes] or [0.0]))
+    words = _words([i for i in strokes if stats[i, 3] >= full], stats, pitch)       # a scrap of an arrow must not begin a row and draw numbers to it
+    dots += [i for i in strokes if stats[i, 3] < full]
+    rows, slope = _follow(words, pitch, dark.shape)
+    rows = _worth(_joined(rows, slope, dark.shape, pitch), dark.shape, pitch)
     if len(rows) < ROWS:
         raise PhotoError(LOST)
-    gaps = np.diff(rows)
-    near = gaps[gaps < 1.5 * pitch]
-    usual = float(np.median(near)) if len(near) else pitch
-    scale, (h, w) = PITCH / usual, level.shape
-    across = np.flatnonzero((level > INK).any(0))
-    left, right = max(0, int(across[0] - usual)), min(w, int(across[-1] + usual))
-    top, bottom = max(0, int(rows[0] - 1.5 * usual)), min(h, int(rows[-1] + 1.5 * usual))
-    size = int((right - left) * scale), int((bottom - top) * scale)
-    maps = tuple(cv2.resize(m[top:bottom, left:right], size, interpolation=cv2.INTER_LINEAR) for m in maps)
-    image = cv2.remap(flat, *maps, cv2.INTER_CUBIC, borderValue=(245, 245, 245))
-    seen = cv2.remap(np.full((h, w), 255, np.uint8), *maps, cv2.INTER_NEAREST, borderValue=0)
-    middle = [(y - top) * scale for y in rows]
-    rules = []                                                          # where the lines of a notebook would be: between the rows, a little nearer the upper one
-    for a, b in zip(middle, [*middle[1:], middle[-1] + PITCH]):
-        n = max(1, round((b - a) / PITCH))
-        rules += [round(a + (b - a) / n * (k + 0.5) - 0.13 * PITCH) for k in range(n)]
-    return Page(image, rules, int(max(0, middle[0] - 0.75 * PITCH)), 0, seen, 0, usual, float(np.median(_paper(img))), (False, False), lined=False)
+    return _on_lines(img, flat, parts, stats, count, rows, dots, slope, pitch)
 
 
 def _corners(img: np.ndarray) -> np.ndarray | None:
@@ -124,63 +129,228 @@ def _distance(dark: np.ndarray) -> float:
     return float(next((i for i in peaks if alike[i] > 0.6 * most), 0))
 
 
-def _leaning(dark: np.ndarray, pitch: float) -> np.ndarray:
-    """How the rows lean, in many places: x, y, slope, and how clearly it shows."""
-    h, w = dark.shape
-    wide, high = int(5 * pitch), int(3.2 * pitch)
-    ink = cv2.GaussianBlur(dark, (0, 0), pitch * 0.09).astype(np.float32)
-    out = []
-    for x in range(0, max(1, w - wide + 1), max(8, wide // 3)):
-        for y in range(0, max(1, h - high + 1), high // 3):
-            part = ink[y:y + high, x:x + wide]
-            if part.shape != (high, wide) or (part > 20).mean() < 0.02:
+def _without_rings(on: np.ndarray, pitch: float) -> np.ndarray:
+    """Some writers put a ring around the number of a small carton. What stands in it counts, also where it touches the ring."""
+    n, parts, stats, _ = cv2.connectedComponentsWithStats(on)
+    usual = float(np.median([s[3] for s in stats[1:] if s[3] >= 0.16 * pitch] or [0.0]))
+    out = on.copy()
+    for i in range(1, n):
+        x, y, w, h = stats[i, :4]
+        if not (2 * usual < h < 2.2 * pitch and 0.9 * h < w < 3 * pitch and x < 0.35 * on.shape[1]):
+            continue
+        ring = cv2.copyMakeBorder((parts[y:y + h, x:x + w] == i).astype(np.uint8), 2, 2, 2, 2, cv2.BORDER_CONSTANT)
+        outlines, _ = cv2.findContours(cv2.morphologyEx(ring, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8)), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+        full = np.zeros_like(ring)
+        cv2.drawContours(full, outlines, -1, 1, cv2.FILLED)
+        if full.sum() < 0.45 * w * h:                                   # nothing round is closed
+            continue
+        depth = cv2.distanceTransform(full, cv2.DIST_L2, 5)[2:-2, 2:-2]
+        spot = out[y:y + h, x:x + w]
+        spot[(parts[y:y + h, x:x + w] == i) & (depth < 0.13 * h)] = 0
+    return out
+
+
+def _kinds(parts: np.ndarray, stats: np.ndarray, pitch: float) -> tuple[list[int], list[int], list[int]]:
+    """Strokes of signs, dots and dashes, and closing brackets."""
+    every = [i for i in range(1, len(stats)) if stats[i, 4] >= 6]
+    big = [i for i in every if stats[i, 3] >= 0.16 * pitch]
+    usual = float(np.median([stats[i, 3] for i in big])) if big else 0.0
+    strokes, brackets = [], []
+    for i in big:
+        x, y, w, h = stats[i, :4]
+        tall = h > 1.6 * usual and w < 0.75 * h and x > 0.35 * parts.shape[1]
+        (brackets if tall and _is_bracket(parts[y:y + h, x:x + w] == i) else strokes).append(i)
+    column = _one_column(brackets, stats, pitch)
+    return strokes + [i for i in brackets if i not in column], [i for i in every if stats[i, 3] < 0.16 * pitch], column
+
+
+def _one_column(brackets: list[int], stats: np.ndarray, pitch: float) -> list[int]:
+    """The brackets that stand below each other. Fewer than three, or tall signs here and there, are no brackets."""
+    best: list[int] = []
+    at = {i: (stats[i, 0] + stats[i, 2], stats[i, 1] + stats[i, 3] / 2) for i in brackets}
+    for a in brackets:
+        for b in brackets:
+            if at[b][1] - at[a][1] < 2 * pitch or abs(at[b][0] - at[a][0]) > 0.25 * (at[b][1] - at[a][1]):
                 continue
-            sharp = []
-            for t in LEANS:
-                level = cv2.warpAffine(part, np.float32([[1, 0, 0], [-t, 1, t * wide / 2]]), (wide, high)).mean(1)
-                sharp.append(float((np.diff(level) ** 2).sum()))
-            k = int(np.argmax(sharp))
-            if 0 < k < len(LEANS) - 1:
-                out.append((x + wide / 2, y + high / 2, LEANS[k], sharp[k] / (float(np.median(sharp)) + 1e-6) - 1))
-    return np.array(out, np.float32).reshape(-1, 4)
+            lean = (at[b][0] - at[a][0]) / (at[b][1] - at[a][1])
+            on = [i for i in brackets if abs(at[i][0] - at[a][0] - lean * (at[i][1] - at[a][1])) < 0.45 * pitch]
+            best = max(best, on, key=len)
+    return best if len(best) >= 3 else []
 
 
-def _level_map(dark: np.ndarray, pitch: float) -> tuple[np.ndarray, np.ndarray] | None:
-    """The maps for cv2.remap that make every row of writing level."""
-    h, w = dark.shape
-    found = _leaning(dark, pitch)
-    found = found[found[:, 3] > 0.05]
-    if len(found) < 6:
-        return None
-    terms = lambda x, y: _terms(x, y)[..., [0, 1, 2, 3]]
-    a = terms(found[:, 0] / w * 2 - 1, found[:, 1] / h * 2 - 1)
-    weight = np.minimum(found[:, 3], 1.5)
-    keep = weight.copy()
-    for _ in range(10):                                                 # places that do not go with the others count less and less
-        at = a * keep[:, None]
-        c = np.linalg.solve(a.T @ at + np.diag([0.05, 1, 1, 2]), at.T @ found[:, 2])
-        keep = weight / (1 + ((a @ c - found[:, 2]) / 0.015) ** 2)
-    step = 16
-    xs = np.arange(0, w + step, step, np.float32)
-    middle = len(xs) // 2
-    ys = np.zeros((h // step + 2, len(xs)), np.float32)
-    ys[:, middle] = np.arange(ys.shape[0]) * step
-    slope = lambda col, y: terms(np.full_like(y, xs[col] / w * 2 - 1), np.clip(y / h * 2 - 1, -1, 1)) @ c
-    for i in range(middle + 1, len(xs)):
-        ys[:, i] = ys[:, i - 1] + step * slope(i - 1, ys[:, i - 1])
-    for i in range(middle - 1, -1, -1):
-        ys[:, i] = ys[:, i + 1] - step * slope(i + 1, ys[:, i + 1])
-    x, y = np.meshgrid(np.arange(w, dtype=np.float32) / step, np.arange(h, dtype=np.float32) / step)
-    return x * step, cv2.remap(ys, x, y, cv2.INTER_LINEAR)
+def _is_bracket(on: np.ndarray) -> bool:
+    """A closing bracket is one thin stroke in nearly every row of points, and its ends do not reach further to the right than its middle."""
+    h, w = on.shape
+    thick = on.sum(1)
+    ends = [int(np.flatnonzero(row).max()) for row in on if row.any()]
+    k = max(1, h // 6)
+    return float(np.median(thick)) < 0.45 * h and float((thick <= np.median(thick) + 2).mean()) > 0.6 and max(ends[:k]) <= max(ends) and np.median(ends[k:-k] or ends) >= 0.45 * w
 
 
-def _rows(level: np.ndarray, pitch: float) -> list[int]:
-    p = cv2.blur((level > INK).astype(np.float32), (int(pitch), 1))
-    p = cv2.GaussianBlur((p > 0.05).mean(1).astype(np.float32).reshape(-1, 1), (0, 0), pitch * 0.13).ravel()
-    out: list[int] = []
-    for y in np.argsort(-p):
-        if p[y] < 0.06:
+def _words(strokes: list[int], stats: np.ndarray, pitch: float) -> list[Word]:
+    out: list[Word] = []
+    last: dict[int, float] = {}
+    for i in sorted(strokes, key=lambda i: stats[i, 0]):
+        x, y, w, h = (float(v) for v in stats[i, :4])
+        middle, best = y + h / 2, None
+        for g in out:
+            if not (x - g.x1 < 0.42 * pitch and x + w > g.x1 - 0.2 * pitch):
+                continue
+            if min(y + h, g.y1) - max(y, g.y0) > 0.45 * min(h, g.y1 - g.y0) and (best is None or abs(middle - last[id(g)]) < abs(middle - last[id(best)])):
+                best = g
+        if best is None:
+            best = Word(x, x + w, y, y + h, [])
+            out.append(best)
+        best.x1 = max(best.x1, x + w)
+        best.y0, best.y1 = min(best.y0, y), max(best.y1, y + h)
+        best.strokes.append(i)
+        last[id(best)] = middle
+    for g in out:
+        g.x, g.y = (g.x0 + g.x1) / 2, float(np.median([stats[i, 1] + stats[i, 3] / 2 for i in g.strokes]))
+    return out
+
+
+def _terms_of(x, y, shape: tuple[int, int]) -> np.ndarray:
+    x, y = np.asarray(x, float) / shape[1] * 2 - 1, np.asarray(y, float) / shape[0] * 2 - 1
+    return np.stack([np.ones_like(x), x, y, x * y, y * y], -1)
+
+
+def _follow(words: list[Word], pitch: float, shape: tuple[int, int]) -> tuple[list[list[Word]], np.ndarray]:
+    """The rows, and how rows climb in every part of the page: each round links the words with what the round before found."""
+    slope, rows = np.zeros(5), []
+    for _ in range(6):
+        rows = []
+        for word in sorted(words, key=lambda g: g.x0):
+            best, least = None, NEAR * pitch
+            for row in rows:
+                before = row[-1]
+                if word.x0 < before.x1 - 0.25 * pitch:
+                    continue
+                climb = float(_terms_of((word.x + before.x) / 2, (word.y + before.y) / 2, shape) @ slope)
+                off = abs(word.y - before.y - climb * (word.x - before.x))
+                if off < least:
+                    best, least = row, off
+            if best is None:
+                rows.append([word])
+            else:
+                best.append(word)
+        steps = [(a, b) for row in rows if len(row) > 2 for a, b in zip(row, row[1:]) if b.x - a.x > 0.5 * pitch]
+        if len(steps) < 6:
             break
-        if p[max(0, y - 2):y + 3].max() <= p[y] and all(abs(y - other) > 0.62 * pitch for other in out):
-            out.append(int(y))
-    return sorted(out)
+        at = _terms_of([(a.x + b.x) / 2 for a, b in steps], [(a.y + b.y) / 2 for a, b in steps], shape)
+        climbs = np.array([(b.y - a.y) / (b.x - a.x) for a, b in steps])
+        weight = np.array([min(b.x - a.x, 4 * pitch) / pitch for a, b in steps])
+        keep = weight.copy()
+        for _ in range(8):                                              # links that do not go with the others count less and less
+            k = at * keep[:, None]
+            slope = np.linalg.solve(at.T @ k + np.diag([0.05, 1, 1, 1, 1]), k.T @ climbs)
+            keep = weight / (1 + ((at @ slope - climbs) / 0.03) ** 2)
+    return rows, slope
+
+
+def _joined(rows: list[list[Word]], slope: np.ndarray, shape: tuple[int, int], pitch: float) -> list[list[Word]]:
+    """Without parts of rows: words that stand a little too high or too low for their row, and fit into a gap of it or behind its end."""
+    rows = sorted(rows, key=len)
+
+    def height(row: list[Word], x: float) -> float:
+        end = row[0] if x < row[0].x else row[-1] if x > row[-1].x else None
+        if end is None:
+            return float(np.interp(x, [g.x for g in row], [g.y for g in row]))
+        return end.y + float(_terms_of((x + end.x) / 2, end.y, shape) @ slope) * (x - end.x)
+
+    k = 0
+    while k < len(rows):
+        part, best, least = rows[k], None, 0.55 * pitch
+        for row in rows[k + 1:]:
+            if len(row) < 2 or any(min(a.x1, b.x1) - max(a.x0, b.x0) > 0.2 * pitch for a in part for b in row):
+                continue
+            off = float(np.median([abs(height(row, g.x) - g.y) for g in part]))
+            if off < least:
+                best, least = row, off
+        if best is None:
+            k += 1
+            continue
+        best += part
+        best.sort(key=lambda g: g.x)
+        rows.pop(k)
+        rows.sort(key=len)
+        k = 0
+    return rows
+
+
+def _worth(rows: list[list[Word]], shape: tuple[int, int], pitch: float) -> list[list[Word]]:
+    """Without specks and what lies at the edge of the paper, from top to bottom."""
+    edge = 0.012 * shape[1]
+    speck = lambda row: len(row) == 1 and len(row[0].strokes) == 1 and row[0].y1 - row[0].y0 < 0.25 * pitch and row[0].x1 - row[0].x0 < pitch
+    out = [[g for g in row if g.x1 > edge and g.x0 < shape[1] - edge] for row in rows if not speck(row)]
+    return sorted((row for row in out if row), key=lambda row: float(np.mean([g.y for g in row])))
+
+
+def _without_sums(strokes: list[int], stats: np.ndarray, brackets: list[int], pitch: float) -> list[int]:
+    """Some writers add up the lines of one size behind a bracket: 64, 30 } 94. The sums are no part of a carton line, and they stand between two rows.
+    Where the weights begin is seen in the lines with a clear gap before them; without three such lines everything stays."""
+    x, y, w, h = (stats[:, k].astype(float) for k in range(4))
+    beside = {b: sorted((i for i in strokes if y[b] - 0.3 * pitch < y[i] + h[i] / 2 < y[b] + h[b] + 0.3 * pitch and x[i] + w[i] / 2 > x[b] + w[b] / 2), key=lambda i: x[i])
+              for b in brackets}
+    begins = []
+    for after in beside.values():
+        end = x[after[0]] if after else 0.0
+        for i in after:
+            if x[i] - end > 0.6 * pitch:
+                begins.append(x[i])
+                break
+            end = max(end, x[i] + w[i])
+            if end - x[after[0]] > 2 * pitch:
+                break
+    if len(begins) < 3:
+        return strokes
+    cut = float(np.median(begins)) - 0.3 * pitch
+    sums = {i for after in beside.values() for i in after if x[i] + w[i] / 2 < cut}
+    for b in brackets:                                                  # "62" once for two lines, halfway between them, belongs to neither
+        if h[b] > 1.15 * pitch:
+            before = [i for i in strokes if x[b] - 1.6 * pitch < x[i] + w[i] / 2 < x[b] + w[b] / 2 and y[b] - 0.1 * pitch < y[i] + h[i] / 2 < y[b] + 1.1 * h[b]]
+            if before and all(abs(y[i] + h[i] / 2 - y[b] - h[b] / 2) < 0.22 * h[b] for i in before):
+                sums.update(before)
+    return [i for i in strokes if i not in sums]
+
+
+def _on_lines(img: np.ndarray, flat: np.ndarray, parts: np.ndarray, stats: np.ndarray, count: int, rows: list[list[Word]], dots: list[int], slope: np.ndarray,
+              pitch: float) -> Page:
+    """Every row cut out along its own line and put on a page with lines PITCH apart. Only its own strokes go with it."""
+    h, w = parts.shape
+    xs = np.arange(w, dtype=np.float32)
+    lines = []
+    for row in rows:                                                    # the height of the row at every x; beyond its ends it goes on as the page climbs there
+        x, y = np.array([g.x for g in row]), np.array([g.y for g in row])
+        line = np.interp(xs, x, y)
+        for end, side in ((0, xs < x[0]), (-1, xs > x[-1])):
+            line[side] = y[end] + float(_terms_of(x[end], y[end], (h, w)) @ slope) * (xs[side] - x[end])
+        lines.append(line)
+    owner = np.full(count, -1)
+    for k, row in enumerate(rows):
+        for g in row:
+            owner[g.strokes] = k
+    for i in dots:
+        x, y = int(stats[i, 0] + stats[i, 2] / 2), stats[i, 1] + stats[i, 3] / 2
+        near = [abs(line[min(x, w - 1)] - y) if row[0].x0 - 2.5 * pitch < x < row[-1].x1 + 2.5 * pitch else np.inf for line, row in zip(lines, rows)]
+        if min(near) < 0.55 * pitch:
+            owner[i] = int(np.argmin(near))
+    digits = [stats[i, 3] for row in rows for g in row for i in g.strokes if stats[i, 2] < 1.5 * stats[i, 3]]
+    scale = DIGIT / max(1.0, float(np.median(digits)))
+    left, right = max(0, int(min(row[0].x0 for row in rows) - pitch)), min(w, int(max(row[-1].x1 for row in rows) + pitch))
+    wide, page, places = int((right - left) * scale), [], []
+    across = np.arange(wide, dtype=np.float32) / scale + left
+    down = (np.arange(PITCH, dtype=np.float32) - PITCH / 2) / scale
+    of = owner[parts]
+    for k, (row, line) in enumerate(zip(rows, lines)):
+        level = np.interp(across, xs, line).astype(np.float32)
+        x, y = np.broadcast_to(across, (PITCH, wide)).astype(np.float32), (level[None, :] + down[:, None]).astype(np.float32)
+        own = cv2.dilate((of == k).astype(np.uint8), np.ones((3, 3), np.uint8)) & ((of == k) | (of < 0)).astype(np.uint8)
+        alone = np.where(own[:, :, None] > 0, flat, 245).astype(np.uint8)
+        page.append(cv2.remap(alone, x, y, cv2.INTER_CUBIC, borderValue=(245, 245, 245)))
+        a, b = max(0, int(row[0].x0) - 4), min(w, int(row[-1].x1) + 4)
+        places.append((a, max(0, int(line[a:b].min() - 0.45 * pitch)), b - a, int(np.ptp(line[a:b]) + 0.9 * pitch)))
+    image = np.vstack([np.full((PITCH, wide, 3), 245, np.uint8), *page, np.full((PITCH, wide, 3), 245, np.uint8)])
+    rules = [round((k + 0.87) * PITCH) for k in range(len(rows) + 2)]
+    return Page(image, rules, round(0.25 * PITCH), 0, np.full(image.shape[:2], 255, np.uint8), 0, PITCH / scale, float(np.median(_paper(img))), (False, False), lined=False,
+                shown=flat, places=places)

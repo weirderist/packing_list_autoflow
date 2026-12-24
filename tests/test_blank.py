@@ -45,6 +45,53 @@ def test_rows_of_writing_are_levelled(lean, edge):
         assert line.box[0] + line.box[2] < level.image.shape[1] - 8     # the edge of the scan is not part of a line
 
 
+def climbing(sums: bool = False) -> np.ndarray:
+    """Rows that climb more and more down the page, as in a hand that writes at a slant: at the bottom the weights stand beside the row above. With `sums`
+    the pieces of one size are added up behind a bracket, and small cartons have a ring around their number."""
+    img = np.full((1500, 1130, 3), 238, np.uint8)
+    for i, text in enumerate(HEAD):
+        cv2.putText(img, text, (90, 80 + 62 * i), cv2.FONT_HERSHEY_SIMPLEX, 1.1, (140, 70, 50), 3, cv2.LINE_AA)
+    for i, row in enumerate(SLANTED):
+        climb = -0.02 - 0.011 * i
+        for x, text in zip((80, 230, 370, 560, 790, 950), row):
+            y = int(400 + 74 * i + climb * (x - 80))
+            cv2.putText(img, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX, 0.95, (140, 70, 50), 3, cv2.LINE_AA)
+            if sums and x == 560 and i % 2:
+                cv2.ellipse(img, (x + 62, y - 50), (14, 52), 0, -90, 90, (140, 70, 50), 3, cv2.LINE_AA)
+                cv2.putText(img, "99", (x + 90, y - 40), cv2.FONT_HERSHEY_SIMPLEX, 0.95, (140, 70, 50), 3, cv2.LINE_AA)
+            if sums and x == 80 and i % 2:
+                cv2.ellipse(img, (x + 18, y - 10), (52, 33), 0, 0, 360, (140, 70, 50), 3, cv2.LINE_AA)
+    return img
+
+
+SLANTED = [(f"{i + 1}", f"{36 + 2 * (i // 2)}", f"1x{n}", f"{n}", f"{n * 0.2:.1f}00", f"{n * 0.2 + 1:.1f}00") for i, n in enumerate((45, 47, 49, 43, 41, 44, 46, 42, 48, 40))]
+
+
+@pytest.mark.parametrize("sums", [False, True])
+def test_rows_that_climb_are_followed_from_word_to_word(sums):
+    level = straighten_blank(climbing(sums))
+    lines = [line for line in find_all(level) if line.kind == "carton"]
+    assert len(lines) == len(SLANTED) and len(level.places) == len(HEAD) + len(SLANTED)
+    plain = [line.crop for line in find_all(straighten_blank(climbing())) if line.kind == "carton"]
+    for line, other in zip(lines, plain):                               # the ring, the bracket and the sum behind it are gone, and nothing else
+        assert abs(int((line.crop < 128).sum()) - int((other < 128).sum())) < 0.08 * (other < 128).sum()
+
+
+def test_the_person_sees_the_page_as_it_is():
+    level = straighten_blank(climbing())
+    x, y, w, h = level.places[-1]                                       # the last row climbs from 1066 at the left to 960 at the right
+    assert level.shown.shape[:2] != level.image.shape[:2] and x < 90 and x + w > 1030 and y < 960 and y + h > 1060
+
+
+def test_tall_signs_are_no_brackets():
+    """A 9 with a long tail was taken for a bracket, and the weight behind it was gone."""
+    img = page()
+    for y in (430, 590, 670):
+        cv2.line(img, (905, y - 26), (905, y + 14), (140, 70, 50), 3)
+    count = lambda p: [int((line.crop < 128).sum()) for line in find_all(straighten_blank(p)) if line.kind == "carton"]
+    assert len(count(img)) == len(ROWS) and all(a > 0.97 * b for a, b in zip(count(img), count(page())))
+
+
 def test_an_empty_page_is_refused():
     with pytest.raises(PhotoError):
         straighten_blank(np.full((1500, 1130, 3), 238, np.uint8))
@@ -98,3 +145,8 @@ def test_an_unclear_entry_is_filled_in_as_most_looks_have_it():
     bad, good = read("ORDER NO : 99000001"), read("ORDER NO : 990000001")
     sheet = join([bad, good, bad, good, read("ORDER NO : 990000007"), good])
     assert sheet.order == "990000001" and "order number" in sheet.doubts
+
+
+def test_a_box_beside_the_ship_mode():
+    sheet = parse([Written("header", t, (0.95,) * len(t)) for t in (*HEAD[:3], "SHIP - SEA     40x30x20 = 5", "BOX - 40x30x40 = 15")]).sheet
+    assert sheet.ship == "SEA" and "ship mode" not in sheet.doubts and sorted(sheet.box.split(", ")) == ["40x30x20", "40x30x40"]

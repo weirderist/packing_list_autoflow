@@ -504,6 +504,8 @@ def parts(text: str) -> tuple[Span, ...]:
                                                            "ship": r"[ .\-]*(?:BY ?)?(?:SEA|AIR)\b"}.get(name, r"(?!)"), behind))):
             cuts.append(a)
             start = a + end
+    if _label(t)[0] == "ship" and len(cuts) == 1 and (m := re.search(r"(?<=\s)\d\d ?[X×*] ?\d\d ?[X×*] ?\d\d(?!\d)", t)):       # "SHIP : SEA    40x30x20 = 5"
+        cuts.append(m.start())
     return tuple(zip(cuts, [*cuts[1:], len(text)]))
 
 

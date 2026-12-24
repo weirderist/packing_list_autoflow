@@ -65,7 +65,7 @@ def read_photo(path: str | Path, development: bool = False, orders: dict[str, li
     del photo
     if reason := judge(page):
         return Reading(retake=reason, page=_keep(page.image, path))
-    kept = _keep(page.image, path)
+    kept = _keep(page.image if page.shown is None else page.shown, path)
     read = read_page(page, models, development, orders)
     if read is None:
         return Reading(retake="No carton lines were found. Take the photo again with the whole page in it.", page=kept)
@@ -76,6 +76,7 @@ def read_page(page, models: list, development: bool = False, orders: dict[str, l
     """The sheet on a straightened page and the box of each row, or None when no carton line is found. `models`: a pair of readers that do not know
     of each other, or two such pairs, the smaller ones first."""
     from .lines import LOOKS, find_all, same_lines, shown
+    from .prepare import PITCH
     from .stages import in_stages
 
     shared: dict = {}
@@ -96,6 +97,8 @@ def read_page(page, models: list, development: bool = False, orders: dict[str, l
     sheet, sources = in_stages([line.kind for line in lines], see, max(1, len(models) // 2), development, orders)
     if not page.lined:
         sheet.doubts.append(BLANK)
+    if page.places:                                                     # each row was put on a line of its own: show where it really is
+        return sheet, [page.places[min(max(0, int((lines[i].box[1] + lines[i].box[3] / 2) / PITCH) - 1), len(page.places) - 1)] for i in sources]
     return sheet, [tuple(int(n) for n in lines[i].box) for i in sources]
 
 
