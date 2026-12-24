@@ -75,6 +75,44 @@ def test_numbers_that_prove_nothing_are_no_form():
     assert forms.understand(seen(wrong), 6) is None and forms.understand(seen(A[:2]), 6) is None
 
 
+def test_a_missing_number_moves_no_other_line():
+    """One empty box shifted the carton numbers of all lines below it, or left its line out."""
+    texts = seen(A)
+    del texts[7, 2]                                                      # the number of cartons of carton 7
+    del texts[5, 4]                                                      # the net weight of the first line
+    t = forms.understand(texts, 6)
+    assert t.rows == [5, 6, 7, 8, 9, 10] and list(t.last.values()) == [2, 6, 7, 15, 16, 18] and t.guessed == {7}
+
+
+def test_printed_names_with_an_o_are_no_carton_line():
+    texts = seen(A)
+    texts.update({(4, 0): ["0.0", "00O 7O"], (4, 1): ["1000", "MOO TN0"], (4, 2): ["0", "TOTOL"], (4, 3): ["T00", "7400"]})
+    assert forms.understand(texts, 6).rows[0] == 5
+
+
+def test_a_carton_number_equal_to_its_pieces():
+    rows = [*B, ("17", "", "", "", "17", "1", "17", "5.900", "6.900")]
+    texts = seen(rows)
+    texts.update({(3, c + 1): [size] * 4 for c, size in enumerate(("36", "38", "40", "42"))})
+    t = forms.understand(texts, 9)
+    assert t.sizes == {1: "36", 2: "38", 3: "40", 4: "42"} and list(t.last.values()) == [3, 7, 8, 15, 16, 17]
+
+
+def test_sizes_that_nobody_can_read_are_left_to_the_person(read):
+    sheet, _ = read([("", "?", "?", "?", "?", "", "", "", ""), *B], change=lambda r, c, text, reader: "" if text == "?" else text, total="410", head=HEAD[:4])
+    assert [r.size for r in sheet.rows] == [""] * 5 and all("size" in r.doubts for r in sheet.rows)
+
+
+def test_a_one_beside_a_printed_line_is_kept():
+    img = drawn()
+    y = 240 + 60 * 2 - 14
+    cv2.rectangle(img, (WIDE[2] + 4, y - 40), (WIDE[3] - 4, y + 10), (236, 236, 236), -1)
+    cv2.line(img, (WIDE[2] + 9, y), (WIDE[2] + 13, y - 24), PEN, 4, cv2.LINE_AA)
+    page = straighten(img)
+    found = forms.boxes(page, forms.uprights(page), lines.clean_ink(page))
+    assert (min(r for r, _ in found), 2) in found
+
+
 def test_a_printed_size_that_was_misread_is_put_right_by_the_others():
     """54 was read as 50, and two lines got the wrong size."""
     right = {c: Counter({str(36 + 2 * c): 4}) for c in range(11)}

@@ -82,6 +82,7 @@ class Table:
     size: int = -1                                      # -1: beside the carton numbers, or in `sizes`
     sizes: dict[int, str] = field(default_factory=dict)
     last: dict[int, int] = field(default_factory=dict)  # row -> its last carton, from the counts
+    guessed: set[int] = field(default_factory=set)      # rows whose number of cartons is not proved by a product
 
 
 def is_form(page: Page) -> bool:
@@ -95,10 +96,12 @@ def boxes(page: Page, edges: list[np.ndarray], ink: np.ndarray) -> dict[tuple[in
     h, w = ink.shape
     ink = ink.copy()
     ys = np.arange(h)
+    printed = cv2.dilate(_upright(page), np.ones((1, 5), np.uint8)) > 0
     for x in edges:
         at = np.round(x).astype(int)
-        for d in range(-5, 6):
-            ink[ys, np.clip(at + d, 0, w - 1)] = 0
+        for d in range(-14, 15):                                        # the line itself, where it really runs, and a little around where it should
+            across = np.clip(at + d, 0, w - 1)
+            ink[ys, across] = np.where(printed[ys, across] | (abs(d) <= 4), 0, ink[ys, across])
     on = (ink > 60).astype(np.uint8)
     ink[(on > 0) & (_without_rings(on, PITCH) == 0)] = 0
     parts, stats, middle, good = _strokes(ink)
@@ -109,15 +112,15 @@ def boxes(page: Page, edges: list[np.ndarray], ink: np.ndarray) -> dict[tuple[in
         x = float(stats[i, 0] + stats[i, 2] / 2)
         row = int(np.searchsorted(lower, y))
         column = sum(float(e[min(int(y), h - 1)]) < x for e in edges) - 1
-        rim = min(abs(x - float(e[min(int(y), h - 1)])) for e in edges)
-        if stats[i, 2] <= 10 and rim < 14:                              # what is left of a printed line is no 1
+        rim = min(min(abs(float(stats[i, 0]) - 5 - e[min(int(y), h - 1)]), abs(float(stats[i, 0] + stats[i, 2]) + 4 - e[min(int(y), h - 1)])) for e in edges)
+        if stats[i, 2] <= 5 and rim <= 4:                               # what is left of a printed line is no 1: it is thin, and stands right beside it
             continue
         if 0 <= column < len(edges) - 1 and row < len(lower):
             found.setdefault((row, column), []).append(int(i))
     out = {}
     for at, ids in found.items():
         ids = [i for i in ids if i not in _loose_ends(np.array(ids), stats)]
-        if not any(stats[i, 3] > 0.25 * PITCH for i in ids):
+        if not any(stats[i, 3] > 0.25 * PITCH for i in ids) and sum(stats[i, 3] > 0.13 * PITCH for i in ids) < 2:      # small print has two signs at least
             continue
         y0, y1 = int(min(stats[i, 1] for i in ids)), int(max(stats[i, 1] + stats[i, 3] for i in ids))
         got = _crop(ink, np.isin(parts[y0:y1], ids), 0, y0)
@@ -154,7 +157,8 @@ def _digits(text: str) -> str:
 
 
 def _numbers(texts: Sequence[str]) -> set[int]:
-    return {int(d) for t in texts if (d := _digits(t)) and len(d) <= 5 and not re.search(r"\d\D+\d", t.strip(" .-"))}
+    """The numbers that readers see in a box. A printed name is none, though it has an O and an I in it."""
+    return {int(d) for t in texts if not re.search(r"[A-HJ-NP-Z]", t.upper()) and (d := _digits(t)) and len(d) <= 5 and int(d) and not re.search(r"\d\D+\d", t.strip(" .-"))}
 
 
 def _weights(texts: Sequence[str]) -> set[int]:
@@ -176,8 +180,8 @@ def understand(texts: dict[tuple[int, int], list[str]], columns: int) -> Table |
     others = [c for c in range(columns) if c not in (net, gross)]
     for count, total in permutations(others, 2):
         held = {r: [x for x in others if x not in (count, total) and any(a * b == t for a in number.get((r, count), ()) for b in number.get((r, x), ())
-                                                                        for t in number.get((r, total), ()))] for r in weighed}
-        proved = [r for r in weighed if held[r]]
+                                                                        for t in number.get((r, total), ()))] for r in rows}
+        proved = [r for r in rows if held[r]]
         if len(proved) < max(ROWS, 0.5 * len(weighed)) or best and len(proved) + 2 < best[0][0]:
             continue
         single = Counter(x for r in proved for x in held[r])
@@ -186,34 +190,59 @@ def understand(texts: dict[tuple[int, int], list[str]], columns: int) -> Table |
         for cartons in others:
             if cartons in (count, total) or one and cartons == column:
                 continue
-            last, run, right = {}, 0, 0
-            for r in range(weighed[0], weighed[-1] + 1):
-                counts = [a for a in number.get((r, count), ()) if a and (r not in held or not held[r] or any(
-                    a * b == t for x in held[r] for b in number.get((r, x), ()) for t in number.get((r, total), ())))]
-                if not counts:
-                    continue
-                run += min(counts)
+            last, guessed, run, right = {}, set(), 0, 0
+            columns_here = [column] if one else sorted({x for r in proved for x in held[r]} - {cartons})      # carton 22 with 22 pieces in it
+            for r in _table_rows(texts, number, weighed, cartons, count, total, columns_here):
+                a, sure = _how_many(texts.get((r, cartons), ()), number.get((r, count), set()), [number.get((r, x), set()) for x in columns_here], number.get((r, total), set()), run)
+                run += a
                 last[r] = run
+                guessed |= set() if sure else {r}
                 right += any(_digits(t).endswith(str(run)) for t in texts.get((r, cartons), ()))
             score = len(proved), right, one
             if right >= max(2, 0.4 * len(last)) and (best is None or score > best[0]):
-                best = score, Table(sorted(last), cartons, count, total, net, gross, column if one else -1, last=last), {x for r in proved for x in held[r]}
+                best = score, Table(sorted(last), cartons, count, total, net, gross, column if one else -1, last=last, guessed=guessed), {*columns_here}
     if best is None:
         return None
     table, held = best[1], best[2]
     first = table.rows[0]
     if table.pieces < 0:
         head = max((r for r in rows if r < first and sum((r, c) in texts for c in held) >= 0.5 * len(held)), default=None)
-        if head is None:
-            return None
         used = {table.cartons, table.count, table.total, net, gross}
-        table.sizes = _in_steps({c: _sizes_in(texts.get((head, c), ())) for c in range(columns) if c not in used and (head, c) in texts})
-        return table if held <= {*table.sizes} else None
+        table.sizes = _in_steps({c: _sizes_in(texts.get((head, c), ())) for c in range(columns) if c not in used and (c in held or (head, c) in texts)})
+        return table if held <= {*table.sizes} else None                # sizes that cannot be read are left to the person
     used = {table.cartons, table.count, table.total, table.pieces, net, gross}
     for c in range(columns):
         if c not in used and sum(bool(_size_in(texts.get((r, c), ()))) for r in table.rows) >= 0.4 * len(table.rows):
             table.size = c
     return table
+
+
+def _table_rows(texts: dict, number: dict, weighed: list[int], cartons: int, count: int, total: int, pieces: list[int]) -> list[int]:
+    """Every written row of the table. A row that is hard to read belongs to it as well: it must be shown to a person, never be left out."""
+    product = lambda r: any(a * b in number.get((r, total), ()) for x in pieces for a in number.get((r, count), ()) for b in number.get((r, x), ()))
+    # Readers make a number of a printed name now and then, but not the same one.
+    agreed = lambda at: any(n > 1 for n in Counter(d for t in texts.get(at, ()) for d in _numbers([t])).values())
+    filled = lambda r: any(re.search(r"\d", t) for t in texts.get((r, cartons), ())) + sum(agreed((r, c)) for c in (count, total)) + any(agreed((r, x)) for x in pieces)
+    first, last = weighed[0], weighed[-1]
+    while product(first - 1) or filled(first - 1) >= 4:
+        first -= 1
+    while product(last + 1) or filled(last + 1) >= 4:
+        last += 1
+    return [r for r in range(first, last + 1) if sum(a == r for a, _ in texts) >= 2]
+
+
+def _how_many(named: Sequence[str], counts: set[int], pieces: list[set[int]], totals: set[int], before: int) -> tuple[int, bool]:
+    """The number of cartons of a row, and whether the product proves it. `named`: what is read in the box of the carton numbers."""
+    says = lambda a: any(_digits(t).endswith(str(before + a)) for t in named)
+    good = [a for a in counts if a and any(a * b in totals for held in pieces for b in held)]
+    if good:
+        return min(good, key=lambda a: (not says(a), a)), True
+    shared = [t // b for held in pieces for b in held if b for t in totals if t % b == 0 and 0 < t // b <= 100]
+    for some in (shared, [a for a in counts if a]):
+        if told := [a for a in some if says(a)] or some:
+            return min(told), False
+    ends = [int(d[-k:]) - before for t in named if (d := _digits(t)) for k in range(1, len(d) + 1)]
+    return min((a for a in ends if 0 < a <= 60), default=1), False
 
 
 def _sizes_in(texts: Sequence[str]) -> Counter:
@@ -379,6 +408,8 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
             before = int(size[r] or before)
         else:
             unsure[r] = [] if any(_digits(t).endswith(str(table.last[r])) for t in seen) else ["first"]
+        if r in table.guessed:
+            unsure[r].append("cartons")
     sums = [r for r in sorted({r for r, c in texts if c == table.total}) if r > table.rows[-1] and number[r, table.total]]
     whole = sum(a * b for r in table.rows for a, b in [next(((a, b) for a in number.get((r, table.count), ()) for b in number.get((r, held[r]), ())
                                                             if a * b in number.get((r, table.total), ())), (0, 0))])
@@ -406,12 +437,12 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
 
     def line(look: int, model, r: int) -> tuple[np.ndarray, Text] | None:
         a, b = first[r], table.last[r]
+        dash, by, is_ = _printed("-"), _printed("x"), _printed("=")
         own = _printed(f"{a}" if a == b else f"{a}-{b}")
-        what = _printed(size[r] or '"') if beside else _printed(table.sizes[held[r]]) if table.sizes else box(look, model, r, table.size) or _printed('"') if table.size >= 0 else None
+        what = _printed(size[r] or '"') if beside else _printed(table.sizes[held[r]] or '"') if table.sizes else box(look, model, r, table.size) or _printed('"') if table.size >= 0 else None
         rest = [box(look, model, r, c) for c in (table.count, held[r], table.total, table.net, table.gross)]
         if what is None or any(p is None for p in rest):
-            return None
-        dash, by, is_ = _printed("-"), _printed("x"), _printed("=")
+            return _joined([own, dash]) if look == 0 else None          # it stays a line of the sheet: _from_boxes() fills in what is there
         return _joined([own, dash, what, dash, rest[0], by, rest[1], is_, rest[2], is_, rest[3], dash, rest[4]])
 
     def see(look: int, pair: int, which: dict[int, str]) -> dict:
@@ -430,6 +461,11 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
                 out[i] = got
         return out
 
+    if table.sizes:                                                     # nobody could say which size stands above the column: never the size of the line before
+        for r in table.rows:
+            if not table.sizes.get(held[r]):
+                unsure[r].append("size")
+
     def sizes_of(r: int) -> str:
         return size.get(r) or (table.sizes.get(held[r], "") if table.sizes else _size_in(texts.get((r, table.size), ())) if table.size >= 0 else "")
 
@@ -443,6 +479,8 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
         r = table.rows[i - len(head)]
         if LINE in row.doubts or not row.gross or not row.pieces or row.cartons * row.pieces != row.total:
             _from_boxes(row, first[r], table.last[r], sizes_of(r), *(texts.get((r, c), ()) for c in (table.count, held[r], table.total, table.net, table.gross)))
+        if table.sizes:
+            row.size = table.sizes.get(held[r], "")
         for name in unsure.get(r, ()):
             if NAMES[name] not in row.doubts:
                 row.doubts.append(NAMES[name])
