@@ -768,8 +768,8 @@ def _same_size_same_doubt(rows: list[Row]) -> None:
             _doubt(row.doubts, NAMES["size"])
 
 
-CLEAR = 8.0                     # no ink is much clearer (DEPTH). A strange weight as clear as this is what stands there, and checks.py says what is strange about it.
-                                # Of 78 weights that both readers misread alike, none was beyond 6.1 for both
+CLEAR = 9.0                     # as clear as ink can be here (DEPTH). A strange weight as clear as this is what stands there, and checks.py says what is strange about it.
+                                # It was 8 until both readers took one real 4 for a 1 with 8.0 to 8.6. The price of 9 on 40 real sheets: 1 of 353 clear lines
 
 
 def _need(name: str, limits: Limits, bare: bool = False, strange: float = 0.0, box: float = 0.0) -> float:

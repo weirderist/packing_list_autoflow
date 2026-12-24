@@ -285,7 +285,13 @@ def test_a_weight_is_compared_with_all_other_lines():
 
 def test_ink_can_only_be_so_clear():
     """What is written as clearly as possible is not asked again for being strange: the checks name it."""
-    assert D._need("net", D.LIMITS, strange=2.9, box=5.5) == D.CLEAR < D.DEPTH
+    assert D._need("net", D.LIMITS, strange=2.9, box=5.5) == D.CLEAR <= D.DEPTH
+
+
+def test_a_strange_weight_needs_more_than_a_clear_misreading():
+    """Both readers once took a 4 for a 1 in gross and net of a line, with 8.0 to 8.6: the box still fits, only the other lines tell."""
+    assert min(D._need("net", D.LIMITS, strange=t) for t in (2.6, 2.7, 3.0)) > 8.2
+    assert D._need("net", D.LIMITS, strange=0.5) < 5.2
 
 
 def test_the_carton_must_suit_its_weight():
