@@ -347,3 +347,59 @@ def test_the_batches_have_their_own_start_pause_resume_and_cancel(page):
     page.locator("#ask").get_by_role("button", name="Cancel this batch").click()
     expect(page.get_by_role("heading", name="Queue")).to_have_count(0)
     assert page.world.saved == [B, "100000003"]
+
+
+def rows_of(page, kind):
+    return [int(r.get_by_role("textbox").first.input_value()) for r in page.locator(f".values tr.{kind}").all()]
+
+
+def test_on_paper_without_lines_only_the_unclear_line_is_red(page):
+    login(page, practice=False)
+    page.set_input_files("#files", [photo(page, "a.jpg", A + " blank")])
+    page.get_by_role("button", name="Start", exact=True).click()
+    page.get_by_role("button", name="Open sheet 1").click()
+    reasons, send = page.locator(".reasons"), page.get_by_role("button", name="Check and enter")
+    expect(reasons.locator("li")).to_have_text(["This paper has no ruled lines, so compare every line with the photo and tick it.", "1 line is red: something there is not clear."])
+    assert rows_of(page, "wrong") == [4] and rows_of(page, "compare") == [n for n in range(1, 15) if n != 4]
+    place = page.get_by_label("Line 4 compared").bounding_box()
+    page.get_by_label("Line 4 compared").check()
+    expect(page.locator(".values tr.wrong")).to_have_count(0)
+    expect(reasons.locator("li")).to_have_count(1)
+    assert page.get_by_label("Line 4 compared").bounding_box() == place        # else a second click ticks the next line, that nobody compared
+    assert rows_of(page, "compared") == [4]
+    for n in [n for n in range(1, 14) if n != 4]:
+        page.get_by_label(f"Line {n} compared").check()
+    expect(reasons).to_have_text("Carton 14: compare this line with the paper, then tick it")
+    send.click()
+    expect(page.locator("#message")).to_contain_text("Not entered yet. Carton 14: compare this line")
+    assert page.world.saved == []
+    page.get_by_label("Line 1 net").fill("5.500")                             # red again: this does not fit, though it was compared
+    expect(reasons).to_contain_text("Carton 1: gross 6.000 and net 5.500 do not fit a known box")
+    assert rows_of(page, "wrong") == [1]
+    page.get_by_label("Line 1 net").fill("5.000")
+    page.get_by_label("Line 14 compared").check()
+    expect(reasons).to_have_text("Everything fits.")
+    expect(page.locator(".values tr.compared")).to_have_count(14)
+    send.click()
+    until(lambda: page.world.saved == [A])
+
+
+@pytest.mark.parametrize("size", [(960, 640), (1000, 700), (1280, 720)])
+@pytest.mark.parametrize("kind", ["blank", "fourteen"])
+def test_nothing_is_cut_off_in_a_small_window(page, size, kind):
+    login(page)
+    page.set_input_files("#files", [photo(page, "a.jpg", A + " " + kind)])
+    page.get_by_role("button", name="Start", exact=True).click()
+    page.set_viewport_size({"width": size[0], "height": size[1]})
+    page.get_by_role("button", name="Open sheet 1").click()
+    expect(page.locator(".reasons li").first).to_be_visible()
+    found = page.evaluate("""() => {
+      const box = e => e.getBoundingClientRect(), all = q => [...document.querySelectorAll(q)], bar = box(document.querySelector(".finish"));
+      return { wide: document.documentElement.scrollWidth, right: Math.max(...all("main *").filter(e => !e.closest(".photo")).map(e => box(e).right)),
+        lines: all(".values tbody tr").filter(r => box(r).bottom <= bar.top + 1).length, bar: innerHeight - bar.bottom, small: Math.min(...all(".values input[type=text]").map(e => parseFloat(getComputedStyle(e).fontSize))),
+        cut: all(".values input, .facts input[type=text]").filter(e => e.scrollWidth > e.clientWidth).map(e => e.value) } }""")
+    assert found["wide"] <= size[0] and found["right"] <= size[0] - 15 and found["cut"] == [] and found["bar"] >= -5, found
+    assert found["lines"] >= (5 if size[1] < 700 else 7) and found["small"] >= 16, found
+    if kind == "fourteen":
+        expect(page.locator(".reasons")).to_have_text("Carton 4: compare this line with the paper, then tick it")
+        assert rows_of(page, "wrong") == [4] and rows_of(page, "compare") == []

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ast
 import io
+import json
 import re
 import sys
 import zipfile
@@ -12,7 +13,7 @@ import pytest
 from fake_release import KEY, ROOT
 
 import build
-from packflow import older, update
+from packflow import older, server, update
 
 TOO_NEW = {"removeprefix", "removesuffix", "file_digest", "is_relative_to", "with_stem", "pairwise", "batched", "randbytes", "bit_count", "UTC"}
 ARGUMENTS = {"strict", "slots", "kw_only", "ignore_cleanup_errors", "delete_on_close"}
@@ -66,8 +67,49 @@ def test_the_package_for_windows_7_uses_its_own_browser_and_certificates(windows
     import os
     assert older.own_browser() == str(windows_7 / "browser/chrome.exe") and older.edition() == "-Windows-7"
     monkeypatch.setattr(sys, "getwindowsversion", lambda: (6, 1, 7601))
+    names = ("GOOGLE_API_KEY", "GOOGLE_DEFAULT_CLIENT_ID", "GOOGLE_DEFAULT_CLIENT_SECRET")
+    for name in names:
+        monkeypatch.setenv(name, "")                         # so that they are put back after the test
+        del os.environ[name]
     older.prepare()
+    assert [os.environ[name] for name in names] == ["no"] * 3
     assert os.environ["NODE_SKIP_PLATFORM_CHECK"] == "1" and os.environ["SSL_CERT_FILE"] == str(windows_7 / "browser/certificates.pem")
+
+
+def test_the_bar_about_the_old_windows_is_switched_off_and_the_rest_of_the_file_stays(windows_7, tmp_path):
+    profile = tmp_path / "Window"
+    file = profile / "Local State"
+    read = lambda: json.loads(file.read_text("utf-8"))
+    older.no_old_windows_bar(profile)                       # the first start: there is no folder yet
+    assert read() == {"browser": {"suppress_unsupported_os_warning": True}}
+    before = {"os_crypt": {"encrypted_key": "made-up"}, "browser": {"enabled_labs": [], "suppress_unsupported_os_warning": False}, "name": "\u00e9"}
+    file.write_text(json.dumps(before, ensure_ascii=False), "utf-8")
+    older.no_old_windows_bar(profile)
+    assert read() == {**before, "browser": {"enabled_labs": [], "suppress_unsupported_os_warning": True}}
+    text = file.read_bytes() + b"\n"
+    file.write_bytes(text)
+    older.no_old_windows_bar(profile)
+    assert file.read_bytes() == text                        # nothing left to do: the file of an open window is not touched
+    for broken in ("", "{", "[]", '{"browser": 1}'):
+        file.write_text(broken, "utf-8")
+        older.no_old_windows_bar(profile)
+        assert read()["browser"]["suppress_unsupported_os_warning"] is True
+    assert [f.name for f in profile.iterdir()] == ["Local State"]
+
+
+def test_the_window_of_the_program_starts_without_that_bar(windows_7, tmp_path, monkeypatch):
+    monkeypatch.setenv("PACKFLOW_HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+    started = []
+    monkeypatch.setattr(server.subprocess, "Popen", lambda command, **k: started.append((command, json.loads((tmp_path / "home/Window/Local State").read_text("utf-8")))))
+    server.open_window("http://127.0.0.1:1/")
+    (command, state), = started
+    assert command[0] == older.own_browser() and f"--user-data-dir={tmp_path / 'home' / 'Window'}" in command and state["browser"]["suppress_unsupported_os_warning"]
+
+
+def test_the_browser_of_the_pc_is_left_alone(tmp_path):
+    older.no_old_windows_bar(tmp_path / "Window")
+    assert not (tmp_path / "Window").exists()
 
 
 def test_everywhere_else_the_browser_of_the_pc_is_used():

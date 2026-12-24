@@ -26,7 +26,7 @@ from . import __version__, checks, correct, inbox, learning, paths, settings, up
 from .engine import Engine, load_parts
 from .inbox import Refused
 from .known import sure_pieces
-from .older import own_browser, without_end
+from .older import no_old_windows_bar, own_browser, without_end
 from .phones import Phones, Stuck
 from .store import OPEN, Store, to_sheet
 
@@ -530,6 +530,7 @@ def open_window(link: str) -> None:
     names = ["chrome.exe", "msedge.exe"]
     if settings.load().browser == "edge":
         names.reverse()
+    no_old_windows_bar(paths.home() / "Window")
     for program in [own_browser(), *map(find_browser, names)]:
         if program:
             try:

@@ -20,7 +20,7 @@ from playwright.sync_api import sync_playwright
 
 from ..checks import cartons_of, check, too_heavy, unanswered
 from ..known import Entry, Known, compare, not_found
-from ..older import own_browser, together
+from ..older import no_old_windows_bar, own_browser, together
 from ..sheet import Sheet, colour_key
 from .plan import NOT_ORDERED, TYPED, colour_questions, lines_for, orders_of, our_colour, quantity_problems, same_style, size_key, totals_for, wrong_in_request
 
@@ -149,6 +149,7 @@ class Session:
     # --- opening and closing -------------------------------------------------------------------------------------
     def __enter__(self) -> "Session":
         _no_password_windows(self.s.profile_dir)
+        no_old_windows_bar(self.s.profile_dir)
         self._pw = sync_playwright().start()
         try:
             self._ctx = self._pw.chromium.launch_persistent_context(
