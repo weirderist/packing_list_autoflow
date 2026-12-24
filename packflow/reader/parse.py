@@ -326,8 +326,10 @@ COUNTED = {**dict.fromkeys(("TOTAL", "TTL", "TOT", "GRAND", "GRANDTOTAL"), ""), 
            **dict.fromkeys(("PCS", "PC", "PIECES", "QTY", "QUANTITY", "TOTALPCS", "TOTALPIECES", "TOTALQTY", "TTLPCS"), "pieces"),
            **dict.fromkeys(("CARTON", "CARTONS", "CTN", "CTNS", "BOX", "BOXES", "TOTALCARTONS", "TOTALCTN", "TOTALCTNS", "TTLCTN", "TTLCTNS"), "cartons")}
 COUNT = re.compile(r"\W*(?P<word>.*?[A-Z])?[ .:\-=/]*(?P<number>[\dOI](?:[ .,]?[\dOI])*)[ .:\-=/]*(?P<tail>[A-Z][A-Z01]+)?\W*")
-COLUMNS = ("CARTON", "CARTONS", "CTN", "CTNS", "NO", "NOS", "SIZE", "SIZES", "PCS", "PIECES", "QTY", "TOTAL", "GROSS", "NET", "WEIGHT", "WT", "KG", "KGS", "GR", "PER", "EACH",
-           "BOX", "GW", "NW")
+# The names of the columns, and which column each names. "" names none by itself.
+COLUMNS = {**dict.fromkeys(("CARTON", "CARTONS", "CTN", "CTNS", "BOX", "BOXES"), "carton"), **dict.fromkeys(("SIZE", "SIZES"), "size"),
+           **dict.fromkeys(("PCS", "PIECES", "QTY", "QUANTITY"), "pieces"), **dict.fromkeys(("TOTAL", "TTL"), "total"), **dict.fromkeys(("GROSS", "GRWT", "GW"), "gross"),
+           **dict.fromkeys(("NET", "NTWT", "NW"), "net"), **dict.fromkeys(("NO", "NOS", "KG", "KGS", "WT", "WEIGHT", "PER", "EACH", "GR", "NT", "X"), "")}
 LETTERS = str.maketrans("0158", "OISB")
 
 
@@ -354,10 +356,26 @@ def _counted(text: str) -> tuple[str, int | None]:
     return "cartons" if "cartons" in kinds else "pieces", n or None
 
 
-def _columns(text: str) -> bool:
-    """The names of the columns above the table."""
-    words = re.findall(r"[A-Z0-9]+", text.upper())
-    return len(words) >= 3 and not re.search(r"[2-9]|\d\d", text) and 3 * sum(bool(_word(w, COLUMNS)) for w in words) >= 2 * len(words)
+@lru_cache(4096)
+def is_columns(text: str) -> bool:
+    """The names of the columns above the table: at least three of them, and little else. They are often read with slips and without the gaps between
+    them: "CARTOU NO- SIZE CAUTOUS x PIECESTOTAL". A number that stands by itself is a value, so that line is something else."""
+    text = text.upper()
+    if re.search(r"(?<![A-Z\d])\d{2,}(?![A-Z\d])|(?<!\d)\d{4}", text):
+        return False
+    signs = re.sub(r"[^A-Z]", "", text.translate(LETTERS))
+    best: list[tuple[int, frozenset[str]]] = [(0, frozenset())]             # up to each sign: how many signs belong to names, and of which columns
+    for end in range(1, len(signs) + 1):
+        ways = [best[end - 1]]
+        for word, column in COLUMNS.items():
+            slips = 2 if len(word) >= 6 else 1 if len(word) >= 4 else 0
+            for start in range(max(0, end - len(word) - (slips > 0)), end - len(word) + (slips > 0) + 1):
+                if 0 <= start < end and (wrong := distance(signs[start:end], word)) <= slips:
+                    covered, columns = best[start]
+                    ways.append((covered + end - start - wrong, columns | ({column} - {""})))
+        best.append(max(ways, key=lambda way: (way[0], len(way[1]))))
+    covered, columns = best[-1]
+    return len(columns) >= 3 and covered >= 0.7 * len(signs)
 
 
 def spare(kind: str, text: str) -> list[Span]:
@@ -382,7 +400,7 @@ def settle(lines: Iterable[Written]) -> list[Written]:
         if kind != "header":
             if TWO_X.search(text.upper()):
                 kind = "header"
-            elif _columns(text):
+            elif is_columns(text):
                 kind = "note"
             elif _mode(text):                           # written below the table
                 kind = "ship"
@@ -498,7 +516,7 @@ def _header(lines: list[tuple[int, Written]], sheet: Sheet, head: dict[str, floa
         name, at = _label(line.text)
         value = line.text[at:].upper().strip(" :.-=,/")
         sure = _sure(line, (at, len(line.text)))
-        if _columns(line.text):
+        if is_columns(line.text):
             continue
         if name:
             seen.setdefault(name, []).append((value, sure))

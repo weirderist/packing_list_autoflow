@@ -8,7 +8,7 @@ import pytest
 from packflow.checks import check
 from packflow.reader import decode as D
 from packflow.reader.join import join
-from packflow.reader.parse import Written, _counted, parts, settle
+from packflow.reader.parse import Written, _counted, is_columns, parts, settle
 from packflow.sheet import Row
 from tools import measure_formats as F
 
@@ -219,3 +219,13 @@ def test_settling_twice_changes_nothing():
                                                          ("total", "TOTAL CTN 15"), ("note", "BY SEA"), ("note", "CORRECTIONS"), ("carton", "CORRECTION : " + ROWS[1]), ("carton", ROWS[1])]]
     once = settle(lines)
     assert [w.kind for w in once] == ["header", "note", "carton", "total", "count", "ship", "word", "correction", "correction"] and settle(once) == once
+
+
+@pytest.mark.parametrize("text, names", [
+    ("Carton no. Size Cartons x pieces Total Gross kg Net kg", True), ("CTN NO SIZE QTY TOTAL G.W N.W", True), ("SIZE: QTY : PCS . BOX G.W/N.W", True),
+    ("CARTON NO:SEECORTONSXPLECESTOTALGNO55KG NETKG", True), ("CARTOU NO- SIZE CAUTOUS x PIECESTOTAL GROSSKS NETKS", True), ("CARTONS GROSS NET", True),
+    ("BOX : 40x30x40 , 40x30x20", False), ("CARTON SIZE : 604040", False), ("BOX SIZE NO : SMALL", False), ("NO OF CARTONS : 15", False), ("TOTAL CARTONS 15 PCS 391", False),
+    ("COLOUR : NAVY BLUE", False), ("STYLE NO : T10S54-ABC-ROSE-551", False), ("ORDER NO : 123456700", False), ("1-4 - 36/38 - 4X30 = 120 = 9.400 - 8.400", False),
+    ("GROSS 9.400 NET 8.400 SIZE 44 TOTAL 12", False), ("", False)])
+def test_names_of_columns_are_told_from_everything_with_a_value(text, names):
+    assert is_columns(text) == names

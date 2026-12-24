@@ -175,3 +175,16 @@ def test_a_slow_pc_stops_looking_and_leaves_the_line_open(monkeypatch):
     monkeypatch.setattr(stages, "LONGEST", -1.0)
     sheet, _ = in_stages(KINDS, see({(0, 0, line): (weak, weak)}, asked), 2)
     assert asked[1:] == [(2, 0, [0, 1, 2]), (1, 0, [0, 1, 2])] and {p.row for p in check(sheet)} == {5}
+
+
+def test_the_names_of_the_columns_written_above_the_table_change_nothing():
+    """The makers are told not to write them, and some will. The readers join words and misread letters, each in its own way."""
+    row, kinds = ROW, [*KINDS[:ROW], "carton", *KINDS[ROW:]]
+    numbers, words = ("CA TORNO 5120 CATOX1010ST0 T01 9X05519", "COLEOM NO: SZE CQMOMSXPICRSTOEQL"), ("CAT0RN 5EE CORT", "CARTOU NO- SIZE CAUTOUS X PIECESTOTAL GROSSKS NETKS")
+
+    def looked(look, pair, which):
+        texts = {i: (numbers if kind == "carton" else words) if i == row else (TEXTS[i - (i > row)],) * 2 for i, kind in which.items()}
+        assert look == 0 or row not in which                           # known once and for all
+        return {i: tuple(seen(t) for t in two) for i, two in texts.items()}
+    sheet, sources = in_stages(kinds, looked, 2)
+    assert check(sheet) == [] and sheet.doubts == [] and len(sheet.rows) == len(ROWS) and sources[0] == row + 1
