@@ -129,14 +129,15 @@ def _distance(dark: np.ndarray) -> float:
     return float(next((i for i in peaks if alike[i] > 0.6 * most), 0))
 
 
-def _without_rings(on: np.ndarray, pitch: float) -> np.ndarray:
-    """Some writers put a ring around the number of a small carton. What stands in it counts, also where it touches the ring."""
+def _without_rings(on: np.ndarray, pitch: float, least: float = 2.0) -> np.ndarray:
+    """Some writers put a ring around the number of a small carton. What stands in it counts, also where it touches the ring.
+    `least`: how many times as high as the usual sign a ring is."""
     n, parts, stats, _ = cv2.connectedComponentsWithStats(on)
     usual = float(np.median([s[3] for s in stats[1:] if s[3] >= 0.16 * pitch] or [0.0]))
     out = on.copy()
     for i in range(1, n):
         x, y, w, h = stats[i, :4]
-        if not (2 * usual < h < 2.2 * pitch and 0.9 * h < w < 3 * pitch and x < 0.35 * on.shape[1]):
+        if not (least * usual < h < 2.2 * pitch and 0.9 * h < w < 3 * pitch and x < 0.35 * on.shape[1]):
             continue
         ring = cv2.copyMakeBorder((parts[y:y + h, x:x + w] == i).astype(np.uint8), 2, 2, 2, 2, cv2.BORDER_CONSTANT)
         outlines, _ = cv2.findContours(cv2.morphologyEx(ring, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8)), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)

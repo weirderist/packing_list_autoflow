@@ -103,7 +103,7 @@ def boxes(page: Page, edges: list[np.ndarray], ink: np.ndarray) -> dict[tuple[in
             across = np.clip(at + d, 0, w - 1)
             ink[ys, across] = np.where(printed[ys, across] | (abs(d) <= 4), 0, ink[ys, across])
     on = (ink > 60).astype(np.uint8)
-    ink[(on > 0) & (_without_rings(on, PITCH) == 0)] = 0
+    ink[(on > 0) & (_without_rings(on, PITCH, 1.35) == 0)] = 0
     parts, stats, middle, good = _strokes(ink)
     lower = np.array(page.rules, np.float32) + 0.08 * PITCH
     found: dict[tuple[int, int], list[int]] = {}
@@ -408,6 +408,10 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
     first = {r: 1 + (table.last[table.rows[k - 1]] if k else 0) for k, r in enumerate(table.rows)}
     size, unsure = {}, {}
     before = 0
+    for r in {*table.guessed}:                                          # now with all readers: does a product prove the number of cartons?
+        a = table.last[r] - first[r] + 1
+        if a in number.get((r, table.count), ()) and any(a * b in number.get((r, table.total), ()) for b in number.get((r, held[r]), ())):
+            table.guessed.discard(r)
     for r in table.rows:
         seen = texts.get((r, table.cartons), ())
         if beside:
