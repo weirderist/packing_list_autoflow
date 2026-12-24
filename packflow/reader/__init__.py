@@ -46,11 +46,7 @@ def load_models() -> list:
 def read_photo(path: str | Path, development: bool = False, orders: dict[str, list[str]] | None = None) -> Reading:
     """Reads one photo. `development` lets a single recogniser through; the program itself never sets it. `orders`: the ERP's orders and their styles."""
     models = load_models()
-    from .decode import decode_page
-    from .join import join                                      # OpenCV is loaded with the first photo, not with the program
-    from .lines import find_all
-    from .parse import Written
-    from .prepare import PhotoError, judge, load, straighten
+    from .prepare import PhotoError, judge, load, straighten    # OpenCV is loaded with the first photo, not with the program
 
     try:
         photo = load(path)
@@ -63,19 +59,36 @@ def read_photo(path: str | Path, development: bool = False, orders: dict[str, li
     del photo
     if reason := judge(page):
         return Reading(retake=reason, page=_keep(page.image, path))
-    lines = find_all(page)
     kept = _keep(page.image, path)
-    del page
-    if not any(line.kind == "carton" for line in lines):
+    read = read_page(page, models, development, orders)
+    if read is None:
         return Reading(retake="No carton lines were found. Take the photo again with the whole page in it.", page=kept)
+    return Reading(read[0], None, kept, read[1])
 
-    readings = []
-    with _lock:
-        for model in models[:2]:
-            seen = [model.look(line.crop, line.kind) for line in lines]
-            readings.append(decode_page([Written(line.kind, t.text, tuple(t.confidence)) for line, (_, t) in zip(lines, seen)], [table for table, _ in seen]))
-    boxes = [tuple(int(n) for n in lines[i].box) for i in readings[0].sources]
-    return Reading(join(readings, development=development, orders=orders), None, kept, boxes)
+
+def read_page(page, models: list, development: bool = False, orders: dict[str, list[str]] | None = None) -> tuple[Sheet, list[tuple[int, int, int, int]]] | None:
+    """The sheet on a straightened page and the box of each row, or None when no carton line is found. `models`: a pair of readers that do not know
+    of each other, or two such pairs, the smaller ones first."""
+    from .lines import LOOKS, find_all, same_lines, shown
+    from .stages import in_stages
+
+    shared: dict = {}
+    lines = find_all(page, LOOKS[0], shared)
+    cuts = {LOOKS[0]: lines}
+    if not any(line.kind == "carton" for line in lines):
+        return None
+
+    def see(look: int, pair: int, which: dict[int, str]) -> dict:
+        how = LOOKS[look]
+        if how.cut not in cuts:
+            cuts[how.cut] = same_lines(lines, find_all(page, how.cut, shared))
+        two = models[2 * pair:2 * pair + 2]
+        crops = {i: shown(line.crop, how) for i in which if (line := cuts[how.cut][i])}
+        with _lock:
+            return {i: (two[0].look(crop, which[i]), two[-1].look(crop, which[i])) for i, crop in crops.items()}
+
+    sheet, sources = in_stages([line.kind for line in lines], see, max(1, len(models) // 2), development, orders)
+    return sheet, [tuple(int(n) for n in lines[i].box) for i in sources]
 
 
 def _keep(image, photo: str | Path) -> Path | None:

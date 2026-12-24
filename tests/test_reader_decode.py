@@ -125,14 +125,37 @@ def test_a_small_box_that_is_too_heavy():
     assert "net weight" in read([ROWS[0].replace("8.400", "8.700"), *ROWS[1:]]).sheet.rows[0].doubts
 
 
+def two_sizes(row, size, other, chance):
+    """What table() takes when every sign in which the two sizes differ could be the other one."""
+    return {at(row, size, k): {b: chance} for k, (a, b) in enumerate(zip(size, other)) if a != b}
+
+
 def test_a_size_needs_the_ink_itself():
-    got = read(other={5: {at(ROWS[5], "48/50", 1): {"6": 0.2}}})
-    assert got.sheet.rows[5].doubts == ["size"]
+    assert read(other={5: two_sizes(ROWS[5], "48/50", "46/48", 0.4)}).sheet.rows[5].doubts == ["size"]
+    assert read(other={5: two_sizes(ROWS[5], "48/50", "46/48", 0.1)}).sheet.rows[5].doubts == []
+
+
+def test_a_size_that_no_maker_uses():
+    """40/42 whose 0 looks a little more like a 1 is 40/42, and is asked about. 41/42 as clear as can be is asked about too."""
+    row = ROWS[2]
+    got = read(other={2: {at(row, "40/42", 1): {"1": 0.6}}}).sheet.rows[2]
+    assert (got.size, got.doubts) == ("40/42", [])
+    got = read(other={2: {at(row, "40/42", 1): {"1": 0.9}}}).sheet.rows
+    assert got[2].size == "40/42" and got[2].doubts == got[3].doubts == ["size"]
+    got = read([*ROWS[:2], row.replace("40/42", "41/42"), *ROWS[3:]]).sheet.rows
+    assert got[2].size == "41/42" and got[2].doubts == got[3].doubts == ["size"]
+    for size in ("38", "44/46", "18/19", "134/136"):
+        assert D._usual(size)
+    for size in ("41", "41/42", "40/48", "44/42", "40/43", "38/40/42", ""):
+        assert not D._usual(size)
 
 
 def test_a_size_that_breaks_the_even_steps_and_a_weight_that_does_not_follow_from_the_pieces():
+    ink = two_sizes(ROWS[4], "44/46", "46/48", 0.05)
+    assert read(other={4: ink}).sheet.rows[4].doubts == []
     rows = [*ROWS[:4], ROWS[4].replace("44/46", "46/48"), ROWS[5]]
-    assert "size" in read(rows).sheet.rows[4].doubts
+    assert "size" in read(rows, other={4: two_sizes(rows[4], "46/48", "44/46", 0.05)}).sheet.rows[4].doubts
+    assert read(rows).sheet.rows[4].doubts == []                        # as clear as ink can be: this maker left a size out
     rows = [*ROWS[:4], ROWS[4].replace("9.800 8.800", "7.800 6.800"), ROWS[5]]
     assert "net weight" in read(rows).sheet.rows[4].doubts
 
@@ -202,7 +225,7 @@ def written(rows, total):
 
 def test_a_page_that_does_not_fit_keeps_its_clear_lines():
     """One line nobody can read: the others stay clear, the page is never accepted."""
-    rows = [*ROWS[:2], "6-7-40/42-2x-5-9.6", *ROWS[3:]]
+    rows = [*ROWS[:2], "6-7-4/2-x-5-9.6", *ROWS[3:]]
     got = read(rows)
     assert [bool(r.doubts) for r in got.sheet.rows] == [False, False, True, True, False, False] and check(join([got, got]))      # below it a ditto mark
 
@@ -211,13 +234,36 @@ def test_sizes_may_jump_where_a_line_is_missing():
     """36/38, a line nobody can read, 44/46, 48/50, 52/54: two steps at once across the gap is as it should be, half a step is not."""
     rows = ["1-36/38-1x30-30-9.400 8.400", "2-40/42-1x-9", "3-44/46-1x28-28-9.800 8.800", "4-48/50-1x27-27-10.000 9.000", "5-52/54-1x25-25-9.900 8.900"]
     assert [r.doubts for r in read(rows, total="139").sheet.rows][2:] == [[], [], []]
+    assert read(rows, total="139", other={2: two_sizes(rows[2], "44/46", "42/44", 0.05)}).sheet.rows[2].doubts == []
     rows[2] = rows[2].replace("44/46", "42/44")
-    assert "size" in read(rows, total="139").sheet.rows[2].doubts
+    assert "size" in read(rows, total="139", other={2: two_sizes(rows[2], "42/44", "44/46", 0.05)}).sheet.rows[2].doubts
 
 
 def test_a_ditto_mark_below_a_line_that_was_not_read_has_no_size():
-    rows = [*ROWS[:2], "6-7-46/48-2x-5-9.6", *ROWS[3:]]
+    rows = [*ROWS[:2], "6-7-4/8-x-5-9.6", *ROWS[3:]]
     assert read(rows).sheet.rows[3].doubts == ["size"]
+
+
+def test_a_ditto_mark_stands_for_the_size_of_a_line_with_a_slip():
+    """The line total and the box are wrong on the paper, the size is not: only that line is asked about."""
+    rows = ["1-36/38-1x30-30-9.400 8.400", "2-3-40/42-2x29-85-9.300 8.000", '4-"-1x28-28-9.200 8.200', '5-"-1x27-27-9.000 8.000', "6-44/46-1x25-25-9.000 8.000"]
+    got = read(rows, total="168")
+    assert [bool(r.doubts) or r.first == 2 for r in got.sheet.rows] == [False, True, False, False, False] and [r.size for r in got.sheet.rows[2:4]] == ["40/42"] * 2
+    both = join([got, got])
+    assert [r.doubts for r in both.rows[2:4]] == [[], []] and check(both)
+
+
+def test_the_size_of_a_line_with_a_slip_must_be_clear_too():
+    rows = ["1-36/38-1x30-30-9.400 8.400", "2-3-40/42-2x29-85-9.300 8.000", '4-"-1x28-28-9.200 8.200', "5-44/46-1x25-25-9.000 8.000"]
+    got = read(rows, total="141", other={1: two_sizes(rows[1], "40/42", "38/40", 0.45)})
+    assert got.sheet.rows[2].doubts == ["size"]
+
+
+def test_a_tick_before_a_number_that_nothing_proves():
+    """The line above cannot be read, and a tick stands before the 4 or the paper says 14: it is asked about."""
+    rows = ["1-36/38-1x30-30-9.400 8.400", "2-3-4/2-x-29", "14-40/42-1x28-28-9.200 8.200", "15-44/46-1x25-25-9.000 8.000"]
+    got = read(rows, total="141")
+    assert "carton numbers" in join([got, got]).rows[2].doubts
 
 
 def test_the_carton_numbers_around_it_decide_a_carton_number():
@@ -246,7 +292,7 @@ def test_lines_without_a_total_keep_the_reading_they_have():
 
 def test_every_ditto_mark_below_an_unread_line_is_in_doubt():
     """36/38, a line nobody can read (it said 40/42), then two ditto marks: neither may become 36/38."""
-    rows = ["1-36/38-1x30-30-9.400 8.400", "2-40/42-1x-9", '3-"-1x28-28-9.200 8.200', '4-"-1x27-27-9.000 8.000', "5-44/46-1x25-25-9.000 8.000", '6-"-1x24-24-8.700 7.700']
+    rows = ["1-36/38-1x30-30-9.400 8.400", "2-4/2-x-9", '3-"-1x28-28-9.200 8.200', '4-"-1x27-27-9.000 8.000', "5-44/46-1x25-25-9.000 8.000", '6-"-1x24-24-8.700 7.700']
     got = read(rows, total="163").sheet.rows
     assert got[2].doubts == got[3].doubts == ["size"] and "36/38" not in (got[2].size, got[3].size) and got[4].size == got[5].size == "44/46"
 
@@ -307,3 +353,45 @@ def test_the_carton_must_suit_its_weight():
 def test_a_strange_weight_needs_clearer_ink():
     assert D._need("net", D.LIMITS) == D.LIMITS.weight and D._need("net", D.LIMITS, strange=2.0) == D.LIMITS.weight + 2 and D._need("gross", D.LIMITS, box=1.5) == D.LIMITS.weight + 1.5
     assert D._need("pieces", D.LIMITS, strange=2.0) == D.LIMITS.margin and D._need("size", D.LIMITS, strange=2.0) == D.LIMITS.size
+
+
+def test_a_line_with_countless_readings_blurs_only_itself():
+    """Line 3 can be read in more ways than the search keeps. The other lines are as clear as without it."""
+    text = ROWS[2]
+    blur = {2: {i: {c: 0.05 for c in "0123456789" if c != sign} for i, sign in enumerate(text) if sign.isdigit()}}
+    clear, got = read().sheet, read(other=blur).sheet
+    assert [fields(r) for r in got.rows] == [fields(r) for r in clear.rows]
+    assert not any(r.doubts for i, r in enumerate(got.rows) if i != 2)
+
+
+def test_eleven_pieces_may_look_like_a_ditto_mark():
+    """Two upright strokes after the x are 11 when the line total beside them says so. Two such marks alone prove nothing."""
+    page = lambda text: read(ROWS[:4] + [text] + ROWS[5:], total=str(TOTAL - 28 + 11)).sheet
+    for text in ('9-44/46-1x"-11-4.300 3.600', '9-44/46-1x11-"-4.300 3.600'):
+        got = page(text)
+        assert check(got) == [] and fields(got.rows[4]) == (9, 9, "44/46", 1, 11, 11, 4300, 3600)
+    assert check(page('9-44/46-1x"-"-4.300 3.600'))
+
+
+def in_both_weights(text, digit, other, nats):
+    """The tenths of both weights are `digit`, and in both `other` is the given number of nats behind."""
+    a, b = (i for i, c in enumerate(text) if c == "." )
+    assert text[a + 1] == text[b + 1] == digit
+    return {i: {other: math.exp(-nats)} for i in (a + 1, b + 1)}
+
+
+@pytest.mark.parametrize("whole", [True, False])
+@pytest.mark.parametrize("digit, other, nats, doubt", [("1", "4", 7.4, True), ("1", "4", 8.6, False), ("1", "7", 7.4, True), ("1", "2", 6.0, False), ("3", "8", 4.0, True), ("3", "8", 6.0, False)])
+def test_a_digit_repeated_in_both_weights_is_one_doubt(whole, digit, other, nats, doubt):
+    """A thin 4 looks like a 1 in gross and in net: written by one hand, this is one proof and not two. The same on a page that does not fit as a whole."""
+    text = f"9-44/46-1x26-26-9.{digit}00 8.{digit}00"
+    got = read(ROWS[:4] + [text] + ROWS[5:], total=str(TOTAL - 2 if whole else TOTAL + 10), other={4: in_both_weights(text, digit, other, nats)}).sheet
+    assert fields(got.rows[4])[6:] == (9000 + 100 * int(digit), 8000 + 100 * int(digit))
+    assert ({"gross weight", "net weight"} <= set(got.rows[4].doubts)) == doubt and not any(r.doubts for i, r in enumerate(got.rows) if i != 4)
+
+
+def test_a_box_that_does_not_suit_its_weight_is_a_doubt_on_a_page_that_does_not_fit():
+    """7.4 / 6.4 read as 7.1 / 6.4: the 4 that looks like a 1 also turns the big box into the small one. No small box is that heavy."""
+    text = "9-44/46-1x20-20-7.100 6.400"
+    got = read(ROWS[:4] + [text] + ROWS[5:], total=str(TOTAL + 10), other={4: {at(text, "7.1", 2): {"4": math.exp(-7.4)}}}).sheet
+    assert "gross weight" in got.rows[4].doubts and not any(r.doubts for i, r in enumerate(got.rows) if i != 4)

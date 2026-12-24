@@ -191,3 +191,15 @@ def test_a_reader_uses_its_heading_training_only_for_the_heading(tmp_path):
     (tmp_path / "reader_a_heading.onnx").write_bytes(b"")
     two = Reader(Model, tmp_path / "reader_a.onnx")
     assert [two.read(None, kind) for kind in ("header", "note", "carton", "total")] == ["reader_a_heading.onnx"] * 2 + ["reader_a.onnx"] * 2
+
+
+def test_the_bigger_pair_of_readers_is_used_only_when_it_is_whole(tmp_path, monkeypatch):
+    from packflow.reader import recognise, recognise_b
+    for kind in (recognise.Recogniser, recognise_b.RecogniserB):
+        monkeypatch.setattr(kind, "__init__", lambda self, model: setattr(self, "file", model.name))
+    files = lambda: [r.lines.file for r in recognise.load_recognisers(tmp_path)]
+    for name in ("reader_a.onnx", "reader_b.onnx", "reader_a2.onnx"):
+        (tmp_path / name).write_bytes(b"")
+    assert files() == ["reader_a.onnx", "reader_b.onnx"]
+    (tmp_path / "reader_b2.onnx").write_bytes(b"")
+    assert files() == ["reader_a.onnx", "reader_b.onnx", "reader_a2.onnx", "reader_b2.onnx"]

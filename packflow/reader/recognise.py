@@ -106,9 +106,12 @@ class Reader:
 
 
 def load_recognisers(folder: Path = MODELS) -> list[Reader]:
-    """The independent readers that must agree: ours (A) and, when its model is there, the second one (B)."""
+    """The independent readers that must agree: ours (A) and, when its model is there, the second one (B). Then a bigger pair of the same two kinds,
+    when it is there: it looks only at what is still unclear."""
     out = [Reader(Recogniser, folder / "reader_a.onnx")]
     if (folder / "reader_b.onnx").exists():
         from .recognise_b import RecogniserB
         out.append(Reader(RecogniserB, folder / "reader_b.onnx"))
+        if (folder / "reader_a2.onnx").exists() and (folder / "reader_b2.onnx").exists():
+            out += [Reader(Recogniser, folder / "reader_a2.onnx"), Reader(RecogniserB, folder / "reader_b2.onnx")]
     return out

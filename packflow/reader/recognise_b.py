@@ -86,49 +86,62 @@ def weigh(prob: np.ndarray, code: list[int]) -> list[float]:
     steps, n, classes = len(p), len(code), p.shape[1]
     code_ = np.array(code)
     # ink[t, i]: first i signs done and step t is the last of sign i (1..n); gap[t, i]: first i signs done, then blank. gap[t, 0] = nothing yet.
-    def forward(p: np.ndarray, c: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        ink, gap = np.zeros((steps + 1, n + 1)), np.zeros((steps + 1, n + 1))
-        gap[0, 0] = 1
-        joins = np.r_[True, c[1:] != c[:-1]]                    # may follow the sign before without a blank
-        for t in range(steps):
-            ink[t + 1, 1:] = (ink[t, 1:] + gap[t, :-1] + ink[t, :-1] * joins) * p[t, c]
-            gap[t + 1] = (gap[t] + ink[t]) * p[t, 0]
-        return ink, gap
-    ink, gap = forward(p, code_)
-    back_ink, back_gap = forward(p[::-1], code_[::-1])
-    back_ink, back_gap = back_ink[::-1, ::-1], back_gap[::-1, ::-1]     # [t, i]: steps t.. hold the signs i.. ; ink = sign i starts at t
+    # The same is worked out for the line read backwards, both at once.
+    hit = np.stack([p[:, code_], p[::-1, code_[::-1]]], 1)
+    blank = np.stack([p[:, 0], p[::-1, 0]], 1)[:, :, None]
+    joins = np.ones((2, n))                                     # may follow the sign before without a blank
+    joins[0, 1:], joins[1, 1:] = code_[1:] != code_[:-1], code_[::-1][1:] != code_[::-1][:-1]
+    inks, gaps = np.zeros((steps + 1, 2, n + 1)), np.zeros((steps + 1, 2, n + 1))
+    gaps[0, :, 0] = 1
+    for t in range(steps):
+        old, free, new, after = inks[t], gaps[t], inks[t + 1, :, 1:], gaps[t + 1]
+        np.multiply(old[:, :-1], joins, out=new)
+        new += old[:, 1:]
+        new += free[:, :-1]
+        new *= hit[t]
+        np.add(free, old, out=after)
+        after *= blank[t]
+    ink, gap = inks[:, 0], gaps[:, 0]
+    back_ink, back_gap = inks[::-1, 1, ::-1], gaps[::-1, 1, ::-1]       # [t, i]: steps t.. hold the signs i.. ; ink = sign i starts at t
     whole = float(ink[-1, n] + gap[-1, n])
     if whole <= 0:
         return [0.0] * n
     # The sign before (after) a place, 0 at the ends. ink index i is the sign before place i; back_ink index i the sign after place i.
     signs = np.r_[0, code_, 0]
-    every = np.arange(classes)
-
-    def one_more(before: np.ndarray, after: np.ndarray) -> np.ndarray:
-        """P of the signs up to place `before`, any one sign c, the signs from place `after`: places x classes."""
-        left, right = signs[before], signs[after + 1]
-        free_l, free_r = left[:, None] != every, right[:, None] != every
-        state, total = np.zeros((len(before), classes)), np.zeros((len(before), classes))
-        for t in range(steps):
-            state = (state + gap[t, before][:, None] + ink[t, before][:, None] * free_l) * p[t]
-            total += state * (back_gap[t + 1, after][:, None] + tail_ink[t + 1, after][:, None] * free_r)
-        total[:, 0] = 0
-        return total
-
     # back_gap[t, i] counts paths whose step t is a blank (or the end), back_ink[t, i] paths whose step t is sign i.
     tail_ink = np.concatenate([back_ink[:, :n], np.zeros((steps + 1, 1))], 1)
+
+    # P of the signs up to place `before`, any one sign c, the signs from place `after`: places x classes. The first n places put another sign in
+    # the place of one, the others put an extra one between two. A sign beside the same one needs a blank between them: c = left and c = right.
     place = np.arange(n)
-    other = one_more(place, place + 1)
+    before, after = np.r_[place, np.arange(n + 1)], np.r_[place + 1, np.arange(n + 1)]
+    left, right = signs[before], signs[after + 1]
+    apart = left != right
+    comes, goes = gap[:-1, before] + ink[:-1, before], back_gap[1:, after] + tail_ink[1:, after]
+    beside_in = np.stack([gap[:-1, before], gap[:-1, before] + ink[:-1, before] * apart], 1)
+    beside_out = np.stack([back_gap[1:, after] + tail_ink[1:, after] * apart, back_gap[1:, after]], 1)
+    beside_p = np.stack([p[:, left], p[:, right]], 1)
+    comes, goes = comes[:, :, None], goes[:, :, None]
+    state, total, part = (np.zeros((len(before), classes)) for _ in range(3))
+    state2, total2, part2 = (np.zeros((2, len(before))) for _ in range(3))
+    for t in range(steps):
+        state += comes[t]
+        state *= p[t]
+        np.multiply(state, goes[t], out=part)
+        total += part
+        state2 += beside_in[t]
+        state2 *= beside_p[t]
+        np.multiply(state2, beside_out[t], out=part2)
+        total2 += part2
+    rows = np.arange(len(before))
+    total[rows, left], total[rows, right] = total2
+    total[:, 0] = 0
+    other, extra = total[:n], total[n:].sum(1)
     other[place, code_] = 0
-    extra = one_more(np.arange(n + 1), np.arange(n + 1)).sum(1)
     # Missing: sign i left out. The paths meet between two steps; the first part ends in ink or blank, the second starts with sign i+1.
     missing = np.zeros(n)
-    for i in range(n):
-        if i + 1 < n:
-            touch = ink[:-1, i] * (signs[i] != signs[i + 2])
-            missing[i] = float(((gap[:-1, i] + touch) * tail_ink[:-1, i + 1]).sum())
-        else:
-            missing[i] = float(ink[-1, i] + gap[-1, i])
+    missing[:-1] = ((gap[:-1, :n - 1] + ink[:-1, :n - 1] * (signs[:n - 1] != signs[2:n + 1])) * tail_ink[:-1, 1:n]).sum(0)
+    missing[-1] = ink[-1, n - 1] + gap[-1, n - 1]
     rival = other.sum(1) + missing + np.maximum(extra[:-1], extra[1:])
     return [float(x) for x in whole / (whole + rival)]
 

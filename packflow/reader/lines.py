@@ -12,6 +12,35 @@ FAINT, SURE = 0.28, 0.48      # share of the pen's usual darkness: a stroke may 
 PEN = 130                    # darkness of the pen after clean_ink
 
 
+@dataclass(frozen=True)
+class Look:
+    """How the writing is taken out of the photo, and how a line is shown to the readers. A faint stroke that one look loses is there in another, which
+    shows more dirt in return; and a sign that a reader takes for another one is often read right when it is a little narrower, wider or leans."""
+    dark: int = 85              # this many percent of the writing are paler than what counts as the pen's darkness
+    grow: float = 0.0           # share of the pen's darkness: strokes grow along what is at least so dark
+    width: float = 1.0
+    lean: float = 0.0           # how far the top goes to the left, as a share of the height
+
+    @property
+    def cut(self) -> Look:
+        """The look that cuts the same lines out of the photo."""
+        return Look(self.dark, self.grow)
+
+
+LOOKS = Look(), Look(60, 0.13), Look(40), Look(width=0.88), Look(width=1.12), Look(lean=0.18), Look(lean=-0.18)
+
+
+def shown(crop: np.ndarray, look: Look) -> np.ndarray:
+    h, w = crop.shape
+    if look.width != 1:
+        return cv2.resize(crop, (max(8, round(w * look.width)), h), interpolation=cv2.INTER_AREA if look.width < 1 else cv2.INTER_LINEAR)
+    if look.lean:
+        side = int(abs(look.lean) * h) + 1
+        move = np.float32([[1, look.lean, side - look.lean * h / 2], [0, 1, 0]])
+        return cv2.warpAffine(crop, move, (w + 2 * side, h), flags=cv2.INTER_LINEAR, borderValue=255)
+    return crop
+
+
 @dataclass
 class Line:
     kind: str                           # "header", "carton", "total" (struck totals give more than one) or "note"
@@ -19,22 +48,37 @@ class Line:
     crop: np.ndarray                    # gray, dark writing on white, only this line's strokes
 
 
-def clean_ink(page: Page) -> np.ndarray:
-    """Darkness of the writing (0 = paper, about PEN = pen) with red print, ruled lines and shadows taken out."""
+def _once(shared: dict | None, name: str, make):
+    """What is the same for every look at a page is worked out once."""
+    if shared is None:
+        return make()
+    if name not in shared:
+        shared[name] = make()
+    return shared[name]
+
+
+def _darkness(page: Page) -> tuple[np.ndarray, np.ndarray]:
+    """How much darker than the paper every point is, and where the notebook's red print is."""
     red_channel = page.image[:, :, 2]       # red print is almost invisible here, blue and black ink are dark
     small = cv2.resize(red_channel, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
     paper = cv2.resize(cv2.medianBlur(small, 21), (red_channel.shape[1], red_channel.shape[0]))
     ink = cv2.subtract(paper, red_channel)
     solid = 245 - np.minimum(red_channel, 245)
     ink = np.where(solid > 140, np.maximum(ink, solid), ink).astype(np.uint8)       # scribbled-over blobs stay solid
-    writing = ink[page.red_y + PITCH // 2:]
-    pen = float(np.percentile(writing[writing > 40], 85)) if (writing > 40).any() else PEN
-    ink = cv2.convertScaleAbs(ink, alpha=PEN / max(pen, 50))
     pale = red_print(page.image)            # also catches paper with a pink tint, so only its long lines are used
     pale = cv2.morphologyEx(pale, cv2.MORPH_OPEN, np.ones((PITCH // 2, 1), np.uint8)) | cv2.morphologyEx(
         pale, cv2.MORPH_OPEN, np.ones((1, PITCH), np.uint8))
-    red = cv2.dilate(red_print(page.image, 18) | pale, np.ones((3, 3), np.uint8))
-    ink[(red > 0) & (ink < 0.6 * PEN)] = 0
+    return ink, cv2.dilate(red_print(page.image, 18) | pale, np.ones((3, 3), np.uint8)) > 0
+
+
+def clean_ink(page: Page, look: Look = LOOKS[0], shared: dict | None = None) -> np.ndarray:
+    """Darkness of the writing (0 = paper, about PEN = pen) with red print, ruled lines and shadows taken out."""
+    ink, red = _once(shared, "darkness", lambda: _darkness(page))
+    writing = ink[page.red_y + PITCH // 2:]
+    writing = writing[writing > 40]
+    pen = float(np.percentile(writing, look.dark)) if len(writing) else PEN
+    ink = cv2.convertScaleAbs(ink, alpha=PEN / max(pen, 50))
+    ink[red & (ink < 0.6 * PEN)] = 0
     ink = _without_rules(_without_uprights(ink), page.rules)
     ink[page.seen == 0] = 0
     return ink
@@ -95,20 +139,23 @@ def _strokes(ink: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.nd
     runs = cv2.morphologyEx(on, cv2.MORPH_OPEN, np.ones((1, int(0.65 * PITCH)), np.uint8))
     ink[(runs > 0) & tied[labels]] = 0
     n, labels, stats, centroid = cv2.connectedComponentsWithStats((ink > FAINT * PEN).astype(np.uint8), connectivity=8)
-    top = np.zeros(n)
-    np.maximum.at(top, labels.ravel(), ink.ravel())
-    good = (top > SURE * PEN) & (stats[:, 4] >= 12)
+    good = (np.bincount(labels[ink > SURE * PEN], minlength=n) > 0) & (stats[:, 4] >= 12)
     good[0] = False
     middle = np.where(stats[:, 2] > 1.2 * PITCH, centroid[:, 1], stats[:, 1] + stats[:, 3] / 2)
     return labels, stats, middle, good
 
 
-def _margin_scraps(page: Page, labels: np.ndarray, stats: np.ndarray, good: np.ndarray) -> list[int]:
-    """What is left of the red margin line looks like a 1 before the carton number. A real 1 has the colour of the pen,
-    so only narrow upright strokes on the line that are clearly redder than the pen of this page are named."""
+def _redness(page: Page) -> np.ndarray:
+    """How much redder than the paper around it every point is."""
     red = page.image[:, :, 2].astype(np.int16) - page.image[:, :, 0]
     paper = cv2.medianBlur(np.clip(red + 128, 0, 255).astype(np.uint8), 41).astype(np.int16) - 128
-    red = (red - paper).astype(np.float32)
+    return (red - paper).astype(np.float32)
+
+
+def _margin_scraps(page: Page, labels: np.ndarray, stats: np.ndarray, good: np.ndarray, shared: dict | None = None) -> list[int]:
+    """What is left of the red margin line looks like a 1 before the carton number. A real 1 has the colour of the pen,
+    so only narrow upright strokes on the line that are clearly redder than the pen of this page are named."""
+    red = _once(shared, "redness", lambda: _redness(page))
     top, (h, w) = page.red_y + PITCH // 4, red.shape
     ys, xs = np.nonzero(cv2.blur(red, (3, 9))[top:, :int(0.45 * w)] > 8)
     if len(ys) < PITCH:
@@ -152,8 +199,22 @@ def _is_straight(labels: np.ndarray, stats: np.ndarray, i: int) -> bool:
     return min(cv2.minAreaRect(points)[1]) < 0.17 * PITCH
 
 
-def _crop(ink: np.ndarray, mask: np.ndarray, x0: int, y0: int, angle: float = 0.0) -> tuple[tuple[int, int, int, int], np.ndarray] | None:
+def _grown(ink: np.ndarray, mask: np.ndarray, x0: int, y0: int, least: float) -> np.ndarray:
+    """The strokes of the mask with their faint ends, at most 6 points further, but never along what is left of a ruled line."""
+    h, w = mask.shape
+    mask = mask.astype(np.uint8)
+    there = (ink[y0:y0 + h, x0:x0 + w] > least * PEN).astype(np.uint8)
+    flat = cv2.morphologyEx(there, cv2.MORPH_OPEN, np.ones((1, 26), np.uint8)) & ~cv2.morphologyEx(there, cv2.MORPH_OPEN, np.ones((9, 1), np.uint8))
+    there &= ~flat & 1
+    for _ in range(6):
+        mask = mask | cv2.dilate(mask, np.ones((3, 3), np.uint8)) & there
+    return mask
+
+
+def _crop(ink: np.ndarray, mask: np.ndarray, x0: int, y0: int, angle: float = 0.0, grow: float = 0.0) -> tuple[tuple[int, int, int, int], np.ndarray] | None:
     """Tight box and gray crop of the masked strokes. mask covers the page from (x0, y0)."""
+    if grow:
+        mask = _grown(ink, mask, x0, y0, grow)
     ys, xs = np.flatnonzero(mask.any(1)), np.flatnonzero(mask.any(0))
     if len(ys) == 0:
         return None
@@ -186,11 +247,12 @@ def find_lines(page: Page) -> list[Line]:
     return [line for line in find_all(page) if line.kind != "note"]
 
 
-def find_all(page: Page) -> list[Line]:
-    """The same with the notes: words below the table on the left, such as a ship mode or CORRECTIONS. All below the table is in reading order."""
-    ink = clean_ink(page)
+def find_all(page: Page, look: Look = LOOKS[0], shared: dict | None = None) -> list[Line]:
+    """The same with the notes: words below the table on the left, such as a ship mode or CORRECTIONS. All below the table is in reading order.
+    `shared`: an empty dict, given again with every look at the same page, saves work."""
+    ink = clean_ink(page, look, shared)
     labels, stats, centre, good = _strokes(ink)
-    good[_margin_scraps(page, labels, stats, good)] = False
+    good[_margin_scraps(page, labels, stats, good, shared)] = False
     lower = _bands(page)
     upper = np.concatenate([[page.red_y + 0.05 * PITCH], lower[:-1]])
     ids = np.flatnonzero(good)
@@ -204,18 +266,19 @@ def find_all(page: Page) -> list[Line]:
 
     big = [i for i in ids if stats[i, 3] > 0.2 * PITCH and row[i] >= 0]
     if not big:
-        return _header(ink, labels, stats, good, page.image.shape[0])
+        return _header(ink, labels, stats, good, page.image.shape[0], look.grow)
     left, right = np.percentile(stats[big, 0], 2), np.percentile(stats[big, 0] + stats[big, 2], 98)
     texts = [[i for i in ids if row[i] == k and not bar[i]] for k in range(len(lower))]
     full = [_full_width(t, stats, left, right) for t in texts]
     cartons = _longest_run(full, [_nearly_empty(t, stats) for t in texts])
     if not cartons:
-        return _header(ink, labels, stats, good, page.image.shape[0])
+        return _header(ink, labels, stats, good, page.image.shape[0], look.grow)
 
     first, last = cartons[0], cartons[-1]
     later = [k for k in range(last + 1, len(full)) if full[k]]          # lines written again under CORRECTIONS
-    out = _header(ink, labels, stats, good & (row < first), int(upper[first]))
+    out = _header(ink, labels, stats, good & (row < first), int(upper[first]), look.grow)
     below: list[Line] = []
+    ticks = _ticks({k: texts[k] for k in cartons + later}, stats, page.margin_x)
     tall = [i for i in ids if stats[i, 3] > 1.15 * PITCH and not bar[i]]
     for k in cartons + later:
         y0, y1 = max(0, int(upper[k] - 0.6 * PITCH)), min(ink.shape[0], int(lower[k] + 0.5 * PITCH))
@@ -227,12 +290,12 @@ def find_all(page: Page) -> list[Line]:
                 mask[same] = False
                 a, b = max(0, int(upper[k]) - y0), int(lower[k]) - y0
                 mask[a:b] |= same[a:b]
-        for i in _loose_ends(np.flatnonzero((row == k) & ~bar), stats):
+        for i in [*_loose_ends(np.flatnonzero((row == k) & ~bar), stats), *ticks.get(k, ())]:
             mask[part == i] = False
-        got = _crop(ink, mask, 0, y0)
+        got = _crop(ink, mask, 0, y0, grow=look.grow)
         if got:
             (out if k <= last else below).append(Line("carton", *got))
-    below += _totals(ink, labels, stats, ids, row, bar, last, later)
+    below += _totals(ink, labels, stats, ids, row, bar, last, later, look.grow)
     return out + sorted(below, key=lambda line: line.box[1] + line.box[3] / 2)
 
 
@@ -259,6 +322,32 @@ def _settle_borderline(row: np.ndarray, ids: np.ndarray, stats: np.ndarray, cent
                 row[i] = r
                 if stats[i, 3] > 0.25 * PITCH:
                     sure.append(i)
+
+
+def _ticks(texts: dict[int, list[int]], stats: np.ndarray, margin: int) -> dict[int, list[int]]:
+    """Marks beside the carton numbers: the makers tick cartons off, or count them. They stand left of the red margin line, or, where that is not
+    seen, left of where the other lines begin. The numbers above and below prove a carton number, so a digit taken for a mark can never pass."""
+    groups = {}
+    for k, ids in texts.items():
+        groups[k] = []
+        for i in sorted(ids, key=lambda i: stats[i, 0]):
+            x, end = int(stats[i, 0]), int(stats[i, 0] + stats[i, 2])
+            if groups[k] and x - groups[k][-1][1] < 0.3 * PITCH:
+                groups[k][-1][1] = max(end, groups[k][-1][1])
+                groups[k][-1][2].append(i)
+            else:
+                groups[k].append([x, end, [i]])
+    if not groups:
+        return {}
+    usual = float(np.median([g[0][0] for g in groups.values() if g]))
+    out = {}
+    for k, g in groups.items():
+        if len(g) < 4 or g[0][1] - g[0][0] > PITCH:
+            continue
+        (x, end, ids), after = g[0], g[1][0]
+        if end < margin + 0.1 * PITCH and after > margin - 0.35 * PITCH if margin else x < usual - 0.8 * PITCH and abs(after - usual) < PITCH < after - end:
+            out[k] = ids
+    return out if len(out) <= 0.7 * len(groups) else {}             # nearly every line: then this hand writes there
 
 
 def _loose_ends(ids: np.ndarray, stats: np.ndarray) -> list[int]:
@@ -297,7 +386,7 @@ def _full_width(ids: list[int], stats: np.ndarray, left: float, right: float) ->
     return len(ids) >= 6 and bins.sum() >= 8 and bool(bins[9:].any())
 
 
-def _header(ink: np.ndarray, labels: np.ndarray, stats: np.ndarray, use: np.ndarray, bottom: int) -> list[Line]:
+def _header(ink: np.ndarray, labels: np.ndarray, stats: np.ndarray, use: np.ndarray, bottom: int, grow: float = 0.0) -> list[Line]:
     """Header lines ignore the ruled lines, so they are found as rows of ink, with their own common slant."""
     ids = [i for i in np.flatnonzero(use) if 0.2 * PITCH < stats[i, 3] < 1.6 * PITCH]
     if not ids:
@@ -322,13 +411,14 @@ def _header(ink: np.ndarray, labels: np.ndarray, stats: np.ndarray, use: np.ndar
     near = np.abs((cy - slant * cx + 200)[:, None] - np.array(peaks)).argmin(1)
     out = []
     for k in range(len(peaks)):
-        got = _crop(ink, (use & (near == k))[labels], 0, 0)
+        got = _crop(ink, (use & (near == k))[labels], 0, 0, grow=grow)
         if got:
             out.append(Line("header", *got))
     return out
 
 
-def _totals(ink: np.ndarray, labels: np.ndarray, stats: np.ndarray, ids: np.ndarray, row: np.ndarray, bar: np.ndarray, last: int, later: list[int]) -> list[Line]:
+def _totals(ink: np.ndarray, labels: np.ndarray, stats: np.ndarray, ids: np.ndarray, row: np.ndarray, bar: np.ndarray, last: int, later: list[int],
+            grow: float = 0.0) -> list[Line]:
     """The page total below the last carton line, turned level by the slope of the bars drawn around it."""
     below = [i for i in ids if row[i] > last and row[i] not in later and not bar[i] and stats[i, 3] > 0.15 * PITCH]
     if not below:
@@ -348,7 +438,17 @@ def _totals(ink: np.ndarray, labels: np.ndarray, stats: np.ndarray, ids: np.ndar
         digits = np.count_nonzero((h > 0.2 * PITCH) & (w < 1.5 * h)) + 2 * np.count_nonzero((w > 0.9 * PITCH) & (h > 0.35 * PITCH))
         if digits < 2 or all(_is_straight(labels, stats, i) for i in parts):
             continue                        # a speck or a tick
-        got = _crop(ink, mask & (group == k), 0, 0, angle)
+        got = _crop(ink, mask & (group == k), 0, 0, angle, grow)
         if got:
             out.append(Line("note" if box[k, 0] + box[k, 2] / 2 < 0.3 * ink.shape[1] else "total", *got))
+    return out
+
+
+def same_lines(lines: list[Line], others: list[Line]) -> list[Line | None]:
+    """For every line of one look the same line in another look at the page, or None where that look has not found it."""
+    middle = lambda line: line.box[1] + line.box[3] / 2
+    out = []
+    for line in lines:
+        near = min((other for other in others if other.kind == line.kind), key=lambda other: abs(middle(other) - middle(line)), default=None)
+        out.append(near if near and abs(middle(near) - middle(line)) < 0.5 * line.box[3] else None)
     return out

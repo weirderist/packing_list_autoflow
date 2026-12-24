@@ -5,12 +5,13 @@ never changed. When no way or more than one way fits, the field's name goes into
 """
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 
-from ..checks import BOXES, box_sizes, box_text
+from ..checks import PAIRS, box_sizes, box_text
 from ..sheet import Row, Sheet
 
 # What the maker is told: "The ... could not be read clearly".
@@ -41,6 +42,22 @@ class Parsed:
     mended_total: bool = False
     orders: dict[str, float] = field(default_factory=dict)          # every order number that the ink allows -> its cost in nats
     orders_end: float = 0.0                                         # what was not looked at costs at least this
+    ink: list["Ink"] = field(default_factory=list)                  # for each row what decode.py knows about it: join() judges two readers together
+    totals: dict[int, float] = field(default_factory=dict)          # every page total that the ink allows -> its cost in nats
+
+
+@dataclass
+class Ink:
+    """How clearly one reader saw the values of a row, in nats."""
+    margins: dict[str, float]                                       # field -> how much dearer the best other value is; empty: not read
+    twin: float = math.inf                                          # the clearer sign of a digit that stands in both weights and could be another one in both
+    one: float = math.inf                                           # the same for a 1 that could be a 4 or a 7
+    bare: bool = False                                              # no line total is written
+    cost: float = 0.0                                               # how far the values are from what the ink says
+    mended: set[str] = field(default_factory=set)                   # fields where the rules won over the most probable text
+    unknown: list[str] = field(default_factory=list)                # what this reading does not know: another one may
+    asks: list[str] = field(default_factory=list)                   # what the paper itself leaves open: no reading can know it
+
 
 @dataclass(frozen=True)
 class _Way:
@@ -158,9 +175,11 @@ def _complete(one: _Weight, two: _Weight) -> bool:
     """5.00 beside 6.000 may be 5.000 with its last zero cut off, or 5.300 with the 3 lost: both fit a box, so neither counts."""
     if one.decimals == two.decimals == 1:
         return True
-    return not any(g != a.grams and abs(g - b.grams) in BOXES for a, b in ((one, two), (two, one)) for g in a.lost)
+    boxes = next((pair for pair in PAIRS if abs(one.grams - two.grams) in pair), WEIGHS)        # one page uses one pair of boxes
+    return not any(g != a.grams and abs(g - b.grams) in boxes for a, b in ((one, two), (two, one)) for g in a.lost)
 
 
+WEIGHS = {box for pair in PAIRS for box in pair}     # what an empty carton can weigh, in grams
 WEIGHT = r"\d{1,2} ?[.,:] ?\d{1,3}(?!\d)"
 SPACE, SPACE_DIGIT, STRAY = re.compile(r"[ \-=~]*"), re.compile(r"[ \-=~]*\d"), re.compile(r" [ \-]*[\dX][ \-.]*$")
 TWO_WEIGHTS = re.compile(rf"[ \-=~]*({WEIGHT})(?: *[\-=~]+ *| +)({WEIGHT})(?: [ \-]*[\dX])?[ \-.]*")
@@ -190,7 +209,7 @@ def _weights_of(t: str) -> tuple[int, int, bool, Span, Span] | None:
             for one in _grams(t[a:k]):
                 for two in _grams(t[k:end]):
                     dots = one.sure and two.sure or one.decimals == two.decimals
-                    if dots and abs(one.grams - two.grams) in BOXES and _complete(one, two):
+                    if dots and abs(one.grams - two.grams) in WEIGHS and _complete(one, two):
                         found[one.grams, two.grams] = (a, k), (k, end)
     if len(found) != 1:
         return None
@@ -381,6 +400,11 @@ def settle(lines: Iterable[Written]) -> list[Written]:
             text = text[:a] + " " * (b - a) + text[b:]
         out.append(line if (kind, text) == (line.kind, line.text) else replace(line, kind=kind, text=text))
     return out
+
+
+def is_heading(text: str) -> bool:
+    """A line at the top of the table that says something in words: the last line of the heading was written into the table's first row."""
+    return sum(c.isalpha() and c not in "XTO" for c in text.upper()) >= 5
 
 
 # --- header and total

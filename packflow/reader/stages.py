@@ -1,0 +1,76 @@
+"""How a page is read: every line once, then only what is still unclear, again: cut out of the photo or shown in another way, or by two other readers.
+
+Most of what stays unclear is a faint stroke or a smudge that another look shows better. A look costs time but no storage. join() puts together what
+all looks found: a value counts only when two readers that do not know of each other saw it."""
+from __future__ import annotations
+
+import time
+from collections.abc import Callable, Iterator, Mapping, Sequence
+
+import numpy as np
+
+from ..checks import check
+from ..sheet import Sheet
+from .decode import decode_page
+from .join import Orders, join, row_sources
+from .parse import HEAD, HEADER, LINES, TOTAL, Parsed, Written, is_heading
+from .recognise import Text
+
+STAGES = [(look, pair) for pair in (0, 1) for look in (0, 2, 1, 3, 4, 5, 6)]      # which of lines.LOOKS, and which two readers: the small ones first
+LONGEST = 15.0       # seconds for one page on a slow PC: after that no other look is begun, and what is still unclear stays unclear
+Seen = tuple[np.ndarray, Text]                                  # what one reader makes of a line: its table, and the most probable text
+See = Callable[[int, int, Mapping[int, str]], Mapping[int, tuple[Seen, Seen]]]
+
+
+def in_stages(kinds: Sequence[str], see: See, pairs: int = 1, development: bool = False, orders: Orders | None = None) -> tuple[Sheet, list[int]]:
+    """`kinds`: what each line of the first look is. `see(look, pair, {line: kind})` gives what both readers of a pair make of these lines; a line that
+    is not found in that look is left out. Returns the sheet, and which line each of its rows comes from."""
+    *_, (_, sheet, pages) = each_stage(kinds, see, pairs, development, orders)
+    return sheet, row_sources(pages)
+
+
+def each_stage(kinds: Sequence[str], see: See, pairs: int = 1, development: bool = False, orders: Orders | None = None) -> Iterator[tuple[int, Sheet, list[Parsed]]]:
+    """in_stages() step by step: the pair of readers that was asked last, the sheet as it is known then, and all readings so far."""
+    kinds = list(kinds)
+    lines, tables, known, pages = ([None] * len(kinds), [None] * len(kinds)), ([None] * len(kinds), [None] * len(kinds)), ({}, {}), []
+
+    def look_at(look: int, pair: int, which: Sequence[int]) -> bool:
+        found = see(look, pair, {i: kinds[i] for i in which})
+        for i, both in found.items():
+            for k, (table, text) in enumerate(both):
+                lines[k][i], tables[k][i] = Written(kinds[i], text.text, tuple(text.confidence)), table
+        return bool(found)
+
+    end = time.monotonic() + LONGEST
+    for look, pair in STAGES:
+        if pair >= pairs:
+            continue
+        if pages and time.monotonic() > end:
+            break
+        which = list(range(len(kinds))) if not pages else unclear(sheet, row_sources(pages), lines[0], heading=pair == 0)
+        if not which:
+            break
+        if not look_at(look, pair, which):
+            continue
+        if not pages:
+            for i in (i for i, kind in enumerate(kinds) if kind != "header"):       # the last line of the heading may stand in the table's first row
+                if kinds[i] != "carton" or not any(is_heading(known_[i].text) for known_ in lines):
+                    break
+                kinds[i] = "header"
+                look_at(look, pair, [i])
+        pages += [decode_page(lines[k], tables[k], known=known[k]) for k in (0, 1)]
+        sheet = join(pages, development=development, orders=orders)
+        yield pair, sheet, list(pages)
+
+
+def unclear(sheet: Sheet, sources: Sequence[int], lines: Sequence[Written], heading: bool = True) -> list[int]:
+    """The lines worth another look: those of the rows with a problem, the page total when it is not clear, and the heading when something in it is not.
+    Only the small readers have learned headings."""
+    top = [i for i, line in enumerate(lines) if line.kind == "header"] if heading and set(sheet.doubts) & {HEADER, *HEAD.values()} else []
+    if LINES in sheet.doubts or not sources:
+        return top + [i for i, line in enumerate(lines) if line.kind != "header"]
+    problems = check(sheet)
+    out = top + [sources[row] for row in sorted({p.row for p in problems if p.row is not None})]
+    if TOTAL in sheet.doubts or sheet.total is None or any(p.code == "total" and p.row is None for p in problems):
+        out += [i for i, line in enumerate(lines) if line.kind == "total" and i not in out]
+    return out

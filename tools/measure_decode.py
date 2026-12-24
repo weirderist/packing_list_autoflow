@@ -1,16 +1,17 @@
 """Measures packflow/reader/decode.py against the present way (best text, parse, join). Prints numbers only, no values from the sheets.
 `python -m tools.measure_decode real [sheets|writer|public]`      real sheets, each read by models that never saw it (data/work/folds, folds_b)
-`python -m tools.measure_decode pages SECONDS SEED [sheets|...]`  made-up pages for so long; the results are added to data/work/decode
-`python -m tools.measure_decode curve [sheets|...]`               thresholds against all made-up pages so far
 Instead of sheets|writer|public: a folder with one NAME.pkl per sheet, a list of (kind, A, B), A and B = (table, text, confidence), read by models
 that never saw these sheets. Their labels are in data/samples/lines2.txt and lines3.txt.
+`python -m tools.measure_decode stages SECONDS SEED FOLDER`       made-up pages for so long, read in stages as the program does it; the results are
+                                                                  added to data/work/decode. The lists hold (kind, {way: table}), way = look and
+                                                                  reader: 1A 1B 2A .. 7B, and the bigger pair 1N 1M .. 7M
+`python -m tools.measure_decode summary FOLDER`                   what came of all pages that were read in stages
 A made-up page is put together from pieces of the tables of held-out lines. The same written sign gives A's piece and B's piece, so a mistake that
 both readers make on a sign stays shared. A page takes its signs from one sheet, and often only a few pictures of each digit, so that one
 misread shape comes back all over the page, as with a real hand. In half of the pages signs that a reader got wrong are taken more often."""
 from __future__ import annotations
 
 import ctypes
-import itertools
 import os
 import pickle
 import random
@@ -28,10 +29,12 @@ os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 import numpy as np
 
 from packflow.checks import check
+from packflow.correct import ABOUT_LINES
 from packflow.reader import decode as D
 from packflow.reader import recognise, recognise_b
-from packflow.reader.join import LIMIT, join
-from packflow.reader.parse import FIELDS, Written, parse, settle
+from packflow.reader.join import join
+from packflow.reader.parse import FIELDS, Written, parse
+from packflow.reader.stages import each_stage
 from packflow.reader.recognise import ALPHABET
 from packflow.sheet import Row, Sheet
 from tools.label_lines import load_labels, sheet_lines
@@ -42,7 +45,6 @@ KEEP = Path("data/work/decode")
 READERS = {"A": (Path("data/work/folds"), recognise.Recogniser, recognise.decode),
            "B": (Path("data/work/folds_b"), recognise_b.RecogniserB, recognise_b.decode)}
 CODE = {c: i + 1 for i, c in enumerate(ALPHABET)}
-WIDEST = D.Limits(line=6.0, page=9.0, margin=0.0, weight=5.0, size=5.0)       # what is kept for the threshold curve
 
 
 # --- tables of the held-out sheets
@@ -98,11 +100,6 @@ def same(got: Sheet, truth: Sheet) -> bool:
 def typed(sheet: Sheet) -> list[tuple]:
     """What is typed into the ERP for each line. It works out the pieces of a line itself, so a line total that the writer got wrong does no harm."""
     return [(r.first, r.last, r.size, r.cartons, r.pieces, r.gross, r.net) for r in sheet.rows]
-
-
-def verdict(run: dict) -> str:
-    accepted, right, entry = (*run["program"], False)[:3]
-    return "" if not accepted else "right" if right else "right in the ERP, line total mended" if entry else "WRONG"
 
 
 def real(scheme: str) -> None:
@@ -194,8 +191,8 @@ def places(prob: np.ndarray, text: str) -> list[tuple[int, int]] | None:
     return [(int(np.flatnonzero(path == i)[0]), int(np.flatnonzero(path == i)[-1])) for i in range(1, len(s), 2)]
 
 
-LAYOUT = re.compile(r'(?P<first>\d+)(?:(?P<to>[ \-,]| TO |T)(?P<last>\d+))?[ \-]+(?P<size>"|\d\d/?\d\d|\d\d)[ \-]+(?P<cartons>\d+)x(?P<pieces>\d+)'
-                    r'[ \-=]+(?P<total>\d+)[ \-=]+(?P<one>\d+(?:\.\d+)?)[ \-=]+(?P<two>\d+(?:\.\d+)?)$')
+LAYOUT = re.compile(r'(?P<first>\d+)(?:(?P<to>[ \-,]| TO |TO|T)(?P<last>\d+))?[ \-]+(?P<size>"|\d\d/?\d\d|\d\d)[ \-]+(?P<cartons>\d+)x(?P<pieces>\d+)'
+                    r'(?:[ \-=]+(?P<total>\d+))?[ \-=]+(?P<one>\d+(?:\.\d+)?)[ \-=]+(?P<two>\d+(?:\.\d+)?)$')
 
 
 def held_out_lines(scheme: str):
@@ -213,11 +210,17 @@ def held_out_lines(scheme: str):
             if row and not row.startswith("#"):
                 sheet, _, kind, text = row.split("|")
                 labels[sheet].append((kind, text))
+    more = Path(scheme) / "lines.txt"                                       # the texts of lines that nobody could read exactly, from their true values
+    for sheet, i, kind, text in (r.split("|") for r in more.read_text(encoding="utf-8").splitlines()) if more.exists() else ():
+        at = int(i) + sum(k not in ("carton", "total") for k, _ in labels[sheet])
+        assert labels[sheet][at] == (kind, ""), (sheet, i)
+        labels[sheet][at] = kind, text
     for file in sorted(Path(scheme).glob("*.pkl")):
         rows = [r for r in pickle.loads(file.read_bytes()) if r[0] in ("carton", "total")]
         known = [(k, t) for k, t in labels[file.stem] if k in ("carton", "total")]
         if [r[0] for r in rows] == [k for k, _ in known]:                   # otherwise the lines were cut differently when they were labelled
-            yield file.stem, known, {"A": [r[1][0] for r in rows], "B": [r[2][0] for r in rows]}
+            yield file.stem, known, {way: [r[1][way] for r in rows] for way in rows[0][1]} if isinstance(rows[0][1], dict) else {
+                "A": [r[1][0] for r in rows], "B": [r[2][0] for r in rows]}
 
 
 def kept_bank(folder: str):
@@ -245,19 +248,19 @@ def bank(scheme: str) -> tuple[list[Pattern], dict[str, dict[str, list[Sign]]]]:
             if kind == "header" or kind == "carton" and not m or not text.strip("0123456789") == "" and kind == "total" or not text:
                 continue
             cut = {}
-            for who in READERS:
+            for who in both:
                 prob = both[who][i]
                 at = places(prob, text)
                 if at is None:
                     break
                 edges = [0] + [(a[1] + b[0] + 1) // 2 for a, b in zip(at, at[1:])] + [len(prob)]
                 cut[who] = [prob[a:b] for a, b in zip(edges, edges[1:])]
-            if len(cut) < 2:
+            if len(cut) < len(both):
                 continue
             line = []
             for k, char in enumerate(text):
-                parts = {who: cut[who][k] for who in READERS}
-                bad = any(_reads(p) != char for p in parts.values())
+                parts = {who: cut[who][k] for who in both}
+                bad = any(_reads(p) != char for who, p in parts.items() if who[0] in "1AB")             # in the first look
                 where = "total" if kind == "total" else "weight" if k >= m.start("one") else "right" if k > text.index("x") else "left"
                 line.append(Sign(char, where, sheet, parts, bad))
                 signs[sheet][char].append(line[-1])
@@ -307,7 +310,8 @@ def slip(rng: random.Random, rows: list[Row], total: int) -> tuple[list[Row], in
     elif kind == "page total":
         total = other(total) if rng.random() < 0.5 else total + rng.choice([-10, 10, 1, -1, r.pieces, -r.pieces])
     elif kind in ("gross", "net"):
-        setattr(r, kind, other(getattr(r, kind) // 100) * 100)
+        new = [grams for _ in range(20) if 0 < (grams := other(getattr(r, kind) // 100) * 100) <= D.MOST]              # nobody writes 70.8 kg
+        setattr(r, kind, (new or [getattr(r, kind) + 100])[0])
     elif kind == "carton number":
         r.first = other(r.first)
         r.last = r.first if r.cartons == 1 else r.last
@@ -343,8 +347,8 @@ class Writer:
     def line(self, r: Row, above: str, net_first: bool, struck: bool = False, bare: bool = False) -> list[Sign]:
         """`bare`: a single carton without its line total."""
         one = r.first == r.last
-        fits = [p for p in self.patterns if ("last" not in p.spans) == one] or [p for p in self.all if ("last" not in p.spans) == one]
-        p = self.rng.choice(fits)
+        fits = lambda pool: [p for p in pool if ("last" not in p.spans) == one and ("total" in p.spans or bare and one)]
+        p = self.rng.choice(fits(self.patterns) or fits(self.all))
         w = (r.net, r.gross) if net_first else (r.gross, r.net)
         text = {"first": str(r.first), "last": str(r.last), "cartons": str(r.cartons), "pieces": str(r.pieces), "total": str(r.total),
                 "size": '"' if r.size == above and self.rng.random() < 0.9 else r.size}
@@ -357,7 +361,7 @@ class Writer:
             text[name] = new if "." in old else new.replace(".", "")
         out, k = [], 0
         while k < len(p.text):
-            if bare and one and k == p.spans["pieces"][1]:
+            if bare and one and k == p.spans["pieces"][1] and "total" in p.spans:
                 k = p.spans["total"][1]
             name = next((n for n, (a, _) in p.spans.items() if a == k and n != "to"), None)
             if name:
@@ -372,7 +376,7 @@ class Writer:
         return out
 
     def table(self, signs: list[Sign], who: str) -> np.ndarray:
-        return np.concatenate([s.parts[who] for s in signs])
+        return np.concatenate([s.parts[who] for s in signs]).astype(np.float32)
 
 
 def page(rng: random.Random, patterns, signs) -> tuple[dict[str, list[np.ndarray]], list[str], Sheet, str]:
@@ -409,7 +413,8 @@ def page(rng: random.Random, patterns, signs) -> tuple[dict[str, list[np.ndarray
         kind = "corrected" if kind == "clean" else kind
     kind = "without line totals" if bare and kind == "clean" else kind
     kind = "struck line" if double is not None and kind == "clean" else kind
-    return {who: [writer.table(s, who) if s else WORD for _, s in lines] for who in READERS}, [k for k, _ in lines], Sheet(total=total, rows=rows), kind
+    ways = list(patterns[0].signs[0].parts)
+    return {who: [writer.table(s, who) if s else WORD for _, s in lines] for who in ways}, [k for k, _ in lines], Sheet(total=total, rows=rows), kind
 
 
 HEAD = [Written("header", t, (1.0,) * len(t)) for t in ("STYLE NO:T10S10-ABC-DEMO-100", "ORDER NO:990000001", "AR.NO:100200")]
@@ -428,82 +433,86 @@ HEAD_TABLES = [plain_table(w.text) for w in HEAD]
 WORD = plain_table("CORRECTIONS")
 
 
-def pages(seconds: float, seed: int, scheme: str) -> None:
+def stages(seconds: float, seed: int, scheme: str) -> None:
+    """Pages read as the program does it, with the small pair of readers only and with both pairs."""
     patterns, signs = kept_bank(scheme)
+    ways = patterns[0].signs[0].parts
+    pairs = 1 + ("1N" in ways)
     rng, out, end = random.Random(seed), [], time.time() + seconds
     print(len(patterns), "lines,", sum(len(v) for s in signs.values() for v in s.values()), "signs,",
-          f"{np.mean([s.bad for h in signs.values() for v in h.values() for s in v]):.1%} read wrong by A or B")
-    spent = 0.0
+          f"{np.mean([s.bad for h in signs.values() for v in h.values() for s in v]):.1%} read wrong in the first look")
+    kinds_ = ["header"] * len(HEAD)
     while time.time() < end:
         both, kinds, truth, kind = page(rng, patterns, signs)
         truth.order, truth.article = "990000001", "100200"
-        old, new, whole, mended = [], [], [], []
-        for who, (_, _, best) in READERS.items():
-            lines = settle(HEAD + [Written(k, _reads(p), ()) for k, p in zip(kinds, both[who])])
-            if len(out) % 8 == 0:                                           # the present way, only now and then: it takes longer than the decoder
-                old.append(parse(HEAD + [Written(k, t.text, tuple(t.confidence)) for k, p in zip(kinds, both[who]) for t in [best(p)]]))
-            start = time.perf_counter()
-            whole.append(D.decode_page(lines, HEAD_TABLES + both[who]))         # as the program does it
-            spent += time.perf_counter() - start
-            found = D.explain(lines, HEAD_TABLES + both[who], WIDEST)
-            new.append(found and found[0])
-            if found:                                                       # what join() asks about when both readers do it
-                plain = parse(lines)
-                mended.append({(k, f) for k, names in enumerate(D._mended(*found, plain, lines)) for f in names}
-                              | ({"total"} if found[0].costs[-1] > D.MENDED and plain.sheet.total != found[0].total else set()))
-        now = join(old) if old else None
-        fits = not check(truth)
-        a, b = new
-        done = join(whole)
-        out.append(dict(kind=kind, program=(not check(done), same(done, truth), typed(done) == typed(truth) and done.total == truth.total), lines=len(kinds) - 1, now=now and (not check(now), same(now, truth)), fits=fits, pages=[_numbers(p, truth) for p in new],
-                        agree=bool(a and b and a.rows == b.rows and a.total == b.total), mended=len(mended) == 2 and bool(mended[0] & mended[1])))
+        asked = Counter()
+
+        def see(look: int, pair: int, which: dict[int, str]) -> dict:
+            asked[look, pair] += len(which)
+            return {i: tuple((t, recognise.Text(HEAD[i].text, HEAD[i].confidence) if i < len(HEAD) else recognise.Text(_reads(t), ()))
+                             for t in ([HEAD_TABLES[i]] * 2 if i < len(HEAD) else [both[f"{look + 1}{who}"][i - len(HEAD)] for who in ("AB", "NM")[pair]])) for i in which}
+
+        note = dict(kind=kind, fits=not check(truth), rows=len(truth.rows), asked=asked)
+        last = {pair: (sheet, readings) for pair, sheet, readings in each_stage(kinds_ + kinds, see, pairs)}
+        for pair in range(pairs):
+            sheet, readings = last.get(pair, last[0])                       # the bigger pair is not asked when nothing is left
+            note[pair] = _judged(sheet, truth)
+            note["why", pair] = _evidence(sheet, readings, truth, len(out) % 20 == 0)
+        out.append(note)
     KEEP.mkdir(exist_ok=True)
     (KEEP / f"run_{Path(scheme).name}_{seed}.pkl").write_bytes(pickle.dumps(out))
-    print(len(out), "pages,", f"{spent / 2 / len(out):.2f} s for one reader's page")
+    print(len(out), "pages,", f"{seconds / max(1, len(out)):.2f} s a page")
 
 
-def _numbers(p, truth: Sheet) -> dict | None:
-    if p is None:
-        return None
-    low = lambda *names: min(m[f] for m in p.margins for f in names)
-    strange, box = D.against_the_others(p.rows), D.against_its_box(p.rows)  # as decode._need() has it
-    return dict(line=max(p.costs), page=sum(p.costs), margin=min(p.total_margin, low("first", "last", "cartons", "pieces", "total")), bare=len(p.bare),
-                weight=min(9.0 if (ink := min(m["gross"], m["net"])) >= D.CLEAR else ink - t ** 2 / 2 - b for m, t, b in zip(p.margins, strange, box)), size=low("size"), odd=D.uneven(p.rows), checked=not check(Sheet(order="990000001", total=p.total, rows=p.rows)),
-                right=same(Sheet(order=truth.order, article=truth.article, total=p.total, rows=p.rows), truth))
+def _evidence(sheet: Sheet, readings: list, truth: Sheet, all_lines: bool) -> list[tuple]:
+    """What each reader saw in the clear lines that are wrong, and now and then in the right ones too: to judge a stricter rule afterwards."""
+    bad, paper, out = {p.row for p in check(sheet)}, set(typed(truth)), []
+    if set(sheet.doubts) & set(ABOUT_LINES):                                # then a person is asked about every line
+        return out
+    for i, line in enumerate(typed(sheet)):
+        right = line in paper
+        if i in bad or right and not all_lines:
+            continue
+        saw = []
+        for family in (readings[::2], readings[1::2]):
+            looks = []
+            for p in family:
+                if len(p.ink) != len(sheet.rows) or p.ink[i].unknown:
+                    continue
+                k = p.ink[i]
+                one = (typed(p.sheet)[i], tuple(round(v, 1) for v in k.margins.values()), round(k.twin, 1), round(k.one, 1), round(k.cost, 1), tuple(sorted(k.mended)), k.bare)
+                if one not in looks:
+                    looks.append(one)
+            saw.append(looks)
+        out.append((right, line, saw))
+    return out
 
 
-def curve(scheme: str) -> None:
-    """Every set of limits against all made-up pages: how many good pages get through, and how many wrong ones."""
+def _judged(sheet: Sheet, truth: Sheet) -> tuple:
+    """Accepted; everything as on the paper; the same in the ERP; the lines the same in the ERP; how many lines are clear; the clear ones that are wrong."""
+    problems = check(sheet)
+    bad = {p.row for p in problems} if not set(sheet.doubts) & set(ABOUT_LINES) else set(range(len(sheet.rows)))
+    true, paper = {line[0]: line for line in typed(truth)}, set(typed(truth))
+    clear = [line for i, line in enumerate(typed(sheet)) if i not in bad]
+    return (not problems, same(sheet, truth), typed(sheet) == typed(truth) and sheet.total == truth.total, typed(sheet) == typed(truth), len(clear),
+            [(line, true.get(line[0])) for line in clear if line not in paper])
+
+
+def summary(scheme: str) -> None:
     runs = [r for f in sorted(KEEP.glob(f"run_{Path(scheme).name}_*.pkl")) for r in pickle.loads(f.read_bytes())]
     good = [r for r in runs if r["fits"]]
-    print(len(runs), "pages,", len(good), "of them without a slip | now:",
-          sum(r["now"] == (True, True) for r in runs), "right", sum(r["now"] == (True, False) for r in runs), "WRONG of", sum(r["now"] is not None for r in runs))
-    if all("program" in r for r in runs):
-        said = Counter((r["kind"], verdict(r)) for r in runs if r["program"][0])
-        mended = sum(n for (_, w), n in said.items() if "mended" in w)
-        print("the program, from the tables to the last check:", sum(n for (_, w), n in said.items() if w == "right"), "right", sum(n for (_, w), n in said.items() if w == "WRONG"), "WRONG", mended, "right in the ERP with a line total mended",
-              dict(said), "| pages of each kind", dict(Counter(r["kind"] for r in runs)))
-    through = [r for r in runs if r["agree"] and not r.get("mended") and all(p and p["checked"] for p in r["pages"])]
-    even = lambda r: not any(v for p in r["pages"] for v in p["odd"].values())
-    print("both readers the same page, no limits:", sum(r["pages"][0]["right"] for r in through), "right", sum(not r["pages"][0]["right"] for r in through), "WRONG;",
-          "of the wrong ones uneven:", sum(not r["pages"][0]["right"] and not even(r) for r in through))
-    high = lambda r, name: max(p[name] for p in r["pages"])
-    low = lambda r, name: min(p[name] for p in r["pages"])
-    table = [(high(r, "line"), high(r, "page"), low(r, "margin"), low(r, "weight"), low(r, "size"), r["pages"][0]["right"], r["kind"], r) for r in through if even(r)]
-    found = []
-    for line, whole, margin, weight, size in itertools.product((2, 3, 4, 5, 6), (4, 6, 9), (1.4, 2, 3, 4), (1.4, 2, 3, 4, 5), (1.4, 2, 3, 4)):
-        kept = [t for t in table if t[0] <= line and t[1] <= whole and t[2] >= margin and t[3] >= weight and t[4] >= size]
-        wrong = Counter(t[6] for t in kept if not t[5])
-        found.append((sum(wrong.values()), -sum(t[5] for t in kept), (line, whole, margin, weight, size), dict(wrong)))
-    best = {}                                                               # for each number of wrong pages the limits that let most good ones through
-    for wrong, right, limits, kinds in sorted(found, key=lambda f: f[:2]):
-        if all(right < r for r, _, _ in best.values()):
-            best[wrong] = right, limits, kinds
-    for wrong, (right, limits, kinds) in list(best.items())[:12]:
-        print(f"wrong {wrong:3} right {-right:5} = {-right / max(1, len(good)):5.1%} of the good pages | line, page, margin, weight, size {limits} | {kinds}")
-    used = D.LIMITS.line, D.LIMITS.page, D.LIMITS.margin, D.LIMITS.weight, D.LIMITS.size
-    kept = [t for t in table if t[0] <= used[0] and t[1] <= used[1] and t[2] >= used[2] and t[3] >= used[3] and t[4] >= used[4]]
-    print("limits in the program:", used, "right", sum(t[5] for t in kept), "wrong", sum(not t[5] for t in kept), dict(Counter(t[6] for t in kept if not t[5])))
+    print(len(runs), "pages,", len(good), "of them without a slip,", sum(r["rows"] for r in runs), "lines")
+    for pair, name in ((0, "small pair"), (1, "both pairs")):
+        done = [(r, r[pair]) for r in runs if pair in r]
+        if not done:
+            continue
+        taken = [(r, j) for r, j in done if j[0]]
+        wrong = [(r["kind"], j[5][:2]) for r, j in taken if not j[3]]
+        lines = [(r["kind"], *w) for r, j in done for w in j[5]]
+        print(f"{name}: accepted {len(taken)} ({sum(r['fits'] for r, _ in taken) / max(1, len(good)):.1%} of the good pages), REAL ERRORS {len(wrong)} | "
+              f"clear lines {sum(j[4] for _, j in done) / max(1, sum(r['rows'] for r, _ in done)):.1%}, wrong ones among them {len(lines)}")
+        print("   accepted and wrong:", wrong[:12])
+        print("   which value is wrong in a clear line:", dict(Counter("+".join(n for n, x, y in zip(("first", "last", "size", "cartons", "pieces", "gross", "net"), got, want or (None,) * 7) if x != y) for _, got, want in lines)))
 
 
 def main() -> None:
@@ -512,10 +521,10 @@ def main() -> None:
     what, args = sys.argv[1], sys.argv[2:]
     if what == "real":
         real(args[0] if args else "sheets")
-    elif what == "pages":
-        pages(float(args[0]), int(args[1]), args[2] if len(args) > 2 else "sheets")
-    elif what == "curve":
-        curve(args[0] if args else "sheets")
+    elif what == "stages":
+        stages(float(args[0]), int(args[1]), args[2])
+    elif what == "summary":
+        summary(args[0])
 
 
 if __name__ == "__main__":

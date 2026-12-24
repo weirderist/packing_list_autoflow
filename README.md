@@ -3,17 +3,49 @@
 Reads photos of handwritten packing lists and enters them into the ERP, in batches, on ordinary Windows PCs.
 No AI service and no paid service: everything is read on the PC.
 
-**Status:** in development, not ready for use.
+**This is a beta.** Many sheets still need a person to correct some lines before they are entered. A new version comes about every week.
 
 - A sheet is entered only when every check passes: carton numbers, cartons x pieces, page total, box weights, and the order in the ERP.
-- A sheet with a doubt is skipped and given back with the reason. The rest of the batch carries on.
+- A sheet with a doubt is not entered. It opens as a table next to its photo; correct it there and send it back into the batch.
+- An order that is already in the ERP is left out by itself.
+
+## Install
+
+You need a 64-bit Windows 10 or 11 with Chrome or Edge, about 1 GB of free space and an internet connection. No administrator is needed.
+
+1. Open the [newest version](https://github.com/weirderist/packing_list_autoflow/releases/latest) and click `Install-Packing-List-Autoflow.cmd`.
+2. If the browser says the file could be harmful, choose **Keep**. The file is new and not signed, so browsers and Windows do not know it yet.
+3. Double-click the file in the folder Downloads. If a blue window says "Windows protected your PC", click **More info**, then **Run anyway**.
+4. Keep the black window open. It loads the program, checks it, puts an icon on the desktop and starts the program. This can take some minutes.
+5. Open **Settings** in the program. Fill in the ERP address, the login type, your own user name and your password, then click **Save settings**.
+   The password is kept on this PC only, sealed by Windows.
+
+If the installation stops, the black window says why. Start the same file again after that; nothing is lost.
+
+## First use
+
+**Practice mode** is on after the installation: everything is typed into the ERP, but nothing is saved. Try one batch like this and compare it with the paper.
+Then choose **Off, save in the ERP** in Settings.
+
+While the program works in the ERP, do not use the same ERP login on another PC. If the login is in use, the program waits and tries again by itself.
+
+## Photos from phones
+
+Open **Phones** in the program, click **Show phone code** and scan the code with the phone's camera. Photos that are sent together become one batch.
+Photos are encrypted on the phone. During the beta a copy of each photo also goes to the maker of this program, to teach it to read better; the page
+on the phone says so. Photos from a folder on the PC are not copied anywhere.
+
+## Update and remove
+
+Click **Update** in the program. It never updates during a batch, and it goes back to the old version if the new one does not start.
+To remove the program, use Windows Settings > Apps.
 
 ## Development (Windows, Python 3.14)
 
 ```
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements-dev.txt
-.venv\Scripts\python -m pytest
+.venv\Scripts\python -m tools.run_tests
 ```
 
 Photos, order data, logins and ERP addresses are never committed.
