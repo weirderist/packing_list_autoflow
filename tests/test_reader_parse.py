@@ -338,3 +338,14 @@ def test_an_unreadable_label_does_not_matter_for_the_article_number_and_the_colo
     assert (no_colour.doubts, no_colour.colour) == (["colour"], "BLUE STRIPED") and check(no_colour) == []
     for line in ("RQX : 60.40.20", "XHTP : AIR", "PAGE 2"):
         assert [p.code for p in check(page(rows, "120", header=[*FREE.values(), "BOX : 40x30x40", line]))] == ["unclear"]
+
+
+@pytest.mark.parametrize("top, asks", [(":5EB:O:TY", False), ("2-36429", False), ("DEMO GARMENTS", False), ("4Ox3O 40", True), ("40 30 40", True)])
+def test_a_scrap_above_the_heading_is_no_question(top, asks):
+    """What was left of the page before stood above "STYLE NO", and a person was asked about it. Something like a box size is still asked about."""
+    head = [top, "STYLE NO: T10S54-ABC-ROSE-551", "ORDER NO: 990000001", "COLOUR: BLUE", "SHIP: SEA"]
+    sheet = parse([Written("header", t, (0.95,) * len(t)) for t in head]).sheet
+    assert ("heading" in sheet.doubts or bool(sheet.box)) == asks and (sheet.style, sheet.order, sheet.colour) == ("T10S54-ABC-ROSE-551", "990000001", "BLUE")
+    below = parse([Written("header", t, (0.95,) * len(t)) for t in (*head[1:], ":5EB:O:TY")]).sheet
+    assert "heading" in below.doubts                                     # below them it may be an entry that nobody could read
+

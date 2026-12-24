@@ -254,3 +254,12 @@ def test_the_bigger_pair_of_readers_is_used_only_when_it_is_whole(tmp_path, monk
     assert files() == ["reader_a.onnx", "reader_b.onnx"]
     (tmp_path / "reader_b2.onnx").write_bytes(b"")
     assert files() == ["reader_a.onnx", "reader_b.onnx", "reader_a2.onnx", "reader_b2.onnx"]
+
+
+def test_the_look_that_saw_both_boxes_is_shown():
+    """The small box stood beside SEA, and one reader saw only the big one: the person had to type the other. It stays a question."""
+    one, two = {4: "BOX: 40x30x40"}, {4: "BOX: 40x30x40, 40x30x20"}
+    sheet = join([read(one, sure=0.4), read(two, sure=0.4), read(one, sure=0.4), read(two, sure=0.4), read(one, sure=0.4), read(one, sure=0.4)])
+    assert sheet.box == "40x30x40, 40x30x20" and "box size" in sheet.doubts
+    odd = {4: "BOX: 40x30x40, 47x39x21"}
+    assert join([read(one, sure=0.4), read(odd, sure=0.4), read(one, sure=0.4), read(one, sure=0.4)]).box == "40x30x40"         # never a size that nobody uses

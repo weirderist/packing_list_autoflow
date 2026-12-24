@@ -523,7 +523,7 @@ def _boxes_in(value: str) -> list[tuple[int, int, int]] | None:
 
 def _header(lines: list[tuple[int, Written]], sheet: Sheet, head: dict[str, float]) -> None:
     seen: dict[str, list[tuple[str, float]]] = {}
-    loose = []
+    loose, top = [], []
     for line in (entry for _, whole in lines for entry in entries(whole)):
         name, at = _label(line.text)
         value = line.text[at:].upper().strip(" :.-=,/")
@@ -544,6 +544,11 @@ def _header(lines: list[tuple[int, Written]], sheet: Sheet, head: dict[str, floa
             seen.setdefault("article", []).append((m[1], sure))
         elif len(re.sub(r"[^A-Z0-9]", "", line.text.upper())) > 1 and not HARMLESS.match(line.text.upper()) and not DATE.fullmatch(line.text):
             loose.append((value, sure))
+            if not seen:
+                top.append(loose[-1])
+    # What stands above the style and the order is a name, a date or a scrap of the page before. Not when it may be a box size: that would be missed.
+    if {"style", "order", "colour"} <= {*seen}:
+        loose = [x for x in loose if x not in top or re.search(r"(?<!\d)\d\d\D{1,3}\d\d(?!\d)", x[0].replace("O", "0"))]
     # A colour without a label is common; anything else without a label might be a ship mode or an order that was not understood.
     if "colour" not in seen and len(loose) == 1 and ":" not in loose[0][0] and not re.search(r"\d", loose[0][0]) and (
             len(loose[0][0]) > 3 or len(loose[0][0]) == 3 and min(distance(loose[0][0], mode) for mode in ("SEA", "AIR")) > 1):

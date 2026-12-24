@@ -10,10 +10,12 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 
+from ..checks import BOXES, box_text
 from ..sheet import Row, Sheet, same_style
 from . import decode as D
 from .parse import FIELDS, HEAD, HEADER, LINE, LINES, NAMES, TOTAL, Ink, Parsed, _doubt, distance
 
+USUAL = {box_text([size]) for size in BOXES.values()}                   # 40x30x40, 40x30x20
 LIMIT = 0.80        # below this a sign counts as not read, where only the text of a reader is known
 HALF = 0.5          # one reader may be less sure when the other one is surer, but never below this share of what a value needs
 NO_SECOND = "second reading"
@@ -97,7 +99,10 @@ def _join_heading(out: Sheet, first: Sequence[Parsed], second: Sequence[Parsed],
             doubt = len(both) != 1 and (len(both) > 1 or x != y or HEAD[name] in a.sheet.doubts + b.sheet.doubts or bool(x) and min(sure(a, name), sure(b, name)) < limit)
             seen_ = Counter(v for p in (*first, *second) if (v := getattr(p.sheet, name))) if doubt else {}
             # What is not clear is filled in as most looks have it, for the person who compares it.
-            setattr(out, name, next(iter(both)) if len(both) == 1 else max(seen_, key=seen_.get) if seen_ else x)
+            most = max(seen_, key=seen_.get) if seen_ else x
+            if name == "box" and most:                                  # some looks see only one of the two boxes of the page
+                most = max((v for v in seen_ if {*most.split(", ")} <= {*v.split(", ")} <= USUAL), key=len, default=most)
+            setattr(out, name, next(iter(both)) if len(both) == 1 else most)
         if doubt:
             _doubt(out.doubts, HEAD[name])
     if orders and HEAD["order"] in out.doubts:
