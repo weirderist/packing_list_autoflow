@@ -33,6 +33,14 @@ def page(lean: float = 0.0, edge: bool = False) -> np.ndarray:
     return img
 
 
+@pytest.mark.parametrize("turn", [-9, 8])
+def test_a_page_turned_by_many_degrees_is_made_level_first(turn):
+    """A slanted hand on a page that was photographed at an angle: the rows were too steep to be followed, and words went to the wrong row."""
+    img = cv2.warpAffine(climbing(), cv2.getRotationMatrix2D((565, 750), turn, 0.9), (1130, 1500), borderValue=(238, 238, 238))
+    level = straighten_blank(img)
+    assert [line.kind for line in find_all(level)].count("carton") == len(SLANTED) and len(level.places) == len(HEAD) + len(SLANTED)
+
+
 @pytest.mark.parametrize("lean, edge", [(0, False), (2, False), (-2, True)])
 def test_rows_of_writing_are_levelled(lean, edge):
     with pytest.raises(PhotoError):

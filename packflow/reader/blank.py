@@ -2,6 +2,7 @@
 row joined with the weights of the next one still adds up. So the sheet carries the doubt BLANK, and a person compares every line of it."""
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import cv2
@@ -12,6 +13,7 @@ from .prepare import PITCH, Page, PhotoError, _paper, improve
 INK = 25                # darkness from which on a point counts as writing
 ROWS = 5                # fewer rows of writing are no packing list
 DIGIT = 33              # height of a digit on a straightened page; the readers have learned from such pages
+STEEP = 0.05            # three degrees: rows that climb more than this on the whole page are made level first
 NEAR = 0.46             # of the distance between two rows: a word further off the line of a row than this is not part of it
 TALL = 1.25             # of the same distance: a stroke higher than this reaches into another row
 SMALL = 0.7             # of the usual height of a sign: smaller ones follow the rows that the others make
@@ -39,6 +41,14 @@ def straighten_blank(img: np.ndarray, cut: bool = True) -> Page:
         img = _cut_out(img, corners)
     flat = _without_edges(improve(img))
     dark = _writing(flat)
+    if abs(by := _climb(dark)) > STEEP:
+        h, w = img.shape[:2]
+        m = cv2.getRotationMatrix2D((w / 2, h / 2), math.degrees(math.atan(by)), 1)
+        wide, high = int(h * abs(m[0, 1]) + w * abs(m[0, 0])), int(h * abs(m[0, 0]) + w * abs(m[0, 1]))
+        m[:, 2] += (wide - w) / 2, (high - h) / 2
+        img = cv2.warpAffine(img, m, (wide, high), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+        flat = _without_edges(improve(img))
+        dark = _writing(flat)
     pitch = _distance(dark)
     if not pitch:
         raise PhotoError(LOST)
@@ -114,6 +124,18 @@ def _writing(flat: np.ndarray) -> np.ndarray:
     other[0] = True
     dark[other[parts]] = 0
     return dark
+
+
+def _climb(dark: np.ndarray) -> float:
+    """How much the rows climb on the whole page, as pixels down for each pixel to the right: then the rows of points are either full or empty."""
+    small = cv2.resize(dark, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA).astype(np.float32)
+    h, w = small.shape
+    sharp = {}
+    for by in np.arange(-0.24, 0.241, 0.02):
+        level = cv2.warpAffine(small, np.float32([[1, 0, 0], [-by, 1, by * w / 2]]), (w, h))
+        sharp[float(by)] = float((np.diff(level.sum(1)) ** 2).sum())
+    best = max(sharp, key=sharp.get)
+    return best if sharp[best] > 1.2 * sharp[min(sharp, key=abs)] else 0.0
 
 
 def _distance(dark: np.ndarray) -> float:
