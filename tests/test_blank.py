@@ -185,3 +185,47 @@ def test_an_unclear_entry_is_filled_in_as_most_looks_have_it():
 def test_a_box_beside_the_ship_mode():
     sheet = parse([Written("header", t, (0.95,) * len(t)) for t in (*HEAD[:3], "SHIP - SEA     40x30x20 = 5", "BOX - 40x30x40 = 15")]).sheet
     assert sheet.ship == "SEA" and "ship mode" not in sheet.doubts and sorted(sheet.box.split(", ")) == ["40x30x20", "40x30x40"]
+
+
+class Sees:
+    """A reader that only understands a line when the page is the right way up: then the mark is at the left of the photo's top."""
+
+    def look(self, crop, kind="carton"):
+        from packflow.reader.recognise import Text
+        return None, Text("3-4-40-2X38=76-8.200 9.200" if crop.shape[1] == 1 else "9L-8E X2-0b-7-E", [])
+
+
+@pytest.mark.parametrize("turned", [None, cv2.ROTATE_180, cv2.ROTATE_90_CLOCKWISE, cv2.ROTATE_90_COUNTERCLOCKWISE])
+def test_blank_paper_is_turned_the_right_way_up(monkeypatch, turned):
+    """No printed line shows which side is up: a page photographed sideways gave a table of nonsense."""
+    from types import SimpleNamespace
+
+    from packflow.reader import lines
+    photo = np.zeros((40, 30, 3), np.uint8)
+    photo[0, 0] = 255                                                   # the top left corner of the page
+    tried = []
+
+    def level(img):
+        tried.append(img.shape)
+        if img.shape[0] < img.shape[1] and turned is None:
+            raise PhotoError("no rows")
+        return SimpleNamespace(right=img.shape[0] > img.shape[1] and img[0, 0, 0] == 255)
+    monkeypatch.setattr(lines, "find_all", lambda page: [SimpleNamespace(kind="carton", crop=np.zeros((1, 1 if page.right else 2)))] * 5)
+    seen = photo if turned is None else cv2.rotate(photo, turned)
+    assert reader._right_way_up(seen, level, [Sees(), Sees()]).right
+    assert len(tried) == {None: 1, cv2.ROTATE_180: 2}.get(turned, len(tried)) and len(tried) <= 4
+
+
+def test_a_page_that_nobody_understands_stays_as_it_was_photographed(monkeypatch):
+    from types import SimpleNamespace
+
+    from packflow.reader import lines
+    monkeypatch.setattr(lines, "find_all", lambda page: [SimpleNamespace(kind="carton", crop=np.zeros((1, 2)))] * 5)
+    assert reader._right_way_up(np.zeros((40, 30, 3), np.uint8), lambda img: img.shape, [Sees()]) == (40, 30, 3)
+    with pytest.raises(PhotoError, match="first"):
+        reader._right_way_up(np.zeros((40, 30, 3), np.uint8), lambda img: (_ for _ in ()).throw(PhotoError("first")), [Sees()])
+
+
+@pytest.mark.parametrize("text, fits", [("1-34-1x15-15-3.400", True), ("3-4 40 2X38 = 76", True), ("2 x 38 => 77", False), ("9L-8E X2", False), ("4X30X40", False), ("", False)])
+def test_a_line_that_says_a_product(text, fits):
+    assert reader._a_product(text) == fits
