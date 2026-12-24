@@ -98,6 +98,27 @@ def _already(sheet: Sheet, entries: Sequence[Entry]) -> SkipSheet:
     return out
 
 
+def _no_password_windows(profile: Path) -> None:
+    """Chrome and Edge ask "Save password?" and warn "This password was found in a data breach". The warning lies over the page and takes every
+    click. Both are switched off in the program's own browser folder, never in the person's."""
+    file = profile / "Default/Preferences"
+    try:
+        chosen = json.loads(file.read_text("utf-8"))
+    except (OSError, ValueError):
+        chosen = {}
+    if not isinstance(chosen, dict):
+        chosen = {}
+    if not isinstance(chosen.get("profile"), dict):
+        chosen["profile"] = {}
+    chosen["credentials_enable_service"] = False
+    chosen["profile"] |= {"password_manager_enabled": False, "password_manager_leak_detection": False}
+    try:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps(chosen), "utf-8")
+    except OSError:
+        pass                                       # another window of this browser folder is open; launching says so
+
+
 class Session:
     def __init__(self, settings: ErpSettings, practice: bool = True, headless: bool = False, patience: float = 30):
         self.s, self.practice, self.headless, self.patience = settings, practice, headless, patience
@@ -111,7 +132,8 @@ class Session:
         self._before: list[Entry] = []           # entries of this order that were in the ERP before
         self._unknown: list[str] = []            # those of them whose colour we do not know
         self._ids: dict[tuple[int, ...], list[str]] = {}       # size -> the ERP's own numbers of our colour and that size
-        self._in_use = False                     # the ERP says that this login is open somewhere else
+        self._in_use = False                     # the ERP says that this login is open somewhere else, and does not let us in
+        self._took_over = False                  # this time we have answered "Relogin?" with yes
         self._inside = False                     # we are signed in, so we must sign out
         self._cookies = ""                       # what the ERP knows this window by; only in memory
         self._sheet: Sheet | None = None
@@ -125,6 +147,7 @@ class Session:
 
     # --- opening and closing -------------------------------------------------------------------------------------
     def __enter__(self) -> "Session":
+        _no_password_windows(self.s.profile_dir)
         self._pw = sync_playwright().start()
         try:
             self._ctx = self._pw.chromium.launch_persistent_context(
@@ -164,7 +187,12 @@ class Session:
 
     def _on_message(self, box) -> None:
         if IN_USE.search(box.message):
-            self._in_use = True                    # never "Relogin": it would throw out the person who is working there
+            # The owner's decision: always sign in again, which closes the other session. Everybody has a login of their own, so it is
+            # nearly always the person's own window that was closed without signing out. Once for each time we sign in.
+            if box.type == "confirm" and not self._took_over:
+                self._took_over = True
+                return box.accept()
+            self._in_use = True
             return box.dismiss() if box.type == "confirm" else box.accept()
         self.messages.append(box.message)
         box.accept() if box.type in ("alert", "beforeunload") else box.dismiss()
@@ -299,7 +327,7 @@ class Session:
 
     def _login(self) -> None:
         self.logins += 1
-        self._in_use = self._inside = False
+        self._in_use = self._inside = self._took_over = False
         if self.logins > 4:
             raise StopBatch("The ERP keeps signing out. Is this login open on another PC?", passing=True)
         if not (self.s.user and self.s.password):
@@ -446,7 +474,12 @@ class Session:
         self._open_add()
         self._choose("RefNo", sheet.order, lambda t: bool(re.match(rf"{sheet.order}(?!\d)", t)), SkipSheet(not_found(sheet, {}), state="no_order"))
         self._press("LIST")
-        table = self._wait(lambda: (t := self._js("read", FOUND)) and t["rows"] and t, "the order after LIST")
+        try:
+            table = self._wait(lambda: (t := self._js("read", FOUND)) and t["rows"] and t, "the order after LIST")
+        except SkipSheet:
+            if self._js("read", FOUND):            # its table is there and empty, as the real ERP does for a finished order
+                raise SkipSheet(f"The ERP has nothing left to pack for order {sheet.order}. Perhaps it is entered completely already, or it belongs to another supplier") from None
+            raise
         rows = [dict(zip(table["head"], r)) for r in table["rows"]]
         if len(rows) != 1 or not re.match(rf"{sheet.order}(?!\d)", rows[0]["refno"]):
             raise SkipSheet(f"The ERP shows {len(rows)} lines for order {sheet.order}, one was expected")

@@ -1,5 +1,6 @@
 """The ERP entry against the practice ERP. Needs Chrome. All values are made up."""
 import copy
+import json
 from dataclasses import replace
 
 import pytest
@@ -55,7 +56,7 @@ def test_the_list_of_orders_is_only_looked_at(erp, settings, login, mode):
     with Session(replace(settings, login=login), practice=False, headless=True, patience=6) as s:
         known = s.known()
         found = known.orders
-        assert set(found) == {"123456700", "123456800", "123456900", "123457000", "123457100"} and len(found["123457000"]) == 2
+        assert set(found) == {"123456700", "123456800", "123456900", "123457000", "123457100", "123457200"} and len(found["123457000"]) == 2
         assert same_style("T10554-ABC-R0SE-551", found["123456700"][0]) and s.enter(sheet()).state == "entered"         # the page is ready for work again
     assert erp.save_requests == 1
 
@@ -70,6 +71,11 @@ def test_practice_never_saves_and_the_same_order_is_not_entered_twice(erp, setti
     first, second = run(settings, sheet(), sheet())
     assert first.state == "entered" and second.state == "already" and "already in the ERP" in second.reason
     assert erp.save_requests == 1
+
+
+def test_an_order_with_nothing_left_to_pack_is_told_so(erp, settings):
+    got = run(settings, replace(sheet(), order="123457200", style="T60S15-ABC-FERN-51"), sheet())
+    assert got[0].state == "skipped" and "nothing left to pack for order 123457200" in got[0].reason and got[1].state == "entered"
 
 
 @pytest.mark.parametrize("mode", ["", "late_list"])
@@ -241,12 +247,18 @@ def test_a_bad_line_is_tried_again(erp, settings):
     assert erp.failures == 0 and erp.save_requests == 1
 
 
-def test_a_login_that_someone_else_uses_is_never_taken_over(erp, settings):
-    """The ERP lets one person in per login and asks "User Already LogIn ... Relogin?". Saying yes would throw out a colleague at work."""
+def test_a_login_that_is_still_open_is_taken_over(erp, settings):
+    """The ERP lets one person in per login and asks "User Already LogIn ... Relogin?". The owner wants yes: it is the person's own old window."""
     erp.in_use = True
+    assert run(settings, sheet()).state == "entered"
+    assert erp.relogins == 1 and erp.save_requests == 1 and erp.logouts == 1 and not erp.sessions
+
+
+def test_a_login_that_cannot_be_taken_over_is_asked_for_once(erp, settings):
+    erp.in_use = erp.stubborn = True
     with pytest.raises(StopBatch, match="someone else is using the same credentials") as stop:
         run(settings, sheet())
-    assert erp.in_use and erp.logouts == 0 and erp.login_tries == 1
+    assert erp.in_use and erp.logouts == 0 and erp.login_tries == 2      # one try and one yes
     assert stop.value.passing                   # worth trying again later, unlike a wrong password
 
 
@@ -279,14 +291,26 @@ def test_the_window_says_what_it_is_and_the_label_is_in_nobodys_way(erp, setting
         s.page.screenshot(path=str(settings.profile_dir.parent / "label.png"))
 
 
-def test_a_person_who_signs_in_during_the_batch_is_not_thrown_out(erp, settings):
+def test_the_browser_does_not_ask_about_passwords(erp, settings):
+    """On the real ERP Chrome's warning "found in a data breach" lay over the page and took the click on ADD NEW."""
+    file = settings.profile_dir / "Default/Preferences"
+    for before in ("", "not json", '{"profile": {"name": "kept"}}'):
+        if before:
+            file.write_text(before, "utf-8")
+        with Session(settings, practice=True, headless=True, patience=6) as s:
+            s._open_list()
+        chosen = json.loads(file.read_text("utf-8"))
+        assert chosen["credentials_enable_service"] is False and chosen["profile"]["password_manager_leak_detection"] is False
+    assert chosen["profile"]["name"] == "kept"
+
+
+def test_a_person_who_signs_in_during_the_batch_is_signed_out(erp, settings):
     with Session(settings, practice=False, headless=True, patience=6) as s:
         assert s.enter(sheet()).state == "entered"
         erp.sessions.clear()
         erp.in_use = True
-        with pytest.raises(StopBatch, match="someone else is using"):
-            s.enter(copy.replace(sheet(), order="123457100", style="T50S15-ABC-LOTUS-51"))
-        assert erp.in_use and erp.save_requests == 1
+        assert s.enter(copy.replace(sheet(), order="123457100", style="T50S15-ABC-LOTUS-51")).state == "entered"
+        assert not erp.in_use and erp.relogins == 1 and erp.save_requests == 2
 
 
 def test_a_sheet_with_a_problem_never_reaches_the_erp(erp, settings):

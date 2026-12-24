@@ -27,7 +27,8 @@ If the installation stops, the black window says why. Start the same file again 
 **Practice mode** is on after the installation: everything is typed into the ERP, but nothing is saved. Try one batch like this and compare it with the paper.
 Then choose **Off, save in the ERP** in Settings.
 
-While the program works in the ERP, do not use the same ERP login on another PC. If the login is in use, the program waits and tries again by itself.
+While the program works in the ERP, do not use the same ERP login on another PC. If the login is still open somewhere, the program signs in all the
+same, and the other window is signed out.
 
 ## Photos from phones
 

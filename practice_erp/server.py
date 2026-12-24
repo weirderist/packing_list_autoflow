@@ -27,6 +27,7 @@ def demo_orders() -> dict[str, dict]:
         order(4, "123457000-DEMO-T40S15-ABC-NERO1-51", "T40S15-ABC-NERO1-51(155)", ["BLUE"], [("36", 75)]),
         order(6, "123457100-DEMO-T50S15-ABC-LOTUS-51", "T50S15-ABC-LOTUS-51", ["BLUE"], [("40", 190), ("38", 145), ("36", 75)]),
         order(5, "123457000-DEMO-T40S15-ABC-NERO2-51", "T40S15-ABC-NERO2-51(155)(XY)", ["BLUE"], [("36", 75)]),
+        order(7, "123457200-DEMO-T60S15-ABC-FERN-51", "T60S15-ABC-FERN-51", ["BLUE"], [("36", 0)]),      # nothing left to pack: LIST shows an empty table
     ]
     return {o["job"]: o for o in items}
 
@@ -47,7 +48,8 @@ class PracticeErp(ThreadingHTTPServer):
         self.save_requests = 0
         self.login_tries = 0
         self.failures = 5
-        self.in_use = False
+        self.in_use = self.stubborn = False         # `stubborn`: signing in again does not help either
+        self.relogins = 0
         self.logouts = 0
 
     @property
@@ -127,7 +129,8 @@ class Handler(BaseHTTPRequestHandler):
             if form.get("password", [""])[0] != self.server.password:
                 return self.send((PAGES / "login.html").read_text(encoding="utf-8").replace("{{KIND}}", form.get("kind", ["master"])[0])
                                  .replace("<!--error-->", "<p class=error>Invalid user name or password</p>"))
-            if "relogin" in form:                        # the program must never get here: it throws out a person
+            if "relogin" in form and not self.server.stubborn:
+                self.server.relogins += 1
                 self.server.in_use = False
                 self.server.sessions.clear()
             if self.server.in_use or self.server.sessions and not self.signed_in():
