@@ -218,11 +218,16 @@ def _clearest(seen: dict[tuple, list], value: tuple) -> tuple[Ink, dict[str, flo
     return Ink(margins, twin, one, any(i.bare for i in inks), min(i.cost for i in inks), set.intersection(*(i.mended for i in inks)), steady=steady), sure
 
 
+def _elsewhere(one: dict[tuple, list], two: dict[tuple, list], value: tuple) -> set[str]:
+    """The fields in which some look of either reader, one that fits the rules of the page, shows something else than the values of the line."""
+    return {f for seen in (one, two) for other, looks in seen.items() if any(ink.margins for ink, _ in looks) for f, a, b in zip(FIELDS, other, value) if a != b}
+
+
 def _rows(first: Sequence[Parsed], second: Sequence[Parsed], limit: float, limits: D.Limits = D.LIMITS) -> tuple[list[Row], bool, list[int]]:
     """The rows as both readers have them, whether they are near enough to the ink all together, and those whose pieces are only good enough when the
     page total proves them. How strange a weight or a size is, is measured against the rows that both agree on: a line that one of them misread
     proves nothing."""
-    rows, agreed = [], {}
+    rows, agreed, others = [], {}, {}
     seen = [(_seen(first, k), _seen(second, k)) for k in range(len(first[0].sheet.rows))]
     ways = _in_order([_agreed(one, two) for one, two in seen])
     for k, (x, y) in enumerate(zip(first[0].sheet.rows, second[0].sheet.rows)):
@@ -237,6 +242,9 @@ def _rows(first: Sequence[Parsed], second: Sequence[Parsed], limit: float, limit
         (ink, sure), (ink2, sure2) = _clearest(one, both[0]), _clearest(two, both[0])
         if ink.margins and ink2.margins:
             agreed[k] = ink, ink2
+            others[k] = _elsewhere(one, two, both[0])
+            for f in {"first", "last", "size"} & others[k]:             # nothing else on the page proves these; for the pieces see `weak`
+                _doubt(row.doubts, NAMES[f])
         else:
             for f in FIELDS:
                 if min(sure[f], sure2[f]) < limit:
@@ -258,7 +266,7 @@ def _rows(first: Sequence[Parsed], second: Sequence[Parsed], limit: float, limit
             if not _both(x.margins[f], y.margins[f], need) or f in x.mended & y.mended:
                 _doubt(row.doubts, NAMES[f])
     D._same_size_same_doubt(rows)
-    weak = [k for k, (x, y) in agreed.items() if not all(_both(x.margins[f], y.margins[f], SUMS) for f in ("cartons", "pieces", "total"))]
+    weak = [k for k, (x, y) in agreed.items() if "pieces" in others[k] or not all(_both(x.margins[f], y.margins[f], SUMS) for f in ("cartons", "pieces", "total"))]
     return rows, all(sum(pair[i].cost for pair in agreed.values()) <= limits.page for i in (0, 1)), weak
 
 

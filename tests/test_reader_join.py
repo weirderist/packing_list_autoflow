@@ -87,6 +87,20 @@ def test_a_digit_in_both_weights_is_clear_in_most_looks(one, two, doubt):
     assert not sheet.rows[1].doubts
 
 
+@pytest.mark.parametrize("line, total, doubt", [
+    ("1-4-38/40-4X30-120=8.400-9.400", "130", "size"), ("1-4-36/38-4X30-120=8.400-9.400", "130", ""),
+    ("1-4-36/38-4X20-80=8.400-9.400", "130", ""),                               # the page total proves the 30
+    ("1-4-36/38-4X20-80=8.400-9.400", "140", "pieces"),                         # and here nothing does
+])
+def test_one_look_that_saw_something_else(line, total, doubt):
+    """Three looks agree and are sure; the last one of the second reader read another value, and was not sure of it."""
+    out = [read({7: total}), read({7: total}), read({7: total}), read({5: line, 7: total})]
+    for page in out:
+        page.ink = [Ink({f: 9.0 if page is not out[3] else 1.0 for f in FIELDS}, twin=12.0, one=12.0) for _ in range(2)]
+        page.totals = {int(total): 0.0}                                         # each reader is sure of the page total
+    assert join(out).rows[0].doubts == ([doubt] if doubt else [])
+
+
 def test_the_box_size_needs_both_readings():
     line = lambda text: parse([Written(kind, t, (0.95,) * len(t)) for kind, t in [("header", text), *TEXTS]])
     assert join([line("BOX: 40x30x40, 40x30x20")] * 2).box == "40x30x40, 40x30x20" and not unclear(join([line("BOX: 40x30x40, 40x30x20")] * 2))

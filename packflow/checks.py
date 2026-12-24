@@ -103,15 +103,22 @@ def check(sheet: Sheet) -> list[Problem]:
     pair = _pair(sheet.rows)
     expected: int | None = 1
     above: Row | None = None
+    alone = False               # the numbers of the line before have nothing before them to prove them
     for i, r in enumerate(sheet.rows):
         name = cartons_of(r)
         if r.doubts:           # one message; the other rules would only repeat it, and the sheet is refused already
             add("unclear", f"{name}: the {' and the '.join(r.doubts)} could not be read clearly", i)
             expected = None if {"line", "carton numbers"} & {*r.doubts} else r.last + 1
-            above = None
+            above, alone = None, False
             continue
         if expected and r.first != expected:
-            add("carton_order", f"{name}: the next carton number should be {expected}", i)
+            if alone:           # either of the two may be the wrong one
+                before = cartons_of(sheet.rows[i - 1])
+                add("carton_order", f"{before}: this number and the next line ({name}) do not follow each other", i - 1)
+                add("carton_order", f"{name}: this number and the line before ({before}) do not follow each other", i)
+            else:
+                add("carton_order", f"{name}: the next carton number should be {expected}", i)
+        alone = expected is None
         if r.last - r.first + 1 != r.cartons:
             add("carton_count", f"{name}: the page says {r.cartons} cartons", i)
         expected = r.last + 1

@@ -20,14 +20,16 @@ class Look:
     grow: float = 0.0           # share of the pen's darkness: strokes grow along what is at least so dark
     width: float = 1.0
     lean: float = 0.0           # how far the top goes to the left, as a share of the height
+    level: bool = False         # the page total is freed of the bars that touch it and turned level by its own digits. Not in the first look: the
+                                # readers learned from totals as they were cut out before, and read 3 of 45 worse this way, but 3 others only this way
 
     @property
     def cut(self) -> Look:
         """The look that cuts the same lines out of the photo."""
-        return Look(self.dark, self.grow)
+        return Look(self.dark, self.grow, level=self.level)
 
 
-LOOKS = Look(), Look(60, 0.13), Look(40), Look(width=0.88), Look(width=1.12), Look(lean=0.18), Look(lean=-0.18)
+LOOKS = Look(), Look(60, 0.13, level=True), Look(40, level=True), Look(width=0.88), Look(width=1.12), Look(lean=0.18), Look(lean=-0.18)
 
 
 def shown(crop: np.ndarray, look: Look) -> np.ndarray:
@@ -192,6 +194,34 @@ def _is_bar(labels: np.ndarray, stats: np.ndarray, i: int) -> bool:
     return float(np.percentile(height, 85)) < 0.2 * PITCH and height.max() < 0.4 * PITCH      # a digit on it: not only a bar
 
 
+def _touched_bar(part: np.ndarray) -> tuple[np.ndarray, float] | None:
+    """The bar over a page total that touches a digit or the tail of the line above it, and so was not seen as one: its points in the stroke, and its
+    slope in degrees. None when the stroke has no long thin run."""
+    h, w = part.shape
+    if w < 1.5 * PITCH:
+        return None
+    top = part.argmax(0)
+    height = h - part[::-1].argmax(0) - top
+    runs, start = [], None
+    for x, thin in enumerate([*(height < 0.2 * PITCH), False]):
+        if thin and start is None:
+            start = x
+        elif not thin and start is not None:
+            runs.append((x - start, start))
+            start = None
+    long, x0 = max(runs, default=(0, 0))
+    if long < 1.15 * PITCH:
+        return None
+    xs, middle = np.arange(x0, x0 + long), (top + height / 2)[x0:x0 + long]
+    line = np.polyfit(xs, middle, 1)
+    if np.abs(np.polyval(line, xs) - middle).max() > 0.25 * PITCH:
+        return None                         # bent: the long tail of a digit
+    ys = np.arange(h)[:, None]
+    bar = part & (np.abs(ys - np.polyval(line, np.arange(w))) < 0.12 * PITCH)
+    bar[:, x0:x0 + long] = part[:, x0:x0 + long]
+    return bar, float(np.degrees(np.arctan(line[0])))
+
+
 def _is_straight(labels: np.ndarray, stats: np.ndarray, i: int) -> bool:
     """One straight pen stroke in any direction."""
     x, y, w, h, _ = stats[i]
@@ -295,7 +325,7 @@ def find_all(page: Page, look: Look = LOOKS[0], shared: dict | None = None) -> l
         got = _crop(ink, mask, 0, y0, grow=look.grow)
         if got:
             (out if k <= last else below).append(Line("carton", *got))
-    below += _totals(ink, labels, stats, ids, row, bar, last, later, look.grow)
+    below += _totals(ink, labels, stats, ids, row, bar, last, later, look)
     return out + sorted(below, key=lambda line: line.box[1] + line.box[3] / 2)
 
 
@@ -417,20 +447,57 @@ def _header(ink: np.ndarray, labels: np.ndarray, stats: np.ndarray, use: np.ndar
     return out
 
 
+def _slope(digits: np.ndarray, bars: list[float]) -> float:
+    """How a page total climbs, in degrees: like the bar that climbs most like its digits, or like the digits alone when no bar does. `digits`: the
+    stats of its strokes."""
+    tall = digits[(digits[:, 3] > 0.25 * PITCH) & (digits[:, 2] < 1.5 * digits[:, 3])]
+    if len(tall) < 3:
+        return float(np.median(bars)) if bars else 0.0
+    own = float(np.degrees(np.arctan(np.polyfit(tall[:, 0] + tall[:, 2] / 2, tall[:, 1] + tall[:, 3] / 2, 1)[0])))
+    near = min([0.0, *bars], key=lambda angle: abs(angle - own))
+    return near if abs(near - own) < 10 else own
+
+
+def _without(labels: np.ndarray, stats: np.ndarray, i: int, gone: np.ndarray) -> tuple[np.ndarray, np.ndarray, list[int]]:
+    """Stroke i without some of its points: labels and stats with what is left of it as new strokes, and their numbers."""
+    x, y, w, h = stats[i, :4]
+    labels = labels.copy()
+    own = labels[y:y + h, x:x + w]
+    left = (own == i) & ~gone
+    own[own == i] = 0
+    n, parts, box, _ = cv2.connectedComponentsWithStats(left.astype(np.uint8))
+    own[left] = parts[left] + len(stats) - 1
+    box = box[1:] + np.array([x, y, 0, 0, 0])
+    return labels, np.vstack([stats, box]), list(range(len(stats), len(stats) + n - 1))
+
+
 def _totals(ink: np.ndarray, labels: np.ndarray, stats: np.ndarray, ids: np.ndarray, row: np.ndarray, bar: np.ndarray, last: int, later: list[int],
-            grow: float = 0.0) -> list[Line]:
+            look: Look = LOOKS[0]) -> list[Line]:
     """The page total below the last carton line, turned level by the slope of the bars drawn around it."""
     below = [i for i in ids if row[i] > last and row[i] not in later and not bar[i] and stats[i, 3] > 0.15 * PITCH]
     if not below:
         return []
+    angles = []
+    for i in list(below) if look.level else ():
+        x, y, w, h = stats[i, :4]
+        found = _touched_bar(labels[y:y + h, x:x + w] == i)
+        if not found and w > 0.8 * PITCH and _is_straight(labels, stats, i):        # a short bar: no digit is so long and thin
+            ys, xs = np.nonzero(labels == i)
+            angles.append(float(np.degrees(np.arctan(np.polyfit(xs, ys, 1)[0]))))
+            below.remove(i)
+        if found:
+            angles.append(found[1])
+            labels, stats, rest = _without(labels, stats, i, found[0])
+            end = np.median([stats[j, 1] + stats[j, 3] for j in ids if row[j] == last])
+            below = [j for j in below if j != i] + [j for j in rest if stats[j, 3] > 0.15 * PITCH and stats[j, 1] + stats[j, 3] / 2 > end]
+    if not below:
+        return []
     mask = np.isin(labels, below)
     n, group, box, _ = cv2.connectedComponentsWithStats(cv2.dilate(mask.astype(np.uint8), np.ones((PITCH // 7, int(1.1 * PITCH)), np.uint8)))
-    angles = []
     for i in ids:
         if bar[i] and row[i] >= last:
             ys, xs = np.nonzero(labels == i)
             angles.append(np.degrees(np.arctan(np.polyfit(xs, ys, 1)[0])))
-    angle = float(np.median(angles)) if angles else 0.0
     out = []
     for k in sorted(range(1, n), key=lambda k: box[k, 1]):
         parts = [i for i in below if group[labels == i][0] == k]
@@ -438,7 +505,10 @@ def _totals(ink: np.ndarray, labels: np.ndarray, stats: np.ndarray, ids: np.ndar
         digits = np.count_nonzero((h > 0.2 * PITCH) & (w < 1.5 * h)) + 2 * np.count_nonzero((w > 0.9 * PITCH) & (h > 0.35 * PITCH))
         if digits < 2 or all(_is_straight(labels, stats, i) for i in parts):
             continue                        # a speck or a tick
-        got = _crop(ink, mask & (group == k), 0, 0, angle, grow)
+        if box[k, 0] + box[k, 2] >= ink.shape[1] - 2:
+            continue                        # the fold of the notebook, or writing of the next page: a total that is cut off could not be read either
+        angle = _slope(stats[parts], angles) if look.level else float(np.median(angles)) if angles else 0.0
+        got = _crop(ink, mask & (group == k), 0, 0, angle, look.grow)
         if got:
             out.append(Line("note" if box[k, 0] + box[k, 2] / 2 < 0.3 * ink.shape[1] else "total", *got))
     return out

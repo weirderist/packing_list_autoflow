@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from packflow.reader import lines, prepare
-from packflow.reader.lines import find_all, find_lines
+from packflow.reader.lines import _slope, find_all, find_lines
 from packflow.reader.prepare import PITCH, PhotoError, judge, load, straighten
 
 ROWS = ["1-3 - 36 - 3x40 = 120 = 9.200 - 8.200", "4 - 38 - 1x12 = 12 = 3.200 - 2.500", "5-6 - 40 - 2x35 = 70 = 8.800 - 7.800",
@@ -136,6 +136,45 @@ def test_load(tmp_path):
     path.write_bytes(b"not a photo")
     with pytest.raises(PhotoError):
         load(path)
+
+
+def slanted_total(touch: bool, fold: bool = False) -> np.ndarray:
+    """A total that climbs, below a bar that climbs with it. `touch`: the last carton line has a tail that runs into the bar."""
+    img = page()
+    y = 414 + 70 * len(ROWS)
+    cv2.rectangle(img, (600, y + 5), (760, y + 65), (225, 225, 225), -1)            # not the usual level total
+    cv2.line(img, (500, y + 40), (800, y - 45), PEN, 4, cv2.LINE_AA)
+    if touch:
+        cv2.line(img, (730, y - 75), (725, y - 24), PEN, 4, cv2.LINE_AA)
+    text = np.zeros((300, 300), np.uint8)
+    cv2.putText(text, "428", (90, 165), cv2.FONT_HERSHEY_SIMPLEX, 1.35, 255, 4, cv2.LINE_AA)
+    text = cv2.warpAffine(text, cv2.getRotationMatrix2D((150, 150), 16, 1), (300, 300))
+    part = img[y - 90:y + 210, 540:840]
+    part[text > 100] = PEN
+    if fold:
+        cv2.line(img, (1196, 1330), (1193, 1420), PEN, 4)
+        cv2.line(img, (1160, 1335), (1199, 1325), PEN, 4)
+    return img
+
+
+@pytest.mark.parametrize("touch, fold", [(False, False), (True, False), (True, True)])
+def test_a_slanted_total_is_turned_level_without_the_bar(touch, fold):
+    """An office's photo: the bar over the total touched the tail of the last line, was not seen as a bar, and 428 was read as 2."""
+    totals = [line for line in find_all(straighten(slanted_total(touch, fold)), lines.LOOKS[2]) if line.kind == "total"]
+    assert len(totals) == 1
+    dark = totals[0].crop < 128
+    n, _, box, middle = cv2.connectedComponentsWithStats(dark.astype(np.uint8))
+    digits = [k for k in range(1, n) if box[k, 4] > 40]
+    assert len(digits) == 3 and np.ptp(middle[digits, 1]) < 0.15 * dark.shape[0]      # three digits side by side, and nothing else
+
+
+def test_the_digits_show_how_a_total_climbs():
+    """Level bits of the notebook's lines around a climbing total, and a bar that climbs another way, do not decide."""
+    digits = lambda climb: np.array([[600 + 45 * k, 1000 - climb * k, 30, 42, 300] for k in range(4)])
+    assert _slope(digits(12), [0.0, 0.5, -13.0]) == -13.0                   # like the bar beside it
+    assert _slope(digits(0), [-20.0, 0.4]) == 0.0 or abs(_slope(digits(0), [-20.0, 0.4])) < 1
+    assert -18 < _slope(digits(12), []) < -12                               # no bar: like the digits alone
+    assert _slope(digits(12)[:2], [-9.0]) == -9.0 and _slope(digits(12)[:2], []) == 0.0       # two digits show nothing
 
 
 def test_a_line_written_again_below_the_total_is_found_whole():

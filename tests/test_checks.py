@@ -22,6 +22,18 @@ def test_a_correct_sheet_has_no_problem():
     assert check(good()) == []
 
 
+def test_a_carton_number_that_nothing_proves_is_marked_with_the_line_after_it():
+    """A 29 was read as 39 below an unclear line: only the line after it was marked, and the message asked for 40."""
+    sheet = good()
+    sheet.rows[0].doubts = ["carton numbers"]
+    sheet.rows[1].first = sheet.rows[1].last = 14
+    found = {p.row: p.text for p in check(sheet) if p.code == "carton_order"}
+    assert found == {1: "Carton 14: this number and the next line (Carton 5) do not follow each other",
+                     2: "Carton 5: this number and the line before (Carton 14) do not follow each other"}
+    sheet.rows[0].doubts = []                                   # now the line above proves which one is wrong
+    assert [(p.row, p.text) for p in check(sheet) if p.code == "carton_order"][0] == (1, "Carton 14: the next carton number should be 4")
+
+
 def test_box_comes_from_the_weights():
     assert boxes_of(good()) == {1000: (40, 30, 40), 700: (40, 30, 20)}
     odd = good(); odd.rows[2].gross = 8500
