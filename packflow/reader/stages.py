@@ -17,7 +17,8 @@ from .parse import HEAD, HEADER, LINES, TOTAL, Parsed, Written, is_heading
 from .recognise import Text
 
 STAGES = [(look, pair) for pair in (0, 1) for look in (0, 2, 1, 3, 4, 5, 6)]      # which of lines.LOOKS, and which two readers: the small ones first
-LONGEST = 15.0       # seconds for one page on a slow PC: after that no other look is begun, and what is still unclear stays unclear
+HEADING = 3          # the heading is always read in this many looks: no sum shows a wrong digit in the order number, only another look does
+LONGEST = 15.0       # seconds for one page on a slow PC: after that only the heading is still looked at, and what is unclear stays unclear
 Seen = tuple[np.ndarray, Text]                                  # what one reader makes of a line: its table, and the most probable text
 See = Callable[[int, int, Mapping[int, str]], Mapping[int, tuple[Seen, Seen]]]
 
@@ -45,9 +46,12 @@ def each_stage(kinds: Sequence[str], see: See, pairs: int = 1, development: bool
     for look, pair in STAGES:
         if pair >= pairs:
             continue
-        if pages and time.monotonic() > end:
-            break
-        which = list(range(len(kinds))) if not pages else unclear(sheet, row_sources(pages), lines[0], heading=pair == 0)
+        if not pages:
+            which = list(range(len(kinds)))
+        else:
+            which = unclear(sheet, row_sources(pages), lines[0], heading=pair == 0) if time.monotonic() < end else []
+        if pages and pair == 0 and len(pages) < 2 * HEADING:
+            which = sorted({*which, *(i for i, kind in enumerate(kinds) if kind == "header")})
         if not which:
             break
         if not look_at(look, pair, which):

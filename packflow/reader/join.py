@@ -90,6 +90,8 @@ def _join_heading(out: Sheet, first: Sequence[Parsed], second: Sequence[Parsed],
         else:
             seen = [{getattr(p.sheet, name) for p in clear(family, name) if sure(p, name) >= limit} for family in (first, second)]
             both = seen[0] & seen[1]
+            if name == "order" and len(seen[0] | seen[1]) > 1:           # one clear look at another number is enough for a doubt
+                both = seen[0] | seen[1]
             setattr(out, name, next(iter(both)) if len(both) == 1 else x)
             doubt = len(both) != 1 and (len(both) > 1 or x != y or HEAD[name] in a.sheet.doubts + b.sheet.doubts or bool(x) and min(sure(a, name), sure(b, name)) < limit)
         if doubt:

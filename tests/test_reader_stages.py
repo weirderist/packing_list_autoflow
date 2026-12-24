@@ -37,17 +37,17 @@ def everywhere(line, first, second, looks=range(len(LOOKS)), pairs=(0, 1)):
     return {(look, pair, line): (first, second) for look in looks for pair in pairs}
 
 
-def test_a_clear_page_is_read_once():
+def test_on_a_clear_page_only_the_heading_is_looked_at_again():
     asked = []
     sheet, sources = in_stages(KINDS, see(asked=asked), 2)
-    assert check(sheet) == [] and asked == [(0, 0, list(range(len(KINDS))))] and sources == list(range(ROW, ROW + len(ROWS)))
+    assert check(sheet) == [] and asked == [(0, 0, list(range(len(KINDS)))), (2, 0, [0, 1, 2]), (1, 0, [0, 1, 2])] and sources == list(range(ROW, ROW + len(ROWS)))
 
 
 def test_only_the_unclear_line_is_looked_at_again():
     line, asked = ROW + 5, []
     weak = (ROWS[5], {at(ROWS[5], "10.000", 3): {"7": 0.2}, at(ROWS[5], "9.000", 2): {"7": 0.2}})             # 10.000 9.000 or 10.700 9.700
     sheet, _ = in_stages(KINDS, see({(0, 0, line): (weak, weak)}, asked), 2)
-    assert check(sheet) == [] and asked[1:] == [(STAGES[1][0], 0, [line])]
+    assert check(sheet) == [] and asked[1:] == [(2, 0, [0, 1, 2, line]), (1, 0, [0, 1, 2])]
 
 
 def test_the_bigger_readers_come_last_and_only_when_they_are_there():
@@ -95,6 +95,22 @@ def test_two_looks_that_show_different_order_numbers():
     weak = (HEADER[1], {at(HEADER[1], "990000001", 1): {"4": 0.4}})
     changes = everywhere(1, weak, weak, pairs=(0,)) | {(1, 0, 1): ((HEADER[1], None), (HEADER[1], None)), (2, 0, 1): (other, other)}
     assert "order number" in in_stages(KINDS, see(changes), 1)[0].doubts or in_stages(KINDS, see(changes), 1)[0].order == "940000001"
+
+
+def test_an_order_number_that_is_clear_but_wrong_in_the_first_look():
+    """A 7 that both readers took for a 1. Two other looks showed the 7."""
+    true, wrong = "ORDER NO:990000701", "ORDER NO:990000101"
+    changes = {(look, 0, 1): ((wrong if look == 0 else true, None),) * 2 for look in range(len(LOOKS))}
+    assert "order number" in in_stages(KINDS, see(changes), 1)[0].doubts
+    style = TEXTS[0].partition(":")[2]
+    settled = in_stages(KINDS, see(changes), 1, orders={"990000701": [style], "123456789": [style]})[0]
+    assert settled.order == "990000701" and "order number" not in settled.doubts
+    assert "order number" in in_stages(KINDS, see(changes), 1, orders={"990000701": [style], "990000101": [style]})[0].doubts
+
+
+def test_one_reader_that_clearly_sees_another_order_number_is_enough_for_a_doubt():
+    other = (("ORDER NO:990000101", None), (TEXTS[1], None))
+    assert "order number" in in_stages(KINDS, see({(1, 0, 1): other}), 1)[0].doubts
 
 
 def test_a_heading_line_in_the_first_row_of_the_table():
@@ -158,4 +174,4 @@ def test_a_slow_pc_stops_looking_and_leaves_the_line_open(monkeypatch):
     weak = (ROWS[5], {at(ROWS[5], "10.000", 3): {"7": 0.2}, at(ROWS[5], "9.000", 2): {"7": 0.2}})             # 10.000 9.000 or 10.700 9.700
     monkeypatch.setattr(stages, "LONGEST", -1.0)
     sheet, _ = in_stages(KINDS, see({(0, 0, line): (weak, weak)}, asked), 2)
-    assert len(asked) == 1 and {p.row for p in check(sheet)} == {5}
+    assert asked[1:] == [(2, 0, [0, 1, 2]), (1, 0, [0, 1, 2])] and {p.row for p in check(sheet)} == {5}
