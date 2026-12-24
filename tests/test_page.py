@@ -308,6 +308,31 @@ def test_the_status_shows_what_is_done_and_what_needs_a_person(page):
     expect(page.get_by_role("button", name="Check and enter")).to_be_visible()
 
 
+def test_finished_sheets_are_cleared_from_the_main_screen_and_stay_in_history(page):
+    page.world.known = lists(f"{A} {B} 100000004", x100000001=89)
+    login(page, practice=False)
+    page.set_input_files("#files", [photo(page, n, t) for n, t in (("a.jpg", A), ("b.jpg", B), ("c.jpg", "100000004 unclear"))])
+    page.get_by_role("button", name="Start", exact=True).click()
+    status = page.get_by_role("region", name="Status")
+    expect(status).to_contain_text("All sheets are processed. 1 needs a person.")
+    expect(page.get_by_role("heading", name="Batch 1")).to_be_visible()
+
+    status.get_by_role("button", name="Clear finished").click()
+    expect(page.get_by_text("You find them in History")).to_be_visible()
+    expect(status).to_contain_text("1 needs a person. 2 finished sheets cleared today, see History.")
+    expect(status.get_by_role("button", name="1 To correct")).to_be_visible()            # what needs a person stays
+    expect(status.get_by_role("button", name="Clear finished")).to_have_count(0)
+    expect(page.get_by_role("heading", name="Batch 1")).to_have_count(0)
+    expect(page.get_by_role("heading", name="Already entered before")).to_have_count(0)
+    expect(page.get_by_role("cell", name=B)).to_have_count(0)
+
+    page.get_by_role("button", name="History").click()
+    page.get_by_role("button", name="Open", exact=True).click()
+    expect(page.get_by_role("heading", name="Batch 1")).to_be_visible()
+    for n in (1, 2, 3):
+        expect(page.get_by_role("button", name=f"Open sheet {n} of batch 1")).to_be_visible()
+
+
 def test_one_sheet_after_the_other_is_corrected_and_sent_to_the_queue(page):
     login(page, practice=False)
     page.set_input_files("#files", [photo(page, "a.jpg", A + " unclear"), photo(page, "b.jpg", B + " wrong")])

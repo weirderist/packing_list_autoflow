@@ -28,7 +28,7 @@ create table if not exists sheets (
     path text not null, hash text not null default '', state text not null default 'waiting', order_no text not null default '',
     sheet text not null default '', page text not null default '', boxes text not null default '[]',
     problems text not null default '[]', erp_no text not null default '', updated text not null,
-    confirmed text not null default '[]', by_hand text not null default '', packed text not null default '');
+    confirmed text not null default '[]', by_hand text not null default '', packed text not null default '', cleared text not null default '');
 create index if not exists sheets_batch on sheets(batch, state);
 create index if not exists sheets_state on sheets(state);
 create index if not exists sheets_hash on sheets(hash);
@@ -53,7 +53,7 @@ class Store:
         self._db.execute("pragma journal_mode = wal")
         self._db.execute("pragma synchronous = full")     # a power cut must not lose "saving"
         self._db.executescript(TABLES)
-        for table, name, start in (("sheets", "confirmed", "[]"), ("sheets", "by_hand", ""), ("sheets", "packed", ""), ("batches", "source", ""), ("batches", "grp", "")):
+        for table, name, start in (("sheets", "confirmed", "[]"), ("sheets", "by_hand", ""), ("sheets", "packed", ""), ("sheets", "cleared", ""), ("batches", "source", ""), ("batches", "grp", "")):
             if name not in {r["name"] for r in self._db.execute(f"pragma table_info({table})")}:       # a database from an older version
                 self._db.execute(f"alter table {table} add column {name} text not null default '{start}'")
 
@@ -127,14 +127,22 @@ class Store:
         return [_unpacked(r) for r in self._all(f"select * from sheets where {where} order by batch, pos", args)]
 
     def tally(self) -> dict[str, int]:
-        """How many sheets are in each state: what is done today, and everything that is still open."""
+        """How many sheets are in each state: what is done today and not cleared from the main screen, and everything that is still open."""
         return {r["state"]: r["n"] for r in self._all(f"select state, count(*) as n from sheets where state != 'removed' and (state not in ({_marks(DONE_TODAY)}) "
-                                                      "or updated >= ?) group by state", [*DONE_TODAY, now()[:10]])}
+                                                      "or updated >= ? and cleared = '') group by state", [*DONE_TODAY, now()[:10]])}
 
     def listed(self, state: str, limit: int) -> list[dict]:
         """The sheets behind a number of tally(), the latest batch first."""
-        return [_unpacked(r) for r in self._all("select * from sheets where state = ? and updated >= ? order by batch desc, pos limit ?",
-                                                [state, now()[:10] if state in DONE_TODAY else "", limit])]
+        seen = "and updated >= ? and cleared = ''" if state in DONE_TODAY else ""
+        return [_unpacked(r) for r in self._all(f"select * from sheets where state = ? {seen} order by batch desc, pos limit ?",
+                                                [state, *([now()[:10]] if seen else []), limit])]
+
+    def clear_done(self) -> None:
+        """What is done leaves the main screen. It stays in its batch, so in History; what still needs a person is never cleared."""
+        self._run(f"update sheets set cleared = ? where cleared = '' and state in ({_marks(DONE_TODAY)})", [now(), *DONE_TODAY])
+
+    def cleared_today(self) -> int:
+        return self._all("select count(*) as n from sheets where cleared != '' and updated >= ?", [now()[:10]])[0]["n"]
 
     def not_packed(self) -> list[dict]:
         """Finished sheets that are in no file for the training yet."""
@@ -154,7 +162,7 @@ class Store:
         if isinstance(values.get("sheet"), Sheet):
             values["order_no"] = values["sheet"].order
             values["sheet"] = json.dumps(asdict(values["sheet"]))
-        values.update(state=state, updated=now())
+        values.update(state=state, updated=now(), cleared="")            # something new happened: it is on the main screen again
         with self._lock:
             done = self._run(f"update sheets set {', '.join(f'{k} = ?' for k in values)} where id = ? and state in ({_marks(before)})",
                              [*values.values(), sheet, *before]).rowcount == 1

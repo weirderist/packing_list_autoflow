@@ -185,8 +185,10 @@ function statusPart(s) {
   if (!done && !open && !left) return [];
   const shown = COUNTED.filter(([key]) => n(key) || !["practised", "unsure"].includes(key) && (key !== "entered" || !s.practice));
   const cell = (number, name, kind, props) => el(props ? "button" : "div", { class: "count " + (number ? kind : "none"), ...props }, el("b", {}, number), el("span", {}, name));
+  const clear = button("Clear finished", () => act("clear_done", "", () => say("The finished sheets are cleared from this screen. You find them in History.")), "small");
   return [el("section", { class: "status", "aria-label": "Status" },
-    el("h3", {}, "Status"), el("p", {}, (left ? `${done + open} of ${count(done + open + left, "sheet")} processed.` : "All sheets are processed.") + (open ? ` ${count(open, "needs", "need")} a person.` : "")),
+    el("div", { class: "head" }, el("h3", {}, "Status"), done > 0 && clear), el("p", {}, (left ? `${done + open} of ${count(done + open + left, "sheet")} processed.` : "All sheets are processed.") + (open ? ` ${count(open, "needs", "need")} a person.` : "")
+      + (s.cleared ? ` ${count(s.cleared, "finished sheet")} cleared today, see History.` : "")),
     el("div", { class: "counts" }, shown.map(([key, name]) => cell(n(key), name, OPEN.includes(key) ? "open" : "done", n(key) ? { type: "button", onclick: () => go("list", key) } : null)),
       cell(left, "Still to do", "")))];
 }
@@ -244,9 +246,11 @@ function runPanel(s) {
 
 // The batch that is being entered, or the last one. Its sheets that need attention are in the table above.
 function lastBatch(b, mode) {
+  const kept = { ...b, sheets: b.sheets.filter(x => !x.cleared) };
+  if (mode === "idle" && kept.sheets.length < b.sheets.length && kept.sheets.every(x => [...OPEN, "already"].includes(x.state))) return [];     // cleared: it is in History
   const text = b.ended ? `${BATCH[b.state]} ${when(b.ended)}. ${summary(b)}` : summary(b);
   return [el("div", { class: "title", style: "margin-top: 22px" }, el("div", {}, el("h2", {}, `Batch ${b.id}`), el("p", {}, text)),
-    el("div", { class: "buttons" }, forReal(b), mode === "idle" && csvLink(b.id))), restTable(b, [...OPEN, "already"])].filter(Boolean);
+    el("div", { class: "buttons" }, forReal(b), mode === "idle" && csvLink(b.id))), restTable(kept, [...OPEN, "already"])].filter(Boolean);
 }
 
 function forReal(b) {

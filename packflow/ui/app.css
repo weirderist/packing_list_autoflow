@@ -99,6 +99,7 @@ td.act button + button { margin-left: 8px; }
 
 .status { background: #fff; border: 1px solid var(--line); padding: 14px 24px 18px; margin-top: 14px; }
 .status h3 { margin: 0; }
+.status .head { display: flex; justify-content: space-between; align-items: center; gap: 20px; }
 .counts { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 10px; }
 .count { flex: 1 1 130px; text-align: left; padding: 8px 14px; border: 1px solid var(--line); border-radius: 3px; background: #fff; }
 .count b { display: block; font-size: 28px; line-height: 1.2; }

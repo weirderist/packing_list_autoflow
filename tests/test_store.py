@@ -79,3 +79,28 @@ def test_removed_sheets_are_not_counted(store):
     assert store.batches() == [] and store.sheets(batch) == []
     add(store, batch, "entered")
     assert store.batch(batch)["counts"] == {"entered": 1}
+
+
+def test_what_is_done_can_be_cleared_and_everything_else_stays(store):
+    batch = store.new_batch()
+    states = ["entered", "practised", "already", "skipped", "retake", "no_order", "unsure", "waiting"]
+    numbers = {state: store.add_sheet(batch, "a.jpg", Path("a.jpg")) if state == "waiting" else add(store, batch, state) for state in states}
+    store.clear_done()
+    assert store.cleared_today() == 3
+    assert store.tally() == dict.fromkeys(["skipped", "retake", "no_order", "unsure", "waiting"], 1)
+    assert [len(store.listed(state, 9)) for state in states[:7]] == [0, 0, 0, 1, 1, 1, 1]
+    assert len(store.sheets(batch)) == 8 and sum(store.batch(batch)["counts"].values()) == 8             # History shows all of them
+
+    assert store.move(numbers["already"], ["already"], "skipped")                                         # the person says that this is wrong
+    assert store.move(numbers["already"], ["skipped"], "entered") and store.tally()["entered"] == 1
+
+
+def test_a_database_of_an_older_version_learns_to_clear(tmp_path):
+    old = Store(tmp_path / "old.db")
+    old._run("alter table sheets drop column cleared")
+    old.close()
+    store = Store(tmp_path / "old.db")
+    add(store, store.new_batch(), "entered")
+    store.clear_done()
+    assert store.tally() == {}
+    store.close()

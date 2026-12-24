@@ -100,7 +100,7 @@ class App:
                     "inbox": {"photos": len(ready) + copying, "other": other[:20]},
                     "queue": [b for b in reversed(batches) if b["state"] in ("arriving", "queued", "running", "held")],
                     "batch": self.batch(shown) if shown else None,
-                    "wanted": None if engine.wanted is None else sorted(engine.wanted), "tally": self.store.tally(),
+                    "wanted": None if engine.wanted is None else sorted(engine.wanted), "tally": self.store.tally(), "cleared": self.store.cleared_today(),
                     "attention": sorted((_short(s) for k in ("unsure", "retake", "skipped") for s in self.store.listed(k, LISTED)), key=lambda s: (-s["batch"], s["pos"])),
                     "no_order": [_short(s) for s in self.store.listed("no_order", LISTED)], "already": [_short(s) for s in self.store.listed("already", SHORT)]}
 
@@ -207,7 +207,7 @@ def _short(record: dict) -> dict:
     if values and (total := sum(r["total"] for r in values["rows"])) in sure_pieces(to_sheet(record)):       # a number that is not clear must not look like one
         pieces = total
     return {**({k: record[k] for k in ("id", "batch", "pos", "name", "state", "erp_no")}), "order": record["order_no"], "style": values.get("style", ""), "pieces": pieces or None,
-        "reason": record["problems"][0]["text"] if record["problems"] else "", "more": max(len(record["problems"]) - 1, 0),
+        "reason": record["problems"][0]["text"] if record["problems"] else "", "more": max(len(record["problems"]) - 1, 0), "cleared": bool(record["cleared"]),
         "only_ship": [p["code"] for p in record["problems"]] == ["ship"] and record["state"] == "skipped"}
 
 
@@ -305,6 +305,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/skip": engine.skip(number)
         elif path == "/api/retry": engine.retry(number)
         elif path == "/api/look_again": engine.look_again()
+        elif path == "/api/clear_done": app.store.clear_done()
         elif path == "/api/check": return app.judge(number, json.loads(body))
         elif path == "/api/correct": return engine.correct(number, json.loads(body))
         elif path == "/api/pause_batch": engine.hold(number)
