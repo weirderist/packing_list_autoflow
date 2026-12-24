@@ -70,6 +70,34 @@ def test_one_column_for_each_size():
     assert t.pieces == -1 and t.sizes == {1: "36", 2: "38", 3: "40", 4: "42"} and (t.cartons, t.count, t.total, t.net, t.gross) == (0, 5, 6, 7, 8)
 
 
+def test_the_first_rows_may_be_hard_to_read():
+    """All cartons are single here. The total of the first two was read wrongly, they are the only ones of their size, and the count began at the third."""
+    rows = [("1", "28", "", "", "", "1", "8", "5.300", "6.300"), ("2", "47", "", "", "", "1", "7", "0.900", "9.900"), ("3", "", "51", "", "", "1", "51", "10.000", "11.000"),
+            ("4", "", "29", "", "", "1", "29", "5.800", "6.800"), ("5", "", "", "49", "", "1", "49", "9.900", "10.900"), ("6", "", "", "", "34", "1", "34", "6.900", "7.900")]
+    texts = seen(rows)
+    texts.update({(3, c + 1): [size] * 4 for c, size in enumerate(("36", "38", "40", "42"))})
+    t = forms.understand(texts, 9)
+    assert list(t.last.values()) == [1, 2, 3, 4, 5, 6] and t.sizes[1] == "36" and len(t.guessed) == 2
+
+
+@pytest.mark.parametrize("turn", [-6, 5])
+def test_a_form_photographed_at_an_angle(turn):
+    """Its rows were made level, but the columns still leaned, and it was read like a notebook page."""
+    img = cv2.copyMakeBorder(drawn(), 150, 150, 150, 150, cv2.BORDER_CONSTANT, value=(90, 120, 110))
+    h, w = img.shape[:2]
+    photo = cv2.warpAffine(img, cv2.getRotationMatrix2D((w / 2, h / 2), turn, 1), (w, h), borderValue=(90, 120, 110))
+    page = straighten(photo)
+    right = forms.straight(photo, page)
+    assert abs(forms.lean(page)) > 0.07 and right is not page and abs(forms.lean(right)) < 0.02 and len(forms.uprights(right)) == len(WIDE)
+
+
+def test_a_notebook_page_photographed_at_an_angle_stays_as_it_is():
+    from tests.test_reader_prepare import page as notebook
+    photo = cv2.warpAffine(notebook(), cv2.getRotationMatrix2D((600, 750), 5, 1), (1200, 1500), borderValue=(225, 225, 225))
+    page = straighten(photo)
+    assert forms.lean(page) == 0 and forms.straight(photo, page) is page
+
+
 def test_numbers_that_prove_nothing_are_no_form():
     wrong = [(*row[:3], str(int(row[3]) + 1), *row[4:]) for row in A]
     assert forms.understand(seen(wrong), 6) is None and forms.understand(seen(A[:2]), 6) is None

@@ -1,6 +1,7 @@
 """Printed forms that are filled in by hand: the printed boxes show for sure which number stands in which row and column. Each box is read by itself."""
 from __future__ import annotations
 
+import math
 import re
 from collections import Counter
 from collections.abc import Callable, Sequence
@@ -13,18 +14,23 @@ import numpy as np
 from ..checks import BOXES, PAIRS, box_text
 from ..sheet import PRINTED
 from .parse import _grams, distance
-from .prepare import PITCH, Page
+from .prepare import PITCH, Page, PhotoError, straighten
 from .recognise import ALPHABET, Later, Text
 
 COLUMNS = 5             # fewer upright lines than this: a notebook page, with its margin lines at most
 REACH = 0.45            # share of the page's height that an upright line of the table must cover
+LEANS = 0.035           # two degrees: upright lines that lean more show a photo taken at an angle
 
 
-def _upright(page: Page) -> np.ndarray:
+def _dark(page: Page) -> np.ndarray:
     gray = cv2.GaussianBlur(page.image.min(2), (3, 3), 0)
     dark = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 41, 10)
     dark[page.seen == 0] = 0
-    return cv2.morphologyEx(dark, cv2.MORPH_OPEN, np.ones((int(0.8 * PITCH), 1), np.uint8))
+    return dark
+
+
+def _upright(page: Page) -> np.ndarray:
+    return cv2.morphologyEx(_dark(page), cv2.MORPH_OPEN, np.ones((int(0.8 * PITCH), 1), np.uint8))
 
 
 def uprights(page: Page) -> list[np.ndarray]:
@@ -87,6 +93,37 @@ class Table:
 
 def is_form(page: Page) -> bool:
     return len(uprights(page)) > COLUMNS
+
+
+def lean(page: Page) -> float:
+    """How far the upright lines of a printed table lean, as pixels to the right for each row of pixels down. 0 when there is no such table."""
+    if len(lines := uprights(page)) > COLUMNS:
+        return float(np.median([(x[-1] - x[0]) / len(x) for x in lines]))
+    dark = cv2.resize(_dark(page), None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+    h, w = dark.shape
+    best = COLUMNS, 0.0
+    for by in np.arange(-0.18, 0.181, 0.02):
+        level = cv2.warpAffine(dark, np.float32([[1, -by, by * h / 2], [0, 1, 0]]), (w, h))
+        level = cv2.morphologyEx((level > 60).astype(np.uint8), cv2.MORPH_OPEN, np.ones((int(0.6 * PITCH), 1), np.uint8))
+        full = cv2.dilate(level, np.ones((1, 5), np.uint8)).sum(0) > REACH * h
+        best = max(best, (int((np.diff(full.astype(np.int8)) == 1).sum()), float(by)), key=lambda b: b[0])
+    return best[1]
+
+
+def straight(photo: np.ndarray, page: Page) -> Page:
+    """straighten() only moves things up and down: when the photo was taken at an angle, the rows of a form are level, but its columns lean and its corners
+    are cut off. So the photo is turned back first. Any other page stays as it is."""
+    if abs(by := lean(page)) < LEANS:
+        return page
+    h, w = photo.shape[:2]
+    m = cv2.getRotationMatrix2D((w / 2, h / 2), -math.degrees(math.atan(by)), 1)
+    wide, high = int(h * abs(m[0, 1]) + w * abs(m[0, 0])), int(h * abs(m[0, 0]) + w * abs(m[0, 1]))
+    m[:, 2] += (wide - w) / 2, (high - h) / 2
+    try:
+        again = straighten(cv2.warpAffine(photo, m, (wide, high), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE))
+    except PhotoError:
+        return page
+    return again if len(uprights(again)) > max(COLUMNS, len(uprights(page)) - 1) else page
 
 
 def boxes(page: Page, edges: list[np.ndarray], ink: np.ndarray) -> dict[tuple[int, int], tuple[tuple[int, int, int, int], np.ndarray]]:
@@ -199,7 +236,9 @@ def understand(texts: dict[tuple[int, int], list[str]], columns: int) -> Table |
                 continue
             last, guessed, run, right = {}, set(), 0, 0
             columns_here = [column] if one else sorted({x for r in proved for x in held[r]} - {cartons})      # carton 22 with 22 pieces in it
-            for r in _table_rows(texts, number, weighed, cartons, count, total, columns_here):
+            # The first rows may be the only ones of their size, and hard to read: a filled box of any size makes a row.
+            anywhere = columns_here if one else [x for x in others if x not in (count, total, cartons)]
+            for r in _table_rows(texts, number, weighed, cartons, count, total, columns_here, anywhere):
                 a, sure = _how_many(texts.get((r, cartons), ()), number.get((r, count), set()), [number.get((r, x), set()) for x in columns_here], number.get((r, total), set()), run)
                 run += a
                 last[r] = run
@@ -224,12 +263,12 @@ def understand(texts: dict[tuple[int, int], list[str]], columns: int) -> Table |
     return table
 
 
-def _table_rows(texts: dict, number: dict, weighed: list[int], cartons: int, count: int, total: int, pieces: list[int]) -> list[int]:
+def _table_rows(texts: dict, number: dict, weighed: list[int], cartons: int, count: int, total: int, pieces: list[int], anywhere: list[int]) -> list[int]:
     """Every written row of the table. A row that is hard to read belongs to it as well: it must be shown to a person, never be left out."""
     product = lambda r: any(a * b in number.get((r, total), ()) for x in pieces for a in number.get((r, count), ()) for b in number.get((r, x), ()))
     # Readers make a number of a printed name now and then, but not the same one.
     agreed = lambda at: any(n > 1 for n in Counter(d for t in texts.get(at, ()) for d in _numbers([t])).values())
-    filled = lambda r: any(re.search(r"\d", t) for t in texts.get((r, cartons), ())) + sum(agreed((r, c)) for c in (count, total)) + any(agreed((r, x)) for x in pieces)
+    filled = lambda r: any(re.search(r"\d", t) for t in texts.get((r, cartons), ())) + sum(agreed((r, c)) for c in (count, total)) + any(agreed((r, x)) for x in anywhere)
     first, last = weighed[0], weighed[-1]
     while product(first - 1) or filled(first - 1) >= 4:
         first -= 1

@@ -443,7 +443,7 @@ def predict(fold: str) -> None:
         print(f"  read {len(seconds)} sheets, {np.mean(seconds):.2f} s per sheet, slowest {max(seconds):.2f} s", file=log)
 
 
-Read = list[tuple[str, str, tuple[float, ...]]]                 # one sheet: kind, text, confidence of every line
+Read = "list[tuple[str, str, tuple[float, ...]]]"               # one sheet: kind, text, confidence of every line
 
 
 def saved(file: Path) -> dict[str, Read]:
