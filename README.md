@@ -3,7 +3,7 @@
 Reads photos of handwritten packing lists and enters them into the ERP, in batches, on ordinary Windows PCs.
 No AI service and no paid service: everything is read on the PC.
 
-**This is a beta.** Many sheets still need a person to correct some lines before they are entered. A new version comes about every week.
+**This is a beta.** It reads handwritten sheets in [one format](docs/packing-list-format.pdf), on a white page with lines. Many sheets still need a person to correct some lines before they are entered. A new version comes about every week.
 
 - A sheet is entered only when every check passes: carton numbers, cartons x pieces, page total, box weights, and the order in the ERP.
 - A sheet with a doubt is not entered. It opens as a table next to its photo; correct it there and send it back into the batch.
@@ -18,6 +18,7 @@ You need a 64-bit Windows 10 or 11 with Chrome or Edge, about 1 GB of free space
 3. Double-click the file in the folder Downloads. If a blue window says "Windows protected your PC", click **More info**, then **Run anyway**.
 4. Keep the black window open. It loads the program, checks it, puts the program and the Inbox folder on the desktop and starts the program. This can take some minutes.
 5. Open **Settings** in the program. Fill in the ERP address, the login type, your own user name and your password, then click **Save settings**.
+   To send photos from phones, fill in the address for phone photos too; you get it from the person who gave you this program.
    The password is kept on this PC only, sealed by Windows.
 
 If the installation stops, the black window says why. Start the same file again after that; nothing is lost.
