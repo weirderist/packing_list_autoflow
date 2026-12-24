@@ -10,7 +10,7 @@ import pytest
 from packflow import correct, settings
 from packflow.checks import check
 from packflow.inbox import Refused
-from packflow.sheet import BLANK, Row, Sheet
+from packflow.sheet import BLANK, PRINTED, Row, Sheet
 from packflow.store import Store, to_sheet
 from tests.fakes import good
 from tests.test_engine import A, B, run  # noqa: F401  (run is a fixture)
@@ -79,7 +79,7 @@ def test_unclear_lines_count_only_after_a_person_compared_them():
     assert all(r["unclear"] for r in correct.as_form(record(sheet))["rows"])
 
 
-@pytest.mark.parametrize("reason, name", [(BLANK, "blank"), ("second reading", "unsure"), ("carton lines", "unsure"), ("corrections", "unsure")])
+@pytest.mark.parametrize("reason, name", [(BLANK, "blank"), (PRINTED, "form"), ("second reading", "unsure"), ("carton lines", "unsure"), ("corrections", "unsure")])
 def test_every_line_is_compared_but_only_the_unclear_one_is_called_unclear(reason, name):
     sheet = good(A)
     sheet.doubts, sheet.rows[1].doubts = [reason], ["net weight"]

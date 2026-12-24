@@ -424,7 +424,7 @@ function nextSheet(s, from) {
 }
 
 // Why every line has to be compared, also those that were read clearly.
-const EVERY = { blank: "This paper has no ruled lines", unsure: "Something on this page was not clear" };
+const EVERY = { form: "This is a printed form", blank: "This paper has no ruled lines", unsure: "Something on this page was not clear" };
 const SHOWN = 3;                // messages above the table, so that the table itself stays in view
 function correctScreen(s, title, from) {
   const key = s.id + " " + s.changed;
