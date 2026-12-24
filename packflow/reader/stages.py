@@ -23,14 +23,16 @@ Seen = "tuple[np.ndarray, Text]"                                  # what one rea
 See = "Callable[[int, int, Mapping[int, str]], Mapping[int, tuple[Seen, Seen]]]"
 
 
-def in_stages(kinds: Sequence[str], see: See, pairs: int = 1, development: bool = False, orders: Orders | None = None) -> tuple[Sheet, list[int]]:
+def in_stages(kinds: Sequence[str], see: See, pairs: int = 1, development: bool = False, orders: Orders | None = None,
+              stages: Sequence[tuple[int, int]] = STAGES, longest: float | None = None) -> tuple[Sheet, list[int]]:
     """`kinds`: what each line of the first look is. `see(look, pair, {line: kind})` gives what both readers of a pair make of these lines; a line that
     is not found in that look is left out. Returns the sheet, and which line each of its rows comes from."""
-    *_, (_, sheet, pages) = each_stage(kinds, see, pairs, development, orders)
+    *_, (_, sheet, pages) = each_stage(kinds, see, pairs, development, orders, stages, longest)
     return sheet, row_sources(pages)
 
 
-def each_stage(kinds: Sequence[str], see: See, pairs: int = 1, development: bool = False, orders: Orders | None = None) -> Iterator[tuple[int, Sheet, list[Parsed]]]:
+def each_stage(kinds: Sequence[str], see: See, pairs: int = 1, development: bool = False, orders: Orders | None = None,
+               stages: Sequence[tuple[int, int]] = STAGES, longest: float | None = None) -> Iterator[tuple[int, Sheet, list[Parsed]]]:
     """in_stages() step by step: the pair of readers that was asked last, the sheet as it is known then, and all readings so far."""
     kinds = list(kinds)
     lines, tables, known, pages = ([None] * len(kinds), [None] * len(kinds)), ([None] * len(kinds), [None] * len(kinds)), ({}, {}), []
@@ -44,8 +46,8 @@ def each_stage(kinds: Sequence[str], see: See, pairs: int = 1, development: bool
                 lines[k][i], tables[k][i] = Written(kinds[i], text.text, tuple(text.confidence)) if kinds[i] != "names" else Written("names", ""), table
         return bool(found)
 
-    end = time.monotonic() + LONGEST
-    for look, pair in STAGES:
+    end = time.monotonic() + (LONGEST if longest is None else longest)
+    for look, pair in stages:
         if pair >= pairs:
             continue
         if not pages:

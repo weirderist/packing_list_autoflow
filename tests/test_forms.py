@@ -1,0 +1,162 @@
+"""Printed forms that are filled in by hand. The forms are drawn here, all values are made up."""
+from __future__ import annotations
+
+from collections import Counter
+
+import cv2
+import numpy as np
+import pytest
+
+from packflow import correct
+from packflow.checks import check
+from packflow.reader import forms, lines
+from packflow.reader.prepare import PITCH, straighten
+from packflow.sheet import PRINTED
+
+PEN = (140, 60, 40)
+WIDE = [60, 230, 380, 560, 780, 960, 1140]
+A = [("36/1,2", "37", "02", "74", "8.200", "9.200"), ("38/3-6", "35", "04", "140", "8.000", "9.000"), ("7", "23", "01", "23", "5.300", "6.300"),
+     ("40/8-15", "35", "08", "280", "8.200", "9.200"), ("16", "11", "01", "11", "2.600", "3.300"), ("42/17-18", "30", "02", "60", "7.600", "8.600")]
+# one column for each size: carton, 36, 38, 40, 42, cartons, total, net, gross
+B = [("1-3", "28", "", "", "", "3", "84", "9.300", "10.300"), ("4-7", "", "27", "", "", "4", "108", "9.300", "10.300"), ("8", "", "17", "", "", "1", "17", "5.900", "6.900"),
+     ("9-15", "", "", "26", "", "7", "182", "9.100", "10.100"), ("16", "", "", "", "19", "1", "19", "6.700", "7.700")]
+
+
+def drawn(rows=A, edges=WIDE, sideways=0) -> np.ndarray:
+    """A printed table on white paper, 1200 x 1600, rows 60 apart, written in with a pen."""
+    img = np.full((1600, 1200, 3), 236, np.uint8)
+    for k in range(20):
+        cv2.line(img, (edges[0], 240 + 60 * k), (edges[-1], 240 + 60 * k), (70, 70, 70), 2)
+    for x in edges:
+        cv2.line(img, (x, 240), (x, 240 + 60 * 19), (70, 70, 70), 2)
+    for r, row in enumerate(rows):
+        for x, text in zip(edges, row):
+            cv2.putText(img, text, (x + 22, 240 + 60 * (r + 2) - 14), cv2.FONT_HERSHEY_SIMPLEX, 0.95, PEN, 3, cv2.LINE_AA)
+    return np.ascontiguousarray(np.rot90(img, sideways))
+
+
+def test_a_notebook_page_is_no_form():
+    from tests.test_reader_prepare import page
+    assert not forms.is_form(straighten(page())) and forms.is_form(straighten(drawn()))
+
+
+def test_what_is_written_is_found_in_its_box():
+    page = straighten(drawn())
+    edges = forms.uprights(page)
+    assert len(edges) == len(WIDE)
+    found = forms.boxes(page, edges, lines.clean_ink(page))
+    first = min(r for r, _ in found)
+    assert {(r - first, c) for r, c in found} == {(r, c) for r in range(len(A)) for c in range(6)}
+    for place, crop in found.values():
+        assert crop.shape[0] < 0.95 * PITCH                              # nothing of the printed lines, nothing of the row above or below
+
+
+def seen(rows) -> dict:
+    return {(r + 5, c): [text] * 4 for r, row in enumerate(rows) for c, text in enumerate(row) if text}
+
+
+def test_the_numbers_show_which_column_is_which():
+    t = forms.understand(seen(A), 6)
+    assert (t.cartons, t.pieces, t.count, t.total, t.net, t.gross, t.sizes) == (0, 1, 2, 3, 4, 5, {}) and list(t.last.values()) == [2, 6, 7, 15, 16, 18]
+    turned = [tuple(row[k] for k in (5, 4, 2, 1, 3, 0)) for row in A]                                 # another form: gross first, the carton numbers last
+    t = forms.understand(seen(turned), 6)
+    assert (t.gross, t.net, t.count, t.pieces, t.total, t.cartons) == (0, 1, 2, 3, 4, 5)
+
+
+def test_one_column_for_each_size():
+    texts = seen(B)
+    texts.update({(3, c + 1): [size] * 4 for c, size in enumerate(("36", "38", "40", "42"))})
+    t = forms.understand(texts, 9)
+    assert t.pieces == -1 and t.sizes == {1: "36", 2: "38", 3: "40", 4: "42"} and (t.cartons, t.count, t.total, t.net, t.gross) == (0, 5, 6, 7, 8)
+
+
+def test_numbers_that_prove_nothing_are_no_form():
+    wrong = [(*row[:3], str(int(row[3]) + 1), *row[4:]) for row in A]
+    assert forms.understand(seen(wrong), 6) is None and forms.understand(seen(A[:2]), 6) is None
+
+
+def test_a_printed_size_that_was_misread_is_put_right_by_the_others():
+    """54 was read as 50, and two lines got the wrong size."""
+    right = {c: Counter({str(36 + 2 * c): 4}) for c in range(11)}
+    right[9] = Counter({"50": 3, "54": 1})
+    assert forms._in_steps(right) == {c: str(36 + 2 * c) for c in range(11)}
+    assert set(forms._in_steps({0: Counter({"36": 4}), 1: Counter({"91": 4}), 2: Counter({"17": 4})}).values()) == {""}      # nothing is sure: a person says it
+
+
+@pytest.mark.parametrize("name, entry", [("ORDER NO-", "order"), ("K ORDER NO", "order"), ("CALL ORDER NO:", ""), ("ORDER QTY", ""), ("ARTELE NO", "article"), ("CARTOON", ""),
+                                         ("STYLE NO-", "style"), ("COLOUR", "colour"), ("MODE-", "ship"), ("TOTAL QTY", "")])
+def test_printed_names(name, entry):
+    assert forms._name_in(name) == entry
+
+
+def cell(text: str, bracket: bool = False, behind: str = "") -> np.ndarray:
+    img = np.full((90, 330), 255, np.uint8)
+    cv2.putText(img, text, (10, 74), cv2.FONT_HERSHEY_SIMPLEX, 1.1, 0, 3, cv2.LINE_AA)
+    if bracket:
+        x = 24 + cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 1.1, 3)[0][0]
+        cv2.line(img, (x + 5, 6), (x, 78), 0, 3, cv2.LINE_AA)
+        cv2.putText(img, behind, (x + 24, 74), cv2.FONT_HERSHEY_SIMPLEX, 1.1, 0, 3, cv2.LINE_AA)
+    return img
+
+
+def test_the_sum_behind_a_bracket_is_left_out():
+    alone = forms.before_bracket(cell("23", True, "163"))
+    assert alone is not None and alone.shape[1] < 90
+    for text in ("23", "297", "11", "1471"):
+        assert forms.before_bracket(cell(text)) is None
+
+
+@pytest.fixture
+def read(monkeypatch):
+    """read_form() with readers that see what a table of texts says: the crop of a box holds its number."""
+    def go(rows, change=lambda r, c, text, reader: text, total="588", head=()):
+        texts = [(r + 5, c, text) for r, row in enumerate(rows) for c, text in enumerate(row) if text] + [(5 + len(rows) + 2, 3 if len(rows[0]) == 6 else 6, total)]
+
+        class Reader:
+            def __init__(self, number):
+                self.number = number
+
+            def look(self, crop, kind="carton"):
+                k = int(crop.min())
+                r, c, text = texts[k] if k < len(texts) else (-1, k, head[k - len(texts)][1])
+                return forms._printed(change(r, c, text, self.number).upper().replace("X", "x"))
+
+        crop = lambda k: np.full((40, 40), k, np.uint8)
+        monkeypatch.setattr(forms, "boxes", lambda *a: {(r, c): ((0, 0, 40, 40), crop(k)) for k, (r, c, _) in enumerate(texts)})
+        monkeypatch.setattr(forms, "_heading", lambda *a: [(name, crop(len(texts) + k)) for k, (name, _) in enumerate(head)])
+        page = straighten(drawn())
+        monkeypatch.setattr(forms, "uprights", lambda p: [np.full(p.image.shape[0], 40 * k, np.float32) for k in range(len(rows[0]) + 1)])
+        return forms.read_form(page, [Reader(k) for k in range(4)])
+    return go
+
+
+HEAD = [("STYLE NO", "T10S54-ABC-ROSE-551"), ("ORDER NO", "990000001"), ("COLOUR", "BLUE"), ("SHIP", "SEA"), ("BOX", "CRT-40x30x40-"), ("BOX", "CRT-40x30x20-")]
+
+
+def test_a_form_becomes_a_sheet_and_a_person_compares_every_line(read):
+    sheet, places = read(A, head=HEAD)
+    assert [(r.first, r.last, r.size, r.cartons, r.pieces, r.total, r.gross, r.net) for r in sheet.rows] == [
+        (1, 2, "36", 2, 37, 74, 9200, 8200), (3, 6, "38", 4, 35, 140, 9000, 8000), (7, 7, "38", 1, 23, 23, 6300, 5300), (8, 15, "40", 8, 35, 280, 9200, 8200),
+        (16, 16, "40", 1, 11, 11, 3300, 2600), (17, 18, "42", 2, 30, 60, 8600, 7600)]
+    assert (sheet.order, sheet.ship, sheet.box, sheet.total) == ("990000001", "SEA", "40x30x40, 40x30x20", 588) and len(places) == 6
+    assert sheet.doubts == [PRINTED] and [p.text for p in check(sheet)] == ["This is a printed form. Compare every line with the photo"]
+    record = {"sheet": {**sheet.__dict__, "rows": [r.__dict__ for r in sheet.rows]}, "confirmed": []}
+    assert all(row["unclear"] and not row["seen"] for row in correct.as_form(record)["rows"])
+
+
+def test_a_form_with_a_column_for_each_size(read):
+    rows = [("", "36", "38", "40", "42", "", "", "", ""), *B]
+    sheet, _ = read(rows, total="410", head=HEAD[:4])
+    assert [(r.first, r.last, r.size, r.pieces) for r in sheet.rows] == [(1, 3, "36", 28), (4, 7, "38", 27), (8, 8, "38", 17), (9, 15, "40", 26), (16, 16, "42", 19)]
+    assert sheet.total == 410 and sheet.doubts == [PRINTED]
+
+
+def test_a_carton_number_that_no_reader_saw_so_is_a_doubt(read):
+    """The numbers of cartons say which cartons they are. When the paper says something else there, a person has to look."""
+    sheet, _ = read(A, change=lambda r, c, text, reader: "40/8-19" if text == "40/8-15" else text, head=HEAD)
+    assert [r.doubts for r in sheet.rows] == [[], [], [], ["carton numbers"], [], []]
+
+
+def test_readers_that_disagree_leave_a_doubt(read):
+    sheet, _ = read(A, change=lambda r, c, text, reader: "8.500" if text == "8.000" and reader % 2 else "9.500" if text == "9.000" and reader % 2 else text, head=HEAD)
+    assert {"net weight", "gross weight"} <= {*sheet.rows[1].doubts} and not sheet.rows[0].doubts

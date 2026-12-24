@@ -47,6 +47,7 @@ def read_photo(path: str | Path, development: bool = False, orders: dict[str, li
     """Reads one photo. `development` lets a single recogniser through; the program itself never sets it. `orders`: the ERP's orders and their styles."""
     models = load_models()
     from .blank import straighten_blank
+    from .forms import is_form, read_form, upside_down
     from .prepare import PhotoError, judge, load, straighten    # OpenCV is loaded with the first photo, not with the program
 
     try:
@@ -63,6 +64,10 @@ def read_photo(path: str | Path, development: bool = False, orders: dict[str, li
         except PhotoError as e:
             return Reading(retake=str(e))
     del photo
+    if page.lined and is_form(page):
+        for side in (page, upside_down(page)):
+            if read := read_form(side, models, development, orders):
+                return Reading(read[0], None, _keep(side.image, path), read[1])
     if reason := judge(page):
         return Reading(retake=reason, page=_keep(page.image, path))
     kept = _keep(page.image if page.shown is None else page.shown, path)

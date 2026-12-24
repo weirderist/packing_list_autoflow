@@ -33,6 +33,7 @@ class Sheet:
 
 
 BLANK = "paper without lines"       # a doubt about every line of the sheet, see reader/blank.py
+PRINTED = "printed form"             # the same, see reader/forms.py
 
 
 @dataclass(frozen=True)

@@ -436,7 +436,7 @@ def is_heading(text: str) -> bool:
 
 LABELS = {"style": ("STYLENO", "STYLE", "STYLENAME", "STYLENUMBER"), "order": ("ORDERNO", "ORDER", "ORDNO", "ORD", "ORDERNUMBER"),
           "article": ("ARTICLENO", "ARTICLE", "ARTNO", "ARNO", "ART", "ANO", "ARTICLENUMBER"),
-          "colour": ("COLOUR", "COLOR", "COL", "CLR", "COLOURNAME", "COLORNAME"), "ship": ("SHIPMODE", "SHIPMENT", "SHIPPEDBY", "SHIP", "SHIPMENTMODE", "SHIPMENTBY"),
+          "colour": ("COLOUR", "COLOR", "COL", "CLR", "COLOURNAME", "COLORNAME"), "ship": ("SHIPMODE", "SHIPMENT", "SHIPPEDBY", "SHIP", "SHIPMENTMODE", "SHIPMENTBY", "MODE", "MODEOFSHIPMENT"),
           "box": ("BOXSIZE", "CARTONSIZE", "CTNSIZE", "BOX", "BOXES", "BOXNO")}
 # Lines at the top that say nothing about the packing. "PAGE 2" is not one of them: a list on two pages must stop.
 HARMLESS = re.compile(r"\W*(?:DATE|DT|BUYER|SUPPLIER|PACKING ?LIST)\b")

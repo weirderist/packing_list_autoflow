@@ -177,6 +177,20 @@ def test_the_digits_show_how_a_total_climbs():
     assert _slope(digits(12)[:2], [-9.0]) == -9.0 and _slope(digits(12)[:2], []) == 0.0       # two digits show nothing
 
 
+def test_a_total_with_scraps_beside_it_is_no_carton_line():
+    """"TOTAL = 558" with the shadow of the page behind it: strokes from edge to edge made it carton 31, and the total was missing."""
+    img = page()
+    y = 414 + 70 * len(ROWS)
+    img[y - 60:y + 90, 100:1190] = 225                                  # without the total that page() writes
+    cv2.line(img, (0, 350 + 70 * len(ROWS)), (1199, 350 + 70 * len(ROWS)), RULE, 2)
+    cv2.line(img, (0, 350 + 70 * (len(ROWS) + 1)), (1199, 350 + 70 * (len(ROWS) + 1)), RULE, 2)
+    cv2.putText(img, "TOTAL = 300", (430, y), cv2.FONT_HERSHEY_SIMPLEX, 1.35, PEN, 4, cv2.LINE_AA)
+    for x in (120, 200, 290, 800, 900, 980, 1060, 1120):
+        cv2.line(img, (x, y - 14), (x + 9, y - 22), PEN, 4)
+    found = [line for line in find_lines(straighten(img)) if line.kind in ("carton", "total")]
+    assert [line.kind for line in found] == ["carton"] * len(ROWS) + ["total"]
+
+
 def test_a_line_written_again_below_the_total_is_found_whole():
     img = page()
     y = 414 + 70 * (len(ROWS) + 2)

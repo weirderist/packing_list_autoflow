@@ -304,8 +304,16 @@ def find_all(page: Page, look: Look = LOOKS[0], shared: dict | None = None) -> l
     if not cartons:
         return _header(ink, labels, stats, good, page.image.shape[0], look.grow)
 
+    # "TOTAL = 558" below the table, with scraps of the other page or of a shadow beside it, spans the page too. But its writing does not.
+    wide = {k: _written(texts[k], stats) for k in range(len(full)) if full[k]}
+    usual = float(np.median([wide[k] for k in cartons if k in wide]))
+    short = lambda k: full[k] and wide[k] < 0.6 * usual
+    while len(cartons) > 1 and short(cartons[-1]):
+        cartons = cartons[:-1]
+        while len(cartons) > 1 and not full[cartons[-1]]:
+            cartons = cartons[:-1]
     first, last = cartons[0], cartons[-1]
-    later = [k for k in range(last + 1, len(full)) if full[k]]          # lines written again under CORRECTIONS
+    later = [k for k in range(last + 1, len(full)) if full[k] and not short(k)]          # lines written again under CORRECTIONS
     out = _header(ink, labels, stats, good & (row < first), int(upper[first]), look.grow)
     below: list[Line] = []
     ticks = _ticks({k: texts[k] for k in cartons + later}, stats, page.margin_x)
@@ -401,6 +409,18 @@ def _longest_run(full: list[bool], empty: list[bool]) -> list[int]:
                 runs.append([])
             runs[-1].append(k)
     return max(runs, key=len)
+
+
+def _written(ids: list[int], stats: np.ndarray) -> float:
+    """How wide the writing of a line is: the longest run of strokes without a gap that is wider than any between two columns."""
+    best, start, end = 0.0, None, 0.0
+    for i in sorted((i for i in ids if stats[i, 3] > 0.25 * PITCH), key=lambda i: stats[i, 0]):
+        a, b = float(stats[i, 0]), float(stats[i, 0] + stats[i, 2])
+        if start is None or a - end > 2.5 * PITCH:
+            start = a
+        end = max(end, b) if a - end <= 2.5 * PITCH else b
+        best = max(best, end - start)
+    return best
 
 
 def _nearly_empty(ids: list[int], stats: np.ndarray) -> bool:
