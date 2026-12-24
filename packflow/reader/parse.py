@@ -55,6 +55,7 @@ class Ink:
     bare: bool = False                                              # no line total is written
     cost: float = 0.0                                               # how far the values are from what the ink says
     mended: set[str] = field(default_factory=set)                   # fields where the rules won over the most probable text
+    said: set[tuple] = field(default_factory=set)                   # (field, value): what that text said there
     unknown: list[str] = field(default_factory=list)                # what this reading does not know: another one may
     asks: list[str] = field(default_factory=list)                   # what the paper itself leaves open: no reading can know it
     steady: float = math.inf                                        # `twin` in the middle one of several looks, not in the clearest

@@ -313,6 +313,18 @@ def test_a_repair_that_both_readers_make_is_a_slip_of_the_writer():
     assert wrong().sheet.total == TOTAL and "page total" not in join([wrong(), right]).doubts and "page total" in join([wrong(), wrong()]).doubts
 
 
+
+def test_one_lucky_look_does_not_hide_a_slip_of_the_writer():
+    """The paper says 9.700. Each reader has one look that sees it and one that takes it for the 9.400 that would fit: it is still written there."""
+    text = ROWS[0].replace("9.400", "9.700")
+    slip = lambda digit="7", less="4": read([ROWS[0].replace("9.400", f"9.{digit}00"), *ROWS[1:]], other={0: {at(text, "9.700", 2): {less: 0.25}}})
+    lucky = read()
+    assert slip().sheet.rows[0].gross == slip("8").sheet.rows[0].gross == 9400
+    assert join([slip(), slip(), lucky, lucky]).rows[0].doubts == ["gross weight"]
+    assert join([slip(), lucky, lucky, lucky]).rows[0].doubts == []                             # only one of the two readers saw it
+    assert join([slip(), slip("8"), lucky, lucky]).rows[0].doubts == []                         # two misreadings that differ
+
+
 WEIGHTS = [(30, 8400), (10, 2800), (29, 8600), (15, 4400), (28, 8800), (27, 9000)]
 
 

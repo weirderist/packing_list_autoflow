@@ -231,6 +231,20 @@ def _clearest(seen: dict[tuple, list], value: tuple) -> tuple[Ink, dict[str, flo
     return Ink(margins, twin, one, any(i.bare for i in inks), min(i.cost for i in inks), set.intersection(*(i.mended for i in inks)), steady=steady), sure
 
 
+OFTEN = 0.5                     # share of the looks of each reader. Costs 3 of 455 clear lines on 40 real sheets, and 1 of 90 made-up sheets that were right
+
+
+def _written(seen: dict[tuple, list], value: tuple) -> set[tuple]:
+    """What the ink said in many looks of one reader where the rules of the page want another value: (field, what stands there). When the other reader
+    saw the very same there, it stands on the paper: a slip of the writer (gross 3.9 with net 7.9). One look of many that reads what fits proves
+    nothing: that is how all 5 wrong sheets among 4,648 made-up ones came through."""
+    said = Counter(pair for ink, _ in seen[value] for pair in ink.said)
+    for other, looks in seen.items():
+        if not any(ink.margins for ink, _ in looks):                    # breaks a rule of the page
+            said.update({(f, v): len(looks) for f, v, w in zip(FIELDS[2:], other[2:], value[2:]) if v and v != w})
+    return {pair for pair, n in said.items() if n >= OFTEN * sum(map(len, seen.values()))}
+
+
 def _elsewhere(one: dict[tuple, list], two: dict[tuple, list], value: tuple) -> set[str]:
     """The fields in which some look of either reader, one that fits the rules of the page, shows something else than the values of the line."""
     return {f for seen in (one, two) for other, looks in seen.items() if any(ink.margins for ink, _ in looks) for f, a, b in zip(FIELDS, other, value) if a != b}
@@ -252,6 +266,8 @@ def _rows(first: Sequence[Parsed], second: Sequence[Parsed], limit: float, limit
             continue
         row = Row(*both[0], sorted(asks))
         rows.append(row)
+        for f in {f for f, _ in _written(one, both[0]) & _written(two, both[0])}:
+            _doubt(row.doubts, NAMES[f])
         (ink, sure), (ink2, sure2) = _clearest(one, both[0]), _clearest(two, both[0])
         if ink.margins and ink2.margins:
             agreed[k] = ink, ink2

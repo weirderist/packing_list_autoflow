@@ -800,7 +800,7 @@ def decode_page(lines: Sequence[Written], tables: Sequence[np.ndarray], limits: 
             _doubt(sheet.doubts, NAMES["cartons"])
     odd, strange, box = uneven(page.rows), against_the_others(page.rows), against_its_box(page.rows)
     read = dict(zip(plain.sources, plain.sheet.rows))
-    out.ink = [Ink(margins, *_twins(tables[i], row, min(margins["gross"], margins["net"])), k in page.bare, cost, _mended(row, cost, read.get(i), lines[i]))
+    out.ink = [Ink(margins, *_twins(tables[i], row, min(margins["gross"], margins["net"])), k in page.bare, cost, *_mended(row, cost, read.get(i), lines[i]))
                for k, (row, margins, i, cost) in enumerate(zip(page.rows, page.margins, table.at, page.costs))]
     for i, (row, margins) in enumerate(zip(page.rows, page.margins)):
         if _one_doubt(out.ink[i], min(limits.weight + strange[i] ** 2 / 2 + box[i], TWIN)):
@@ -817,15 +817,18 @@ def decode_page(lines: Sequence[Written], tables: Sequence[np.ndarray], limits: 
 MENDED = 0.3                    # a line that costs more was changed to fit
 
 
-def _mended(row: Row, cost: float, old: Row | None, line: Written) -> set[str]:
-    """The fields of a row where the page's rules won over the most probable text. When that happens to both readers, the paper itself is probably
+def _mended(row: Row, cost: float, old: Row | None, line: Written) -> tuple[set[str], set[tuple]]:
+    """The fields of a row where the page's rules won over the most probable text, and what that text said there. When that happens to both readers, the paper itself is probably
     wrong there (12 of 81 real sheets have a slip in a weight), and join() asks. Not for the carton numbers: the count and the lines around it leave
     only one value, whatever is written."""
     if cost <= MENDED:
-        return set()
+        return set(), set()
     if old is None or LINE in old.doubts:                               # a sign too many before the carton number is no repair of the rest
         old = parse_line(re.sub(r"^\W*\w[ .\-]*", "", line.text), row.size)[0]
-    return {f for f in FIELDS[2:] if LINE in old.doubts or getattr(old, f) != getattr(row, f)}
+    if LINE in old.doubts:
+        return {*FIELDS[2:]}, set()
+    said = {(f, getattr(old, f)) for f in FIELDS[2:] if getattr(old, f) != getattr(row, f)}
+    return {f for f, _ in said}, {(f, v) for f, v in said if v}
 
 
 def _size_changed(rows: list[Row], table: Table, meanings: dict, ink: list[Ink]) -> None:
@@ -869,7 +872,7 @@ def _line_by_line(out: Parsed, table: Table, meanings: dict, limits: Limits, tab
                 one.values = (*one.values[:2], above[0], *one.values[3:])
                 one.margins["size"] = min(one.margins["size"], above[1])
             row, known = Row(*one.values), {f: sureness(m) for f, m in one.margins.items()}
-            ink.append(Ink(one.margins, *_twins(tables[i], row, min(one.margins["gross"], one.margins["net"])), one.bare, one.cost, _mended(row, one.cost, plain[i][0] if i in plain else None, lines[i]),
+            ink.append(Ink(one.margins, *_twins(tables[i], row, min(one.margins["gross"], one.margins["net"])), one.bare, one.cost, *_mended(row, one.cost, plain[i][0] if i in plain else None, lines[i]),
                            [] if row.size else [NAMES["size"]]))
             for f, margin in one.margins.items():
                 if margin < _need(f, limits, one.bare) or f == "size" and not row.size:

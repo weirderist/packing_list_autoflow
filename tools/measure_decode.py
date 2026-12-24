@@ -492,9 +492,8 @@ def _evidence(sheet: Sheet, readings: list, truth: Sheet, all_lines: bool) -> li
                 if len(p.ink) != len(sheet.rows) or p.ink[i].unknown:
                     continue
                 k = p.ink[i]
-                one = (typed(p.sheet)[i], tuple(round(v, 1) for v in k.margins.values()), round(k.twin, 1), round(k.one, 1), round(k.cost, 1), tuple(sorted(k.mended)), k.bare)
-                if one not in looks:
-                    looks.append(one)
+                one = (typed(p.sheet)[i], tuple(round(v, 1) for v in k.margins.values()), round(k.twin, 1), round(k.one, 1), round(k.cost, 1), tuple(sorted(k.mended)), k.bare, tuple(sorted(k.said)))
+                looks.append(one)
             saw.append(looks)
         out.append((right, line, saw))
     return out
