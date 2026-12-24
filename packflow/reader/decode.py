@@ -12,7 +12,7 @@ from __future__ import annotations
 import itertools
 import math
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 
@@ -612,7 +612,6 @@ def alone(lines: Sequence[tuple[list[Choice], float]]) -> list[Alone]:
 # --- the header's numbers
 
 NUMBER = re.compile(r"\d{4}")
-_known_label = lru_cache(4096)(_label)
 
 
 def _digits(prob: np.ndarray, name: str, several: bool = False) -> tuple[dict[str, float], float]:
@@ -623,7 +622,7 @@ def _digits(prob: np.ndarray, name: str, several: bool = False) -> tuple[dict[st
     for whole_text, cost in found.items():
         for text in [whole_text[a:b] for a, b in parts(whole_text)] if several else [whole_text]:
             cut = NUMBER.search(text)                                   # the label stands before the number, and is the same for most texts
-            label, at = _known_label(text[:cut.start() + 1] if cut else text)
+            label, at = _label(text[:cut.start() + 1] if cut else text)
             value = re.sub(r"[ .,:\-/()]", "", text[at:])
             if label == name and value.isdigit() and len(value) == length:
                 _add(values, value, cost)
@@ -766,21 +765,26 @@ def above_the_table(lines: Sequence[Written], tables: Sequence[np.ndarray]) -> l
     return []
 
 
+def _quick(lines: Sequence[Written], but: Collection[int] = ()) -> list[Written]:
+    """Without how sure each sign is, except for the lines `but`. For carton lines that takes long to work out (recognise.Later), and it only says something
+    about a line that has no meaning."""
+    return [replace(line, confidence=()) if line.kind in ("carton", "correction") and i not in but else line for i, line in enumerate(lines)]
+
+
 def decode_page(lines: Sequence[Written], tables: Sequence[np.ndarray], limits: Limits = LIMITS, known: dict | None = None) -> Parsed:
     """`lines` as parse() takes them, `tables` the same recogniser's probabilities for each line. The result goes to join() like parse()'s.
     `known`: an empty dict, given again with every look at the same page, saves working out what has not changed."""
     lines, raw = settle(lines), tables
     tables = [without(prob, line.kind) for line, prob in together(lines, tables)]
-    # How sure each sign of a carton line is takes long to work out, and says nothing when the page fits as a whole: only then is it left out.
-    plain = parse([replace(line, confidence=()) if line.kind in ("carton", "correction") else line for line in lines])
+    plain = parse(_quick(lines))
     out = _header(plain, lines, tables, limits, known, raw)
     meanings = _meanings(lines, tables, known, raw)
     out.totals = _totals(lines, tables)[0] or {}
     found = explain(lines, tables, limits, meanings)
     if found is None:
-        plain = parse(lines)
-        out.sheet.rows, out.sheet.total, out.sources, out.sure = plain.sheet.rows, plain.sheet.total, plain.sources, plain.sure
         table = _table(lines, meanings, limits)
+        plain = plain if table else parse(lines)
+        out.sheet.rows, out.sheet.total, out.sources, out.sure = plain.sheet.rows, plain.sheet.total, plain.sources, plain.sure
         return _line_by_line(out, table, meanings, limits, tables, lines, known, raw) if table else _refused(out)
     page, table = found
     sheet = out.sheet
@@ -846,11 +850,15 @@ def _line_by_line(out: Parsed, table: Table, meanings: dict, limits: Limits, tab
                   raw: Sequence[np.ndarray] = ()) -> Parsed:
     """The page does not fit as a whole, so a person has to look at it. What is certain on its own needs no second look."""
     at = table.at
+    each = list(zip(at, alone([meanings[i] for i in at])))
+    if unread := {i for i, one in each if one.values is None or one.cost > limits.line}:
+        again = parse(_quick(lines, unread))
+        out.sources, out.sheet.rows, out.sure = again.sources, again.sheet.rows, again.sure
     plain = dict(zip(out.sources, zip(out.sheet.rows, out.sure)))
     rows, sure, literal, ink = [], [], [], []
     above: tuple[str, float] = ("", 0.0)                                # the size that a ditto mark here stands for, and how clear it is
-    for i, one in zip(at, alone([meanings[i] for i in at])):
-        if one.values is None or one.cost > limits.line:
+    for i, one in each:
+        if i in unread:
             row, known = plain.get(i, (Row(0, 0, "", 0, 0, 0, 0, 0, [LINE]), {}))
             literal.append(len(rows))
             ink.append(Ink({}, unknown=[*row.doubts]))

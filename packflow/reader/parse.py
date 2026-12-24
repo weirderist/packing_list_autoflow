@@ -463,6 +463,7 @@ def distance(a: str, b: str) -> int:
     return row[-1]
 
 
+@lru_cache(4096)
 def _label(text: str) -> tuple[str, int]:
     """Which header field a line is, and where its value starts. ("", 0) when it has no label we know."""
     t = text.upper()
