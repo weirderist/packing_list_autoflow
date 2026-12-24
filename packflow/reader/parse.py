@@ -91,12 +91,18 @@ def _cartons(t: str, a: int, b: int) -> Iterator[tuple[int, int, bool, Span, Spa
     m = re.compile(r"[ X.,:\-]*").match(t, a, b)
     a = m.end()
     if m := re.compile(r"\d+").fullmatch(t, a, b):
-        if b - a <= 4:
+        if b - a <= 4 and not (b - a == 4 and t[a:a + 2] == t[a + 2:b] and t[a] != "0"):       # 1313 is 13-13
             yield int(m[0]), int(m[0]), True, (a, b), (a, b)
         for k in range(a + 1, b):
             yield int(t[a:k]), int(t[k:b]), False, (a, k), (k, b)
     elif m := re.compile(r"(\d+)([ \-~,.:=]+)(\d+)").fullmatch(t, a, b):
         yield int(m[1]), int(m[3]), bool(re.search(r"[\-~,]", m[2])), m.span(1), m.span(3)
+
+
+def in_order(first: int, last: int, sa: Span, sb: Span) -> bool:
+    """Whether two numbers can be the first and the last carton. Some makers write a single carton twice, 13-13. Without anything between them two
+    equal digits are one number: 11 is not 1-1."""
+    return sa == sb or last > first or last == first and (sb[0] > sa[1] or first >= 10)
 
 
 def _size(t: str, a: int, b: int, above: str) -> tuple[str, bool] | None:
@@ -130,7 +136,7 @@ def _before(t: str, end: int, above: str, one: int | None) -> Iterator[tuple[dic
             if size is None:
                 continue
             for first, last, plain, sa, sb in _cartons(t, 0, p):
-                if first < 1 or (sa != sb and last <= first):
+                if first < 1 or not in_order(first, last, sa, sb):
                     continue
                 spans = {"first": sa, "last": sb, "size": (p, i), "cartons": (i, b)}
                 yield (dict(first=first, last=last, size=size[0], cartons=count),
@@ -435,6 +441,7 @@ LABELS = {"style": ("STYLENO", "STYLE", "STYLENAME", "STYLENUMBER"), "order": ("
 # Lines at the top that say nothing about the packing. "PAGE 2" is not one of them: a list on two pages must stop.
 HARMLESS = re.compile(r"\W*(?:DATE|DT|BUYER|SUPPLIER|PACKING ?LIST)\b")
 STYLE_LIKE = re.compile(r"(?:[A-Z]{1,2}[ .\-]+)?[A-Z]\d\d[A-Z]\d\d[ .\-]+[A-Z][A-Z .\-]*[ .\-]\d{2,4}[A-Z]?")         # no colour looks like this
+BOX_COUNT = re.compile(r"(\d\d ?[X×*] ?\d\d ?[X×*] ?\d\d) ?[=\-:.] ?\d{1,3}(?!\d| ?[X×*])")       # 40x30x40 = 12: so many cartons of that size
 BOX_WORDS = re.compile(r"\b(?:FULL|BIG|LARGE|SMALL|HALF|AND|CTN|CARTON)\b")
 DATE = re.compile(r"\D{0,8}(?:0?[1-9]|[12]\d|3[01])[-./ ]{1,3}(?:0?[1-9]|1[0-2])[-./ ]{1,3}(?:20)?\d\d\W*")
 MODES = {"SEA": "SEA", "BYSEA": "SEA", "AIR": "AIR", "BYAIR": "AIR"}
@@ -507,7 +514,9 @@ def entries(line: Written) -> list[Written]:
 
 
 def _boxes_in(value: str) -> list[tuple[int, int, int]] | None:
-    return box_sizes(BOX_WORDS.sub(" ", value).replace("O", "0").replace("I", "1"))
+    value = BOX_WORDS.sub(" ", value).replace("O", "0").replace("I", "1")
+    value = re.sub(r"(?<!\d)([1-9]\d)([1-9]\d) ?(?=[X×*] ?\d\d(?!\d| ?[X×*]))", r"\1X\2", value)              # 4030x40: no side of a carton has four digits
+    return box_sizes(BOX_COUNT.sub(r"\1 ", value))
 
 
 def _header(lines: list[tuple[int, Written]], sheet: Sheet, head: dict[str, float]) -> None:

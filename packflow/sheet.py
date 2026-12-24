@@ -32,6 +32,9 @@ class Sheet:
     box: str = ""         # "40x30x40, 40x30x20": the full carton and the small one, or "" when the page does not say
 
 
+BLANK = "paper without lines"       # a doubt about every line of the sheet, see reader/blank.py
+
+
 @dataclass(frozen=True)
 class Problem:
     code: str

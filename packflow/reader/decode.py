@@ -22,7 +22,7 @@ from ..checks import CONFIRM, PAIRS, size_numbers, check
 from ..older import together
 from ..sheet import Row, Sheet
 from .parse import (CORRECTIONS, FIELDS, HEAD, HEADER, LINE, Ink, NAMES, TOTAL, WEIGHS, Parsed, Written, _before, _cartons, _corrects, _counted, _doubt, _label, _mode, _plain, _size, _weights,
-                    entries, parse, parse_line, parts, settle, spare)
+                    entries, in_order, parse, parse_line, parts, settle, spare)
 from .recognise import ALPHABET
 
 
@@ -207,7 +207,7 @@ def _together(page: tuple | None, line: tuple) -> tuple | None:
 @lru_cache(4096)
 def _numbers(text: str) -> tuple:
     t = _plain(text.replace("-", " ")).rstrip()             # a gap is a dash here, and "1 TO 4" would be 1-T0-4
-    return tuple({(a, b) for a, b, _, one, two in _cartons(t, 0, len(t)) if a >= 1 and (one == two or b > a)}) if t[-1:].isdigit() else ()      # 11 is not "1 to 1"
+    return tuple({(a, b) for a, b, _, one, two in _cartons(t, 0, len(t)) if a >= 1 and in_order(a, b, one, two)}) if t[-1:].isdigit() else ()
 
 
 @lru_cache(4096)
@@ -748,6 +748,22 @@ def _meanings(lines: Sequence[Written], tables: Sequence[np.ndarray], known: dic
         order = price[True] < price[False]
         found = {i: ([c for c in ways if c.size_first == order], full) for i, (ways, full) in found.items()}
     return found
+
+
+def above_the_table(lines: Sequence[Written], tables: Sequence[np.ndarray]) -> list[int]:
+    """The lines before carton 1 that mean nothing as a carton line: the names of the columns, in a hand or a layout that is_columns() cannot read."""
+    lines = settle(lines)
+    out: list[int] = []
+    for i, line in enumerate(lines):
+        if line.kind != "carton":
+            continue
+        best = _best(choices(without(tables[i], line.kind)))
+        if best and best.cost <= LIMITS.line:
+            return out if best.values[0] == 1 else []
+        out.append(i)
+        if len(out) > 3:
+            return []
+    return []
 
 
 def decode_page(lines: Sequence[Written], tables: Sequence[np.ndarray], limits: Limits = LIMITS, known: dict | None = None) -> Parsed:

@@ -32,6 +32,7 @@ class Page:
     photo_pitch: float      # distance between ruled lines in the photo as it came
     brightness: float       # 0..255, of the paper in the photo
     at_edge: tuple[bool, bool]   # the page reaches the left / right edge of the photo
+    lined: bool = True      # False: see blank.py
 
 
 def load(path: str | Path) -> np.ndarray:

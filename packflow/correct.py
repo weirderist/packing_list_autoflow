@@ -5,11 +5,11 @@ from __future__ import annotations
 import re
 
 from . import checks
-from .sheet import Problem, Row, Sheet
+from .sheet import BLANK, Problem, Row, Sheet
 from .store import to_sheet
 
 TOP = ("order", "style", "article", "colour", "ship", "box")
-ABOUT_LINES = ("carton lines", "second reading", "corrections")         # doubts that concern every line
+ABOUT_LINES = ("carton lines", "second reading", "corrections", BLANK)  # doubts that concern every line
 ROWS = 300
 
 

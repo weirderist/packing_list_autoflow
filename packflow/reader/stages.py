@@ -11,9 +11,9 @@ import numpy as np
 
 from ..checks import check
 from ..sheet import Sheet
-from .decode import decode_page
+from .decode import above_the_table, decode_page
 from .join import Orders, join, row_sources
-from .parse import HEAD, HEADER, LINES, TOTAL, Parsed, Written, is_columns, is_heading
+from .parse import HEAD, HEADER, LINES, TOTAL, TWO_X, Parsed, Written, is_columns, is_heading
 from .recognise import Text
 
 STAGES = [(look, pair) for pair in (0, 1) for look in (0, 2, 1, 3, 4, 5, 6)]      # which of lines.LOOKS, and which two readers: the small ones first
@@ -60,10 +60,14 @@ def each_stage(kinds: Sequence[str], see: See, pairs: int = 1, development: bool
             continue
         if not pages:
             for i in (i for i, kind in enumerate(kinds) if kind != "header"):       # the last line of the heading may stand in the table's first row
-                if kinds[i] != "carton" or not any(is_heading(known_[i].text) for known_ in lines):
+                if kinds[i] != "carton" or not any(is_heading(known_[i].text) or TWO_X.search(known_[i].text.upper()) for known_ in lines):
                     break
                 kinds[i] = "header"
                 look_at(look, pair, [i])
+            above = [above_the_table(lines[k], tables[k]) for k in (0, 1)]
+            for i in above[0] if above[0] == above[1] else ():
+                kinds[i] = "names"
+                lines[0][i] = lines[1][i] = Written("names", "")
         pages += [decode_page(lines[k], tables[k], known=known[k]) for k in (0, 1)]
         sheet = join(pages, development=development, orders=orders)
         yield pair, sheet, list(pages)

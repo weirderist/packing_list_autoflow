@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import paths
-from ..sheet import Sheet
+from ..sheet import BLANK, Sheet
 
 
 class ReaderError(Exception):
@@ -46,6 +46,7 @@ def load_models() -> list:
 def read_photo(path: str | Path, development: bool = False, orders: dict[str, list[str]] | None = None) -> Reading:
     """Reads one photo. `development` lets a single recogniser through; the program itself never sets it. `orders`: the ERP's orders and their styles."""
     models = load_models()
+    from .blank import straighten_blank
     from .prepare import PhotoError, judge, load, straighten    # OpenCV is loaded with the first photo, not with the program
 
     try:
@@ -54,8 +55,13 @@ def read_photo(path: str | Path, development: bool = False, orders: dict[str, li
         return Reading(retake=str(e))
     try:
         page = straighten(photo)
-    except PhotoError as e:
-        return Reading(retake=judge(photo) or str(e))
+    except PhotoError as no_lines:
+        if (reason := judge(photo)) != str(no_lines):
+            return Reading(retake=reason)
+        try:
+            page = straighten_blank(photo)
+        except PhotoError as e:
+            return Reading(retake=str(e))
     del photo
     if reason := judge(page):
         return Reading(retake=reason, page=_keep(page.image, path))
@@ -88,6 +94,8 @@ def read_page(page, models: list, development: bool = False, orders: dict[str, l
             return {i: (two[0].look(crop, which[i]), two[-1].look(crop, which[i])) for i, crop in crops.items()}
 
     sheet, sources = in_stages([line.kind for line in lines], see, max(1, len(models) // 2), development, orders)
+    if not page.lined:
+        sheet.doubts.append(BLANK)
     return sheet, [tuple(int(n) for n in lines[i].box) for i in sources]
 
 

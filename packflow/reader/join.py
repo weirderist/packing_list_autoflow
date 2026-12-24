@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import math
 import statistics
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 
@@ -93,8 +94,10 @@ def _join_heading(out: Sheet, first: Sequence[Parsed], second: Sequence[Parsed],
             both = seen[0] & seen[1]
             if name == "order" and len(seen[0] | seen[1]) > 1:           # one clear look at another number is enough for a doubt
                 both = seen[0] | seen[1]
-            setattr(out, name, next(iter(both)) if len(both) == 1 else x)
             doubt = len(both) != 1 and (len(both) > 1 or x != y or HEAD[name] in a.sheet.doubts + b.sheet.doubts or bool(x) and min(sure(a, name), sure(b, name)) < limit)
+            seen_ = Counter(v for p in (*first, *second) if (v := getattr(p.sheet, name))) if doubt else {}
+            # What is not clear is filled in as most looks have it, for the person who compares it.
+            setattr(out, name, next(iter(both)) if len(both) == 1 else max(seen_, key=seen_.get) if seen_ else x)
         if doubt:
             _doubt(out.doubts, HEAD[name])
     if orders and HEAD["order"] in out.doubts:
@@ -266,7 +269,8 @@ def _rows(first: Sequence[Parsed], second: Sequence[Parsed], limit: float, limit
             if not _both(x.margins[f], y.margins[f], need) or f in x.mended & y.mended:
                 _doubt(row.doubts, NAMES[f])
     D._same_size_same_doubt(rows)
-    weak = [k for k, (x, y) in agreed.items() if "pieces" in others[k] or not all(_both(x.margins[f], y.margins[f], SUMS) for f in ("cartons", "pieces", "total"))]
+    # A weight that does not fit the other lines may just as well be right, and the pieces misread: 51 was read as 59 by both.
+    weak = [k for i, (k, (x, y)) in enumerate(agreed.items()) if "pieces" in others[k] or strange[i] > D.ODD or not all(_both(x.margins[f], y.margins[f], SUMS) for f in ("cartons", "pieces", "total"))]
     return rows, all(sum(pair[i].cost for pair in agreed.values()) <= limits.page for i in (0, 1)), weak
 
 

@@ -101,6 +101,22 @@ def test_one_look_that_saw_something_else(line, total, doubt):
     assert join(out).rows[0].doubts == ([doubt] if doubt else [])
 
 
+def test_pieces_that_do_not_fit_the_weight_are_marked_too():
+    """51 pieces were read as 59 by both readers. The weights were right, and only they were marked: a person would have found nothing wrong."""
+    pieces = [45, 47, 59, 49, 43, 41]                                           # the third line weighs as much as 51
+    weigh = lambda n: 51 if n == 59 else n
+    lines = [f"{k + 1}-38-1X{n}-{n}={weigh(n) * 0.2:.1f}00-{weigh(n) * 0.2 + 1:.1f}00" for k, n in enumerate(pieces)]
+    texts = [*TEXTS[:5], *(("carton", t) for t in lines), ("total", str(sum(pieces)))]
+    out = [parse([Written(kind, t, (0.99,) * len(t)) for kind, t in texts]) for _ in range(2)]
+    for page in out:
+        assert not any(r.doubts for r in page.sheet.rows), page.sheet.rows
+        page.ink = [Ink({f: 9.0 for f in FIELDS}, twin=12.0, one=12.0) for _ in lines]
+        page.totals = {sum(pieces): 0.0}
+    rows = join(out).rows
+    assert set(rows[2].doubts) == {"gross weight", "net weight", "pieces"}
+    assert not any(r.doubts for k, r in enumerate(rows) if k != 2)
+
+
 def test_the_box_size_needs_both_readings():
     line = lambda text: parse([Written(kind, t, (0.95,) * len(t)) for kind, t in [("header", text), *TEXTS]])
     assert join([line("BOX: 40x30x40, 40x30x20")] * 2).box == "40x30x40, 40x30x20" and not unclear(join([line("BOX: 40x30x40, 40x30x20")] * 2))
