@@ -140,6 +140,10 @@ def cell(text: str, bracket: bool = False, behind: str = "") -> np.ndarray:
 def test_the_sum_behind_a_bracket_is_left_out():
     alone = forms.before_bracket(cell("23", True, "163"))
     assert alone is not None and alone.shape[1] < 90
+    leaning = cell("14")
+    cv2.polylines(leaning, [np.int32([(88, 5), (112, 5), (92, 78), (76, 78)])], False, 0, 3, cv2.LINE_AA)         # its foot stands beside the 4 like a 1
+    cv2.putText(leaning, "70", (150, 74), cv2.FONT_HERSHEY_SIMPLEX, 1.1, 0, 3, cv2.LINE_AA)
+    assert forms.before_bracket(leaning).shape[1] < cell("14").shape[1] and abs(forms.before_bracket(leaning).shape[1] - (np.flatnonzero((cell("14") < 170).any(0))[[0, -1]] @ [-1, 1] + 17)) < 8
     for text in ("23", "297", "11", "1471"):
         assert forms.before_bracket(cell(text)) is None
 

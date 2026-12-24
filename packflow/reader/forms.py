@@ -141,14 +141,21 @@ def before_bracket(crop: np.ndarray) -> np.ndarray | None:
     stem = np.flatnonzero(cv2.morphologyEx(wide, cv2.MORPH_OPEN, np.ones((least, 1), np.uint8)).any(0)) if least <= dark.shape[0] else []
     if not len(stem) or stem[0] < 0.25 * PITCH:
         return None
-    left = dark[:, :max(0, stem[0])]
+    # The bracket leans: its slope is seen above the digits, and everything is cut along it down to its foot.
+    n, parts, stats, _ = cv2.connectedComponentsWithStats(cv2.morphologyEx(dark, cv2.MORPH_CLOSE, np.ones((7, 5), np.uint8)))
+    tall = max((i for i in range(1, n) if stats[i, 0] <= stem[-1] and stats[i, 0] + stats[i, 2] >= stem[0]), key=lambda i: stats[i, 3])
+    rows = range(stats[tall, 1] + stats[tall, 3] // 7, stats[tall, 1] + stats[tall, 3] // 2)
+    at = [(y, float(np.median(np.flatnonzero(parts[y] == tall)))) for y in rows if (parts[y] == tall).any()]
+    slope, start = np.polyfit(*zip(*at), 1) if len(at) > 5 else (0.0, float(stem[0]))
+    edge = np.minimum(slope * np.arange(dark.shape[0]) + start, dark.shape[1]) - 6
+    left = (dark * (np.arange(dark.shape[1])[None, :] < edge[:, None])).astype(np.uint8)
     n, parts, stats, _ = cv2.connectedComponentsWithStats(left)
     digits = [i for i in range(1, n) if stats[i, 3] > 0.2 * PITCH]
     if not digits:
         return None
     top, bottom = min(stats[i, 1] for i in digits), max(stats[i, 1] + stats[i, 3] for i in digits)
     start, end = min(stats[i, 0] for i in digits), max(stats[i, 0] + stats[i, 2] for i in digits)
-    own = crop[top:bottom, start:end].copy()
+    own = np.where(cv2.dilate(left, np.ones((3, 3), np.uint8)) > 0, crop, 255).astype(np.uint8)[top:bottom, start:end]
     return cv2.copyMakeBorder(own, 5, 5, 8, 8, cv2.BORDER_CONSTANT, value=255)
 
 
