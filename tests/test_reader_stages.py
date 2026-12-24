@@ -47,15 +47,15 @@ def test_only_the_unclear_line_is_looked_at_again():
     line, asked = ROW + 5, []
     weak = (ROWS[5], {at(ROWS[5], "10.000", 3): {"7": 0.2}, at(ROWS[5], "9.000", 2): {"7": 0.2}})             # 10.000 9.000 or 10.700 9.700
     sheet, _ = in_stages(KINDS, see({(0, 0, line): (weak, weak)}, asked), 2)
-    assert check(sheet) == [] and asked[1:] == [(2, 0, [0, 1, 2, line]), (1, 0, [0, 1, 2])]
+    assert check(sheet) == [] and asked[1:] == [(0, 1, [line]), (2, 0, [0, 1, 2]), (1, 0, [0, 1, 2])]          # the big readers settle it at once
 
 
-def test_the_bigger_readers_come_last_and_only_when_they_are_there():
+def test_the_bigger_readers_take_turns_with_the_small_ones_when_they_are_there():
     line, weak = ROW + 5, (ROWS[5], {at(ROWS[5], "10.000", 3): {"7": 0.3}, at(ROWS[5], "9.000", 2): {"7": 0.3}})
     changes = everywhere(line, weak, weak, pairs=(0,))
     assert "gross weight" in in_stages(KINDS, see(changes), 1)[0].rows[5].doubts
     asked = []
-    assert check(in_stages(KINDS, see(changes, asked), 2)[0]) == [] and [pair for _, pair, _ in asked] == [0] * len(LOOKS) + [1]
+    assert check(in_stages(KINDS, see(changes, asked), 2)[0]) == [] and [pair for _, pair, _ in asked] == [0, 1, 0, 0]
 
 
 def test_two_readers_of_one_kind_are_no_proof():
@@ -188,3 +188,10 @@ def test_the_names_of_the_columns_written_above_the_table_change_nothing():
         return {i: tuple(seen(t) for t in two) for i, two in texts.items()}
     sheet, sources = in_stages(kinds, looked, 2)
     assert check(sheet) == [] and sheet.doubts == [] and len(sheet.rows) == len(ROWS) and sources[0] == row + 1
+
+
+def test_when_time_is_up_only_the_heading_is_still_looked_at():
+    line, weak = ROW + 5, (ROWS[5], {at(ROWS[5], "10.000", 3): {"7": 0.3}, at(ROWS[5], "9.000", 2): {"7": 0.3}})
+    asked = []
+    sheet, _ = in_stages(KINDS, see(everywhere(line, weak, weak), asked), 2, longest=0)
+    assert asked[1:] == [(2, 0, [0, 1, 2]), (1, 0, [0, 1, 2])] and sheet.rows[5].doubts

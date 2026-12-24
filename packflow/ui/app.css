@@ -59,8 +59,9 @@ tr.now td { background: #e8f0f8; }
 .paper { position: relative; }
 .paper img { display: block; width: 100%; }
 .photo.large .paper { width: 220%; }
-.mark { position: absolute; border: 3px solid var(--bad); z-index: 1; }
-.mark.calm { border: 2px solid var(--calm); z-index: 0; }
+/* Bars at both ends and a light tint: a frame would cover the numbers when the lines stand close together. */
+.mark { position: absolute; border: solid var(--bad); border-width: 1px 5px; background: #a1161617; mix-blend-mode: multiply; z-index: 1; }
+.mark.calm { border-color: var(--calm); border-width: 0 4px; background: none; z-index: 0; }
 .under { margin-top: 8px; display: flex; justify-content: space-between; align-items: center; color: var(--soft); }
 .reasons { background: #fff; border: 1px solid var(--line); border-left: 6px solid var(--bad); padding: 12px 18px; margin: 0 0 14px; list-style: none; font-weight: 600; }
 .reasons li + li { margin-top: 6px; }
@@ -80,7 +81,7 @@ th.number:first-child { width: 84px; }
 .correct .photo { height: calc(100vh - 250px); min-height: 300px; }
 .under button { flex: none; }
 .sheet.correct > :first-child { position: sticky; top: 54px; }          /* the paper stays beside the line that is typed */
-.mark.here { border: 3px solid var(--accent); background: #1f4e791f; z-index: 2; }
+.mark.here { border: 0; outline: 3px solid var(--accent); outline-offset: 1px; background: #1f4e791f; z-index: 2; }
 .correct .reasons { padding: 7px 14px; margin-bottom: 8px; }
 .correct .reasons li + li { margin-top: 3px; }
 .reasons.calm { border-left-color: var(--calm); }

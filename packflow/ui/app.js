@@ -382,7 +382,7 @@ function sheetScreen(s) {
             ...[r.total, r.gross, r.net].map(n => el("td", { class: "number" }, n)), el("td", {}, wrong.has(i) ? el("strong", {}, "Wrong") : ""))), "values"))));
 }
 
-// The photo with a red frame around the lines that are not clear, and a calm one around those that only have to be compared.
+// The photo with the lines marked: red where something is not clear, calm where a line only has to be compared.
 function photoOf(s) {
   const paper = el("div", { class: "paper" }), photo = el("div", { class: "photo", tabIndex: 0 }, paper), note = el("span", {});
   let lines = new Map(), loaded = false, moved = false, here;

@@ -16,7 +16,8 @@ from .join import Orders, join, row_sources
 from .parse import HEAD, HEADER, LINES, TOTAL, TWO_X, Parsed, Written, is_columns, is_heading
 from .recognise import Text
 
-STAGES = [(look, pair) for pair in (0, 1) for look in (0, 2, 1, 3, 4, 5, 6)]      # which of lines.LOOKS, and which two readers: the small ones first
+STAGES = [(look, pair) for look in (0, 2, 1, 3, 4, 5, 6) for pair in (0, 1)]      # which of lines.LOOKS, and which two readers: the small ones, then the big ones
+# In turns, because a slow PC does not get to the end: 419 clear lines instead of 399 on 40 sheets when there was a third of the time.
 HEADING = 3          # the heading is always read in this many looks: no sum shows a wrong digit in the order number, only another look does
 LONGEST = 15.0       # seconds for one page on a slow PC: after that only the heading is still looked at, and what is unclear stays unclear
 Seen = "tuple[np.ndarray, Text]"                                  # what one reader makes of a line: its table, and the most probable text
@@ -46,7 +47,7 @@ def each_stage(kinds: Sequence[str], see: See, pairs: int = 1, development: bool
                 lines[k][i], tables[k][i] = Written(kinds[i], text.text, tuple(text.confidence)) if kinds[i] != "names" else Written("names", ""), table
         return bool(found)
 
-    end = time.monotonic() + (LONGEST if longest is None else longest)
+    end, headings = time.monotonic() + (LONGEST if longest is None else longest), 0
     for look, pair in stages:
         if pair >= pairs:
             continue
@@ -54,12 +55,15 @@ def each_stage(kinds: Sequence[str], see: See, pairs: int = 1, development: bool
             which = list(range(len(kinds)))
         else:
             which = unclear(sheet, row_sources(pages), lines[0], heading=pair == 0) if time.monotonic() < end else []
-        if pages and pair == 0 and len(pages) < 2 * HEADING:
+        if pages and pair == 0 and headings < HEADING:
             which = sorted({*which, *(i for i, kind in enumerate(kinds) if kind == "header")})
         if not which:
-            break
+            if headings >= HEADING:
+                break
+            continue                                                # the small readers still have to look at the heading
         if not look_at(look, pair, which):
             continue
+        headings += pair == 0
         if not pages:
             for i in (i for i, kind in enumerate(kinds) if kind != "header"):       # the last line of the heading may stand in the table's first row
                 if kinds[i] != "carton" or not any(is_heading(known_[i].text) or TWO_X.search(known_[i].text.upper()) for known_ in lines):
