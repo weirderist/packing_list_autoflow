@@ -13,6 +13,7 @@ INK = 25                # darkness from which on a point counts as writing
 ROWS = 5                # fewer rows of writing are no packing list
 DIGIT = 33              # height of a digit on a straightened page; the readers have learned from such pages
 NEAR = 0.46             # of the distance between two rows: a word further off the line of a row than this is not part of it
+TALL = 1.25             # of the same distance: a stroke higher than this reaches into another row
 SMALL = 0.7             # of the usual height of a sign: smaller ones follow the rows that the others make
 LOST = "The rows of writing cannot be told apart. Take the photo again, closer and in good light, and use a white page with lines."
 
@@ -43,6 +44,8 @@ def straighten_blank(img: np.ndarray) -> Page:
     count, parts, stats, _ = cv2.connectedComponentsWithStats(_without_rings((dark > INK).astype(np.uint8), pitch))
     strokes, dots, brackets = _kinds(parts, stats, pitch)
     strokes = _without_sums(strokes, stats, brackets, pitch)
+    tall = [i for i in strokes if stats[i, 3] > TALL * pitch]           # a number struck out so that it touches the row above: no word of either row
+    strokes = [i for i in strokes if i not in tall]
     full = SMALL * float(np.median([stats[i, 3] for i in strokes] or [0.0]))
     words = _words([i for i in strokes if stats[i, 3] >= full], stats, pitch)       # a scrap of an arrow must not begin a row and draw numbers to it
     dots += [i for i in strokes if stats[i, 3] < full]
@@ -50,7 +53,7 @@ def straighten_blank(img: np.ndarray) -> Page:
     rows = _worth(_without_ticks(_joined(rows, slope, dark.shape, pitch), slope, dark.shape, pitch), dark.shape, pitch)
     if len(rows) < ROWS:
         raise PhotoError(LOST)
-    return _on_lines(img, flat, parts, stats, count, rows, dots, slope, pitch)
+    return _on_lines(img, flat, parts, stats, rows, dots, tall, slope, pitch)
 
 
 def _corners(img: np.ndarray) -> np.ndarray | None:
@@ -329,7 +332,32 @@ def _without_sums(strokes: list[int], stats: np.ndarray, brackets: list[int], pi
     return [i for i in strokes if i not in sums]
 
 
-def _on_lines(img: np.ndarray, flat: np.ndarray, parts: np.ndarray, stats: np.ndarray, count: int, rows: list[list[Word]], dots: list[int], slope: np.ndarray,
+def _divided(parts: np.ndarray, stats: np.ndarray, tall: list[int], rows: list[list[Word]], lines: list[np.ndarray], pitch: float) -> tuple[np.ndarray, np.ndarray, dict[int, int]]:
+    """Strokes that join two rows, cut halfway between them: each part is a stroke of its own. Also returned: stroke -> its row."""
+    parts, stats, whose = parts.copy(), [*stats], {}
+    for i in tall:
+        x, y, w, h = (int(v) for v in stats[i][:4])
+        ys, xs = np.nonzero(parts[y:y + h, x:x + w] == i)
+        ys, xs = ys + y, xs + x
+        off = np.stack([np.abs(line[xs] - ys) if row[0].x0 - 2.5 * pitch < x + w / 2 < row[-1].x1 + 2.5 * pitch else np.full(len(xs), np.inf) for line, row in zip(lines, rows)])
+        near = off.argmin(0)
+        points = np.bincount(near, minlength=len(rows))
+        main = int(points.argmax())
+        if not np.isfinite(off[main]).any():
+            continue
+        whose[i] = main
+        for k in np.flatnonzero(points >= 0.25 * len(xs)):              # less than that is the tail of a 9
+            if k != main:
+                a, b = xs[near == k], ys[near == k]
+                parts[b, a] = len(stats)
+                whose[len(stats)] = int(k)
+                stats.append(np.array([a.min(), b.min(), np.ptp(a) + 1, np.ptp(b) + 1, len(a)], stats[i].dtype))
+        a, b = np.nonzero(parts[y:y + h, x:x + w] == i)
+        stats[i] = np.array([x + b.min(), y + a.min(), np.ptp(b) + 1, np.ptp(a) + 1, len(a)], stats[i].dtype)
+    return parts, np.array(stats), whose
+
+
+def _on_lines(img: np.ndarray, flat: np.ndarray, parts: np.ndarray, stats: np.ndarray, rows: list[list[Word]], dots: list[int], tall: list[int], slope: np.ndarray,
               pitch: float) -> Page:
     """Every row cut out along its own line and put on a page with lines PITCH apart. Only its own strokes go with it."""
     h, w = parts.shape
@@ -341,7 +369,10 @@ def _on_lines(img: np.ndarray, flat: np.ndarray, parts: np.ndarray, stats: np.nd
         for end, side in ((0, xs < x[0]), (-1, xs > x[-1])):
             line[side] = y[end] + float(_terms_of(x[end], y[end], (h, w)) @ slope) * (xs[side] - x[end])
         lines.append(line)
-    owner = np.full(count, -1)
+    parts, stats, whose = _divided(parts, stats, tall, rows, lines, pitch)
+    owner = np.full(len(stats), -1)
+    for i, k in whose.items():
+        owner[i] = k
     for k, row in enumerate(rows):
         for g in row:
             owner[g.strokes] = k

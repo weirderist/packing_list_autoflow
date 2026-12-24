@@ -105,6 +105,19 @@ def test_ticks_between_two_rows_are_no_row():
     assert len(level.places) == len(HEAD) + len(SLANTED) and [line.kind for line in find_all(level)].count("carton") == len(SLANTED)
 
 
+def test_a_number_struck_out_into_the_row_above_joins_no_rows():
+    """The strokes through a carton number touched the row above: both rows became one, and one carton line was missing from the table."""
+    img = page()
+    row = lambda i: 120 + 78 * i + 40                                   # the foot of the signs, as page() writes them
+    for x in (108, 128):
+        cv2.line(img, (x, row(8) - 24), (x + 16, row(9) - 4), (140, 70, 50), 4, cv2.LINE_AA)       # from the 5 of "5-6" down through the 7 of "7-7"
+    level = straighten_blank(img)
+    lines = [line for line in find_all(level) if line.kind == "carton"]
+    assert len(lines) == len(ROWS) and len(level.places) == len(HEAD) + len(ROWS)
+    for line in lines:
+        assert line.box[3] < 0.95 * PITCH, line.box                     # each part of the stroke stays with its own row
+
+
 def test_tall_signs_are_no_brackets():
     """A 9 with a long tail was taken for a bracket, and the weight behind it was gone."""
     img = page()

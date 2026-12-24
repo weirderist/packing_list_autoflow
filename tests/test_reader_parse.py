@@ -356,3 +356,10 @@ def test_a_scrap_above_the_heading_is_no_question(top, asks):
 def test_cartons_counted_by_box(line, box, counts):
     sheet = parse([Written("header", t, (0.95,) * len(t)) for t in ("STYLE NO: T10S54-ABC-ROSE-551", "ORDER NO: 990000001", "SHIP: SEA", line)]).sheet
     assert sheet.box == box and sheet.by_box == counts and "box size" not in sheet.doubts
+
+
+@pytest.mark.parametrize("text, heading", [("A NO :: 100200", True), ("AR NO 100200", True), ("COLOUR : BLUE", True), ("SMOKY ROSEWOOD", True), ("1-34-1x15-15-3.400 2.100", False),
+                                           ("1 TO 5-36/38-5X22-110-9.300 10.300", False), ("5 TO 7 = 40 = 3 X 51 = 153", False), ("29 30-\"-1x4-4", False), ("1", False)])
+def test_what_belongs_to_the_heading(text, heading):
+    from packflow.reader.parse import is_heading
+    assert is_heading(text) == heading

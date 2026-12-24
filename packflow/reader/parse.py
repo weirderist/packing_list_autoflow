@@ -429,7 +429,7 @@ def settle(lines: Iterable[Written]) -> list[Written]:
 
 def is_heading(text: str) -> bool:
     """A line at the top of the table that says something in words: the last line of the heading was written into the table's first row."""
-    return sum(c.isalpha() and c not in "XTO" for c in text.upper()) >= 5
+    return sum(c.isalpha() and c not in "XTO" for c in text.upper()) >= 5 or bool(_label(text)[0])       # "A NO : 608702" has few letters
 
 
 # --- header and total
