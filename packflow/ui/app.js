@@ -470,7 +470,7 @@ function correctScreen(s, title, from) {
     const unread = rowsOf(open.filter(p => p.code === "look")).size, misfit = rowsOf(open.filter(p => p.code !== "look" && p.code !== "compare")).size;
     const red = wrong.size > 0 && `${count(wrong.size, "line is", "lines are")} red: something there ${[unread && "is not clear", misfit && "does not fit"].filter(Boolean).join(" or ")}.`;
     list.replaceChildren(...told.map(p => el("li", { class: "told" }, p.text)), ...(dim.length === 1 ? [dim[0].text] : !dim.length ? []
-      : EVERY[form.every] ? [`${EVERY[form.every]}, so compare every line with the photo and tick it.`, red] : [`${dim.length} lines are not clear. Compare each red line with the paper and tick it.`])
+      : EVERY[form.every] ? [`${EVERY[form.every]}, so compare every line with the photo and tick it. Enter ticks a line and goes to the next.`, red] : [`${dim.length} lines are not clear. Compare each red line with the paper and tick it.`])
       .filter(Boolean).map(t => el("li", {}, t)), ...(short ? rest.slice(0, SHOWN) : rest).map(p => el("li", { class: p.confirmed ? "done" : "" }, p.text,
       p.confirm && el("label", { class: "tick" }, el("input", { type: "checkbox", checked: p.confirmed, onchange(e) {
         form.confirmed = e.target.checked ? [...form.confirmed, p.text] : form.confirmed.filter(t => t !== p.text);
@@ -496,11 +496,26 @@ function correctScreen(s, title, from) {
     onchange(e) { from.seen = e.target.checked; look(true); } }), text);
 
   const ticks = form.rows.some(r => r.unclear);
+  // Enter ticks the line and goes to the next one to compare; the blue frame in the photo goes with it. A key that is held down or hit twice ticks nothing.
+  let entered = 0;
+  function enter(event, r) {
+    if (event.key !== "Enter" || event.target.type === "button" || !ticks) return;
+    event.preventDefault();
+    if (event.repeat || Date.now() - entered < 400) return;
+    entered = Date.now();
+    const at = form.rows.indexOf(r), waits = (x, i) => x.unclear && !x.seen && i !== at;
+    if (r.unclear) body.rows[at].querySelector(".tick input").checked = r.seen = true;
+    look(true);
+    const later = form.rows.findIndex((x, i) => i > at && waits(x, i)), next = later < 0 ? form.rows.findIndex(waits) : later;
+    if (next < 0) return;
+    body.rows[next].querySelector(".tick input").focus({ preventScroll: true });
+    body.rows[next].scrollIntoView({ block: "center" });
+  }
   function lines() {
     body.replaceChildren(...form.rows.map((r, i) => {
       const doubt = new Set((r.doubts || []).flatMap(d => UNCLEAR[d] || []));
       const cell = (name, label, more = {}) => el("td", {}, field(r, name, `Line ${i + 1} ${label}`, { class: name + (doubt.has(name) ? " unclear" : ""), inputMode: "decimal", ...more }));
-      return el("tr", { onfocusin() { photo.follow(r.line ?? undefined); } }, cell("first", "first carton", { onchange: sort }), cell("last", "last carton"), cell("size", "size", { inputMode: "text" }), cell("pieces", "pieces"),
+      return el("tr", { onfocusin() { photo.follow(r.line ?? undefined); }, onkeydown(e) { enter(e, r); } }, cell("first", "first carton", { onchange: sort }), cell("last", "last carton"), cell("size", "size", { inputMode: "text" }), cell("pieces", "pieces"),
         el("td", { class: "number product" }), cell("net", "net"), cell("gross", "gross"),
         ticks && el("td", { class: "ticked" }, r.unclear && tick(r, `Line ${i + 1} compared`)),
         el("td", { class: "act" }, button("Delete", () => { form.rows.splice(i, 1); lines(); look(); }, "small", { "aria-label": `Delete line ${i + 1}` })));

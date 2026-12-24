@@ -384,7 +384,8 @@ def test_on_paper_without_lines_only_the_unclear_line_is_red(page):
     page.get_by_role("button", name="Start", exact=True).click()
     page.get_by_role("button", name="Open sheet 1").click()
     reasons, send = page.locator(".reasons"), page.get_by_role("button", name="Check and enter")
-    expect(reasons.locator("li")).to_have_text(["This paper has no ruled lines, so compare every line with the photo and tick it.", "1 line is red: something there is not clear."])
+    expect(reasons.locator("li")).to_have_text(["This paper has no ruled lines, so compare every line with the photo and tick it. Enter ticks a line and goes to the next.",
+                                              "1 line is red: something there is not clear."])
     assert rows_of(page, "wrong") == [4] and rows_of(page, "compare") == [n for n in range(1, 15) if n != 4]
     place = page.get_by_label("Line 4 compared").bounding_box()
     page.get_by_label("Line 4 compared").check()
@@ -407,6 +408,30 @@ def test_on_paper_without_lines_only_the_unclear_line_is_red(page):
     expect(page.locator(".values tr.compared")).to_have_count(14)
     send.click()
     until(lambda: page.world.saved == [A])
+
+
+def test_enter_ticks_a_line_and_goes_to_the_next(page):
+    login(page, practice=False)
+    page.set_input_files("#files", [photo(page, "a.jpg", A + " blank")])
+    page.get_by_role("button", name="Start", exact=True).click()
+    page.get_by_role("button", name="Open sheet 1").click()
+    ticked = lambda: [n for n in range(1, 15) if page.get_by_label(f"Line {n} compared").is_checked()]
+    page.get_by_label("Line 3 net").click()
+    page.keyboard.press("Enter")
+    expect(page.get_by_label("Line 4 compared")).to_be_focused()
+    assert ticked() == [3]
+    page.keyboard.press("Enter")                                        # hit twice: the next line was not compared yet
+    assert ticked() == [3]
+    page.wait_for_timeout(420)
+    page.keyboard.down("Enter")
+    page.keyboard.down("Enter")                                         # held down
+    page.keyboard.up("Enter")
+    assert ticked() == [3, 4] and page.get_by_label("Line 5 compared").evaluate("e => e === document.activeElement")
+    for _ in range(12):                                                 # after the last line come those above that are still open
+        page.wait_for_timeout(420)
+        page.keyboard.press("Enter")
+    assert ticked() == list(range(1, 15)) and page.world.saved == []    # nothing is sent by it
+    expect(page.locator(".reasons")).to_have_text("Everything fits.")
 
 
 @pytest.mark.parametrize("size", [(960, 640), (1000, 700), (1280, 720)])
