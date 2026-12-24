@@ -10,7 +10,7 @@ import pytest
 from packflow import correct, settings
 from packflow.checks import check
 from packflow.inbox import Refused
-from packflow.sheet import Row, Sheet
+from packflow.sheet import BLANK, Row, Sheet
 from packflow.store import Store, to_sheet
 from tests.fakes import good
 from tests.test_engine import A, B, run  # noqa: F401  (run is a fixture)
@@ -77,6 +77,23 @@ def test_unclear_lines_count_only_after_a_person_compared_them():
     assert answer["ok"] and not fixed.doubts and not fixed.rows[1].doubts
     sheet.doubts, sheet.rows[1].doubts = ["second reading"], []
     assert all(r["unclear"] for r in correct.as_form(record(sheet))["rows"])
+
+
+@pytest.mark.parametrize("reason, name", [(BLANK, "blank"), ("second reading", "unsure"), ("carton lines", "unsure"), ("corrections", "unsure")])
+def test_every_line_is_compared_but_only_the_unclear_one_is_called_unclear(reason, name):
+    sheet = good(A)
+    sheet.doubts, sheet.rows[1].doubts = [reason], ["net weight"]
+    rec, form = record(sheet), correct.as_form(record(sheet))
+    assert form["every"] == name and correct.as_form(record(good(A)))["every"] == ""
+    codes = lambda: [(p["code"], p["row"]) for p in correct.judge(rec, form)[1]["problems"]]
+    assert codes() == [("compare", 0), ("look", 1)]
+    form["rows"][1]["seen"] = True
+    fixed, answer = correct.judge(rec, form)
+    assert codes() == [("compare", 0)] and fixed is None and not answer["ok"]              # a clear line counts only after the tick too
+    said = {**form, "confirmed": texts(answer)}
+    assert correct.judge(rec, said)[0] is None                                             # and an answer in words is no tick
+    form["rows"][0]["seen"] = True
+    assert correct.judge(rec, form)[1]["ok"]
 
 
 def test_a_line_that_contradicts_itself_on_the_paper_stays_a_question():

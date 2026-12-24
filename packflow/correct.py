@@ -16,14 +16,14 @@ ROWS = 300
 def as_form(record: dict) -> dict:
     """What the reader found, as text for the page. An unclear line has to be ticked by the person before it counts."""
     if not record["sheet"]:
-        return {"rows": [], "total": "", "unclear": [], "confirmed": [], "seen": False, **dict.fromkeys(TOP, "")}
+        return {"rows": [], "total": "", "unclear": [], "confirmed": [], "seen": False, "every": "", **dict.fromkeys(TOP, "")}
     sheet = to_sheet(record)
-    every = any(d in ABOUT_LINES for d in sheet.doubts)
+    every = "" if not {*ABOUT_LINES} & {*sheet.doubts} else "blank" if BLANK in sheet.doubts else "unsure"
     kg = lambda grams: checks.kg(grams) if grams else ""
     rows = [{"first": str(r.first), "last": str(r.last), "size": r.size, "pieces": str(r.pieces or ""), "net": kg(r.net), "gross": kg(r.gross),
-             "doubts": r.doubts, "unclear": every or bool(r.doubts), "seen": False, "line": i} for i, r in enumerate(sheet.rows)]
+             "doubts": r.doubts, "unclear": bool(every or r.doubts), "seen": False, "line": i} for i, r in enumerate(sheet.rows)]
     return {**({k: getattr(sheet, k) for k in TOP}), "total": "" if sheet.total is None else str(sheet.total), "rows": rows,
-                                                  "unclear": [d for d in sheet.doubts if d not in ABOUT_LINES and d != "article number"], "seen": False,
+                                                  "unclear": [d for d in sheet.doubts if d not in ABOUT_LINES and d != "article number"], "seen": False, "every": every,
                                                   "confirmed": record["confirmed"]}
 
 
@@ -40,7 +40,7 @@ def judge(record: dict, form: dict) -> tuple[Sheet | None, dict]:
         problems.insert(0, Problem("look", "Compare the top of the page with the paper, then tick it"))
     for i, row in enumerate(form["rows"]):
         if row.get("unclear") and not row.get("seen"):
-            problems.append(Problem("look", f"{_name(row, i)}: compare this line with the paper, then tick it", i))
+            problems.append(Problem("look" if row.get("doubts") else "compare", f"{_name(row, i)}: compare this line with the paper, then tick it", i))
     left = checks.unanswered(problems, said)
     shown = [{"code": p.code, "text": p.text, "row": p.row, "confirm": p.code in checks.CONFIRM, "confirmed": p not in left} for p in problems]
     rows = sheet.rows

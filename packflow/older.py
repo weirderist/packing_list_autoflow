@@ -3,6 +3,7 @@ Here is what newer Pythons have and 3.8 has not, and what an old Windows needs b
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import sys
 from pathlib import Path
@@ -44,12 +45,41 @@ def own_browser() -> str:
     return str(browser) if app.name == "app" and browser.is_file() else ""
 
 
+def no_old_windows_bar(profile: Path) -> None:
+    """The browser inside the package says in every window that Windows 7 gets no updates any more. That is switched off in the program's own browser
+    folder, before the browser starts. What else is in the file stays: the key that the browser keeps its cookies with is there too."""
+    if not own_browser():
+        return
+    file, new = profile / "Local State", profile / "Local State.packflow"
+    try:
+        chosen = json.loads(file.read_text("utf-8"))
+    except (FileNotFoundError, ValueError):
+        chosen = {}
+    except OSError:
+        return                                               # in use just now: the bar is only in the way, so nothing is risked for it
+    if not isinstance(chosen, dict):
+        chosen = {}
+    if not isinstance(chosen.get("browser"), dict):
+        chosen["browser"] = {}
+    if chosen["browser"].get("suppress_unsupported_os_warning") is True:
+        return
+    chosen["browser"]["suppress_unsupported_os_warning"] = True
+    try:
+        profile.mkdir(parents=True, exist_ok=True)
+        new.write_text(json.dumps(chosen), "utf-8")
+        os.replace(str(new), str(file))                      # whole or not at all
+    except OSError:
+        pass
+
+
 def prepare() -> None:
     """Before anything else runs."""
     if not own_browser():
         return
     if sys.getwindowsversion()[:2] < (6, 3):
         os.environ["NODE_SKIP_PLATFORM_CHECK"] = "1"         # the browser control runs on Windows 7, but asks for a newer one
+    for name in ("GOOGLE_API_KEY", "GOOGLE_DEFAULT_CLIENT_ID", "GOOGLE_DEFAULT_CLIENT_SECRET"):
+        os.environ.setdefault(name, "no")                    # else a bar "Google API keys are missing" lies over the menu of every window
     certificates = Path(own_browser()).with_name("certificates.pem")
     if certificates.is_file():                               # an old Windows does not know who signs the web sites of today
         os.environ.setdefault("SSL_CERT_FILE", str(certificates))

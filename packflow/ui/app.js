@@ -382,15 +382,15 @@ function sheetScreen(s) {
             ...[r.total, r.gross, r.net].map(n => el("td", { class: "number" }, n)), el("td", {}, wrong.has(i) ? el("strong", {}, "Wrong") : ""))), "values"))));
 }
 
-// The photo with a frame around the lines given to mark().
+// The photo with a red frame around the lines that are not clear, and a calm one around those that only have to be compared.
 function photoOf(s) {
   const paper = el("div", { class: "paper" }), photo = el("div", { class: "photo", tabIndex: 0 }, paper), note = el("span", {});
-  let lines = new Set(), loaded = false, moved = false, here;
+  let lines = new Map(), loaded = false, moved = false, here;
   const show = () => {
     if (!loaded) return;
     for (const old of paper.querySelectorAll(".mark")) old.remove();
-    for (const line of here === undefined ? lines : new Set([...lines, here])) if (s.boxes[line]) {
-      const [x, y, w, h] = s.boxes[line], mark = el("div", { class: line === here ? "mark here" : "mark" });
+    for (const line of here === undefined ? lines.keys() : new Set([...lines.keys(), here])) if (s.boxes[line]) {
+      const [x, y, w, h] = s.boxes[line], mark = el("div", { class: line === here ? "mark here" : "mark " + lines.get(line) });
       mark.style.left = 100 * x / image.naturalWidth + "%";
       mark.style.top = 100 * y / image.naturalHeight + "%";
       mark.style.width = 100 * w / image.naturalWidth + "%";
@@ -399,12 +399,14 @@ function photoOf(s) {
       if (here === undefined ? !moved : line === here) photo.scrollTop = Math.max(0, mark.offsetTop - photo.clientHeight / 2);
       moved = true;
     }
-    note.textContent = paper.querySelector(".mark:not(.here)") ? "The lines to look at are marked in red." : "";
+    const kinds = new Set(lines.values());
+    note.textContent = kinds.has("calm") ? "The lines to compare are marked." + (kinds.has("") ? " Red: not clear." : "") : kinds.has("") ? "The lines to look at are marked in red." : "";
   };
   const image = el("img", { alt: `Photo of sheet ${s.pos}`, src: `/api/page?id=${s.id}&v=${encodeURIComponent(s.name + s.straight)}`, onload() { loaded = true; show(); } });
   paper.append(image);
   const larger = button("Larger photo", () => { larger.textContent = photo.classList.toggle("large") ? "Smaller photo" : "Larger photo"; }, "small");
-  return { node: el("div", {}, photo, el("div", { class: "under" }, note, larger)), mark(wanted) { lines = new Set([...wanted].sort((a, b) => a - b)); show(); },
+  return { node: el("div", {}, photo, el("div", { class: "under" }, note, larger)),
+    mark(red, calm = []) { lines = new Map([...[...calm].map(n => [n, "calm"]), ...[...red].map(n => [n, ""])].sort((a, b) => a[0] - b[0])); show(); },
     follow(line) { if (line !== here) { here = line; show(); } } };       // the line that is typed now
 }
 
@@ -421,6 +423,8 @@ function nextSheet(s, from) {
   return all.find(x => x.batch < s.batch || x.batch === s.batch && x.pos > s.pos) || all[0];
 }
 
+// Why every line has to be compared, also those that were read clearly.
+const EVERY = { blank: "This paper has no ruled lines", unsure: "Something on this page was not clear" };
 const SHOWN = 3;                // messages above the table, so that the table itself stays in view
 function correctScreen(s, title, from) {
   const key = s.id + " " + s.changed;
@@ -447,22 +451,27 @@ function correctScreen(s, title, from) {
 
   let timer = 0, asked = 0, all = false;
   const changed = () => { clearTimeout(timer); timer = setTimeout(look, 250); };
-  async function look() {
+  async function look(ticked = false) {
     const mine = ++asked;
     try {
       const answer = await api("check?id=" + s.id, JSON.stringify(form));
-      if (mine === asked && list.isConnected) judge(answer);
+      if (mine === asked && list.isConnected) judge(answer, ticked);
     } catch (error) { say(error.message, true); }
   }
 
-  function judge(answer) {
+  function judge(answer, ticked = false) {
+    list.style.minHeight = ticked ? list.getBoundingClientRect().height + "px" : "";     // a shorter text must not move the next line under the mouse
     form.confirmed = answer.confirmed;
-    const open = answer.problems.filter(p => !p.confirmed), wrong = new Set(open.map(p => p.row).filter(r => r !== null));
+    const open = answer.problems.filter(p => !p.confirmed), rowsOf = found => new Set(found.map(p => p.row).filter(r => r !== null));
+    const wrong = rowsOf(open.filter(p => p.code !== "compare")), calm = [...rowsOf(open.filter(p => p.code === "compare"))].filter(i => !wrong.has(i));
     const told = s.problems.filter(p => !p.code && p.text);      // what the ERP said, or what was wrong with the photo
-    const dim = open.filter(p => p.code === "look" && p.row !== null), top = answer.problems.length > 1 && open.find(p => p.code === "look" && p.row === null);
+    const dim = open.filter(p => p.code === "compare" || p.code === "look" && p.row !== null), top = answer.problems.length > 1 && open.find(p => p.code === "look" && p.row === null);
     const rest = answer.problems.filter(p => !dim.includes(p) && p !== top), short = rest.length > SHOWN + 1 && !all;
-    list.replaceChildren(...told.map(p => el("li", { class: "told" }, p.text)), ...(dim.length ? [el("li", {}, dim.length === 1 ? dim[0].text
-      : `${dim.length} lines are not clear. Compare each red line with the paper and tick it.`)] : []), ...(short ? rest.slice(0, SHOWN) : rest).map(p => el("li", { class: p.confirmed ? "done" : "" }, p.text,
+    const unread = rowsOf(open.filter(p => p.code === "look")).size, misfit = rowsOf(open.filter(p => p.code !== "look" && p.code !== "compare")).size;
+    const red = wrong.size > 0 && `${count(wrong.size, "line is", "lines are")} red: something there ${[unread && "is not clear", misfit && "does not fit"].filter(Boolean).join(" or ")}.`;
+    list.replaceChildren(...told.map(p => el("li", { class: "told" }, p.text)), ...(dim.length === 1 ? [dim[0].text] : !dim.length ? []
+      : EVERY[form.every] ? [`${EVERY[form.every]}, so compare every line with the photo and tick it.`, red] : [`${dim.length} lines are not clear. Compare each red line with the paper and tick it.`])
+      .filter(Boolean).map(t => el("li", {}, t)), ...(short ? rest.slice(0, SHOWN) : rest).map(p => el("li", { class: p.confirmed ? "done" : "" }, p.text,
       p.confirm && el("label", { class: "tick" }, el("input", { type: "checkbox", checked: p.confirmed, onchange(e) {
         form.confirmed = e.target.checked ? [...form.confirmed, p.text] : form.confirmed.filter(t => t !== p.text);
         look();
@@ -470,24 +479,31 @@ function correctScreen(s, title, from) {
     if (short) list.append(el("li", {}, button(`Show ${rest.length - SHOWN} more`, () => { all = true; judge(answer); }, "small")));
     if (!open.length) list.append(el("li", { class: "good" }, "Everything fits."));
     list.classList.toggle("fits", !open.length);
-    [...body.rows].forEach((row, i) => { row.classList.toggle("wrong", wrong.has(i)); row.querySelector(".product").textContent = answer.lines[i] || ""; });
+    list.classList.toggle("calm", open.length > 0 && open.every(p => p.code === "compare") && !told.length);
+    topNote?.classList.toggle("done", form.seen);
+    [...body.rows].forEach((row, i) => {
+      row.className = wrong.has(i) ? "wrong" : calm.includes(i) ? "compare" : form.rows[i]?.unclear && form.rows[i].seen ? "compared" : "";
+      row.querySelector(".product").textContent = answer.lines[i] || "";
+    });
     sums.textContent = `${count(answer.sums.cartons, "carton")}, ${count(answer.sums.pieces, "piece")}, net ${answer.sums.net} kg, gross ${answer.sums.gross} kg`;
-    photo.mark([...wrong].map(i => form.rows[i]?.line).filter(line => line !== undefined));
+    const places = rows => rows.map(i => form.rows[i]?.line).filter(line => line !== undefined);
+    photo.mark(places([...wrong]), places(calm));
   }
 
   const field = (from, name, label, more = {}) => el("input", { type: "text", value: from[name] ?? "", "aria-label": label, autocomplete: "off", spellcheck: false,
     oninput(e) { from[name] = e.target.value; changed(); }, ...more });
-  const tick = (from, label) => el("label", { class: "tick" }, el("input", { type: "checkbox", checked: from.seen, "aria-label": label,
-    onchange(e) { from.seen = e.target.checked; look(); } }), "Compared");
+  const tick = (from, label, text) => el("label", { class: "tick" }, el("input", { type: "checkbox", checked: from.seen, "aria-label": label,
+    onchange(e) { from.seen = e.target.checked; look(true); } }), text);
 
+  const ticks = form.rows.some(r => r.unclear);
   function lines() {
     body.replaceChildren(...form.rows.map((r, i) => {
       const doubt = new Set((r.doubts || []).flatMap(d => UNCLEAR[d] || []));
       const cell = (name, label, more = {}) => el("td", {}, field(r, name, `Line ${i + 1} ${label}`, { class: name + (doubt.has(name) ? " unclear" : ""), inputMode: "decimal", ...more }));
       return el("tr", { onfocusin() { photo.follow(r.line ?? undefined); } }, cell("first", "first carton", { onchange: sort }), cell("last", "last carton"), cell("size", "size", { inputMode: "text" }), cell("pieces", "pieces"),
         el("td", { class: "number product" }), cell("net", "net"), cell("gross", "gross"),
-        el("td", { class: "act" }, r.unclear && tick(r, `Line ${i + 1} compared`),
-          button("Delete", () => { form.rows.splice(i, 1); lines(); look(); }, "small", { "aria-label": `Delete line ${i + 1}` })));
+        ticks && el("td", { class: "ticked" }, r.unclear && tick(r, `Line ${i + 1} compared`)),
+        el("td", { class: "act" }, button("Delete", () => { form.rows.splice(i, 1); lines(); look(); }, "small", { "aria-label": `Delete line ${i + 1}` })));
     }));
   }
   function sort(event) {        // a line that was added at the end goes to its place
@@ -509,13 +525,17 @@ function correctScreen(s, title, from) {
 
   const ship = el("div", { role: "radiogroup", "aria-label": "Ship" }, [["SEA", "Sea"], ["AIR", "Air"]].map(([value, text]) => el("label", { class: "choice" },
     el("input", { type: "radio", name: "by", checked: form.ship === value, onchange() { form.ship = value; look(); } }), text)));
+  const topNote = form.unclear.length > 0 && el("p", { class: "top" }, `Not clear in the photo: ${form.unclear.join(", ")}.`, tick(form, "Top of the page compared", "Compared")) || null;
+  const fact = (name, label, input) => el("div", { class: name }, el("dt", {}, label), el("dd", {}, input));
+  const facts = TOP.map(([name, label]) => fact(name, label, field(form, name, label)));
   lines();
+  title.classList.add("tight");
   draw(title, el("div", { class: "sheet correct" }, photo.node, el("div", {}, list,
-    el("dl", { class: "facts edit" }, TOP.map(([name, label]) => [el("dt", {}, label), el("dd", {}, field(form, name, label))]),
-      el("dt", {}, "Ship"), el("dd", {}, ship), el("dt", {}, "Page total"), el("dd", {}, field(form, "total", "Page total", { inputMode: "numeric" }))),
-    form.unclear.length > 0 && el("p", { class: "top" }, `Not clear in the photo: ${form.unclear.join(", ")}.`, tick(form, "Top of the page compared")),
-    el("table", { class: "values edit" }, el("thead", {}, el("tr", {}, ["Carton", "to", "Size", "Pieces", "#Cartons x pieces", "Net kg", "Gross kg", ""].map(h =>
-      el("th", { class: h.startsWith("#") ? "number" : "", scope: "col" }, h.replace("#", ""))))), body),
+    el("dl", { class: "facts edit" }, facts.slice(0, 3), fact("ship", "Ship", ship), facts.slice(3),
+      fact("total", "Page total", field(form, "total", "Page total", { inputMode: "numeric" }))),
+    topNote,
+    el("table", { class: "values edit" }, el("thead", {}, el("tr", {}, ["Carton", "to", "Size", "Pieces", "#Cartons x pieces", "Net kg", "Gross kg", ...(ticks ? ["Compared"] : []), ""].map(h =>
+      el("th", { class: h.startsWith("#") ? "number" : h === "Compared" ? "ticked" : "", scope: "col" }, h.replace("#", ""))))), body),
     el("div", { class: "finish" }, sums, el("div", { class: "buttons" }, more, send)))));
   look();
 }
