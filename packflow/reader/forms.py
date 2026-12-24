@@ -99,13 +99,13 @@ def lean(page: Page) -> float:
     """How far the upright lines of a printed table lean, as pixels to the right for each row of pixels down. 0 when there is no such table."""
     if len(lines := uprights(page)) > COLUMNS:
         return float(np.median([(x[-1] - x[0]) / len(x) for x in lines]))
-    dark = cv2.resize(_dark(page), None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+    dark = cv2.resize(_dark(page), None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA)
     h, w = dark.shape
     best = COLUMNS, 0.0
     for by in np.arange(-0.18, 0.181, 0.02):
         level = cv2.warpAffine(dark, np.float32([[1, -by, by * h / 2], [0, 1, 0]]), (w, h))
-        level = cv2.morphologyEx((level > 60).astype(np.uint8), cv2.MORPH_OPEN, np.ones((int(0.6 * PITCH), 1), np.uint8))
-        full = cv2.dilate(level, np.ones((1, 5), np.uint8)).sum(0) > REACH * h
+        level = cv2.morphologyEx((level > 50).astype(np.uint8), cv2.MORPH_OPEN, np.ones((int(0.3 * PITCH), 1), np.uint8))
+        full = cv2.dilate(level, np.ones((1, 3), np.uint8)).sum(0) > REACH * h
         best = max(best, (int((np.diff(full.astype(np.int8)) == 1).sum()), float(by)), key=lambda b: b[0])
     return best[1]
 
