@@ -518,9 +518,14 @@ def _totals(ink: np.ndarray, labels: np.ndarray, stats: np.ndarray, ids: np.ndar
         if bar[i] and row[i] >= last:
             ys, xs = np.nonzero(labels == i)
             angles.append(np.degrees(np.arctan(np.polyfit(xs, ys, 1)[0])))
+    members: dict[int, list[int]] = {}
+    for i in below:                                                     # once for each stroke: a page full of notes has hundreds of both
+        x, y, w, h = stats[i, :4]
+        own = labels[y:y + h, x:x + w] == i
+        members.setdefault(int(group[y:y + h, x:x + w][own][0]), []).append(i)
     out = []
     for k in sorted(range(1, n), key=lambda k: box[k, 1]):
-        parts = [i for i in below if group[labels == i][0] == k]
+        parts = members.get(k, [])
         w, h = stats[parts, 2], stats[parts, 3]
         digits = np.count_nonzero((h > 0.2 * PITCH) & (w < 1.5 * h)) + 2 * np.count_nonzero((w > 0.9 * PITCH) & (h > 0.35 * PITCH))
         if digits < 2 or all(_is_straight(labels, stats, i) for i in parts):
