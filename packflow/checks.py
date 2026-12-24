@@ -19,7 +19,7 @@ WHOLE = {BLANK: "The paper has no ruled lines. Compare every line with the photo
 HEAVIEST = 12000       # grams per carton; the ERP refuses more and sets the weight to 0
 # Unusual, but it can be true: a person who has looked into the carton may say so. "paper": the paper contradicts itself on this line.
 # "colour": what only a look into the ERP can tell.
-CONFIRM = ("piece_weight", "quantity", "paper", "colour", "new_box")
+CONFIRM = ("piece_weight", "quantity", "paper", "colour", "new_box", "box_count")
 
 
 def kg(grams: int) -> str:
@@ -62,6 +62,19 @@ def boxes_of(sheet: Sheet) -> dict[int, tuple[int, int, int]]:
         return dict(zip(pair, sorted(written, key=volume, reverse=True)))
     used = {r.gross - r.net for r in sheet.rows} & set(pair)
     return {weight: written[0] for weight in used} if len(written) == len(used) == 1 else {}
+
+
+def _by_box(sheet: Sheet) -> list[Problem]:
+    """"40x30x40 = 15, 40x30x20 = 5" on the page proves the weights: 6.400 read as 6.100 makes a small carton of a full one."""
+    boxes, have = boxes_of(sheet), Counter()
+    for r in sheet.rows:
+        if r.gross - r.net not in boxes:
+            return []                                                   # that has a message of its own
+        have[box_text([boxes[r.gross - r.net]])] += r.cartons
+    if all(have[size] == n for size, n in sheet.by_box.items()):
+        return []
+    said = " and ".join(f"{n} {'carton' if n == 1 else 'cartons'} of {size}" for size, n in sheet.by_box.items())
+    return [Problem("box_count", f"The paper says {said}, but by the weights there are {' and '.join(str(have[size]) for size in sheet.by_box)}. Compare gross and net of every line")]
 
 
 def _boxes(sheet: Sheet) -> list[Problem]:
@@ -143,7 +156,7 @@ def check(sheet: Sheet) -> list[Problem]:
     elif sheet.total != pieces:
         add("total", f"The lines add up to {pieces}, the page total says {sheet.total}")
     out += _piece_weights(sheet.rows)
-    return out + _boxes(sheet)
+    return out + _boxes(sheet) + _by_box(sheet)
 
 
 def too_heavy(sheet: Sheet) -> list[Problem]:

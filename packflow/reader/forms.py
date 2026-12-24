@@ -13,7 +13,7 @@ import numpy as np
 
 from ..checks import BOXES, PAIRS, box_text
 from ..sheet import PRINTED
-from .parse import _grams, distance
+from .parse import BOX_COUNT, _grams, distance
 from .prepare import PITCH, Page, PhotoError, straighten
 from .recognise import ALPHABET, Later, Text
 
@@ -385,6 +385,8 @@ def _heading(page: Page, bottom: float, ink: np.ndarray, look: Callable) -> list
         if any(TWO_X.search(t.upper()) for t in texts):                 # "40x30x40 = 68", or printed, with the number beside it
             if value is not None or any(re.search(r"[=\-] ?\d", t) for t in texts):
                 out.append(("BOX", own))
+                if value is not None:
+                    out.append(("CARTONS", value))                      # so many of them, in the box beside it
             continue
         half = len(texts) // 2                                          # each reader looks twice: as at a heading, and as at a carton line
         read = [{_name_in(t) for t in texts[i::half]} for i in range(half)]
@@ -468,8 +470,15 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
     sums = [r for r in sums if whole in number[r, table.total]][:1] or sorted(sums, key=lambda r: -max(number[r, table.total]))[:1]
     top = page.rules[table.rows[0] - 2] if table.rows[0] > 1 else 0         # without the names of the columns
     head = _heading(page, top, clean_ink(page, LOOKS[0], shared), lambda crop: [read(m, crop, kind)[1].text for kind in ("header", "carton") for m in models])
-    packed = [_box_size([read(m, crop, kind)[1].text for kind in ("header", "carton") for m in models]) for name, crop in head if name == "BOX"]
-    head = [(name, crop) for name, crop in head if name != "BOX"]
+    packed, by_box = [], {}
+    for name, crop in head:
+        if name in ("BOX", "CARTONS"):
+            seen = [read(m, crop, kind)[1].text for kind in ("header", "carton") for m in models]
+            if name == "BOX":
+                packed.append(_box_size(seen))
+            if packed[-1][0] and (n := _so_many(seen, name == "CARTONS")):
+                by_box[box_text([packed[-1][0]])] = n
+    head = [(name, crop) for name, crop in head if name not in ("BOX", "CARTONS")]
     kinds = ["header"] * len(head) + ["carton"] * len(table.rows) + ["total"] * len(sums)
 
     def box(look: int, model, r: int, c: int) -> tuple[np.ndarray, Text] | None:
@@ -522,6 +531,7 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
 
     sheet, sources = in_stages(kinds, see, max(1, len(models) // 2), development, orders, FIRST, LONGEST)
     sheet.box = box_text(sorted(dict.fromkeys(size for size, _ in packed if size), key=lambda b: -b[0] * b[1] * b[2])[:2])
+    sheet.by_box = {size: n for size, n in by_box.items() if size in sheet.box}
     if packed and not all(clear for _, clear in packed) and HEAD["box"] not in sheet.doubts:
         sheet.doubts.append(HEAD["box"])
     sheet.doubts.append(PRINTED)
@@ -567,6 +577,13 @@ def _from_boxes(row, first: int, last: int, size: str, count, pieces, total, net
     pairs = Counter((x, y) for t in net for x in _weights([t]) for u in gross for y in _weights([u]) if y - x in empty)
     if pairs:
         row.net, row.gross = pairs.most_common(1)[0][0]
+
+
+def _so_many(texts: Sequence[str], alone: bool) -> int:
+    """The number of cartons beside a box size, or behind it: "40x30x40 = 53". 0 when fewer than half of the looks agree."""
+    found = Counter(int(m[1]) for t in texts if (m := re.fullmatch(r"\D{0,2}(\d{1,3})\D{0,2}", t.strip()) if alone else BOX_COUNT.search(t.upper()) and re.search(r"(\d{1,3})\D*$", t)))
+    n, times = found.most_common(1)[0] if found else (0, 0)
+    return n if 2 * times >= len(texts) else 0
 
 
 def _box_size(texts: Sequence[str]) -> tuple[tuple[int, int, int] | None, bool]:

@@ -278,3 +278,14 @@ def test_the_box_size_can_be_typed_and_has_to_be_a_size():
     assert [p["code"] for p in answer["problems"]] == ["new_box"] * 2 and all(p["confirm"] for p in answer["problems"])
     done, _ = correct.judge(rec, {**form, "box": "50 x 40 x 40, 50x40x20", "confirmed": texts(answer)})
     assert done.box == "50x40x40, 50x40x20"
+
+
+def test_the_cartons_counted_by_box_stay_a_question_until_the_weight_is_right():
+    rows = [Row(1, 5, "36/38", 5, 22, 110, 10300, 9300), Row(6, 6, "36/38", 1, 15, 15, 6900, 6200)]
+    rec = record(Sheet("T10-ABC-DEMO-100", A, "100200", "BLUE", "SEA", 125, rows, box="40x30x40, 40x30x20", by_box={"40x30x40": 6}))
+    form = correct.as_form(rec)
+    first = correct.judge(rec, form)[1]
+    assert not first["ok"] and ("box_count", True) in [(p["code"], p["confirm"]) for p in first["problems"]]
+    form["rows"][1]["gross"] = "7.200"
+    sheet, answer = correct.judge(rec, form)
+    assert answer["ok"] and sheet.by_box == {"40x30x40": 6}

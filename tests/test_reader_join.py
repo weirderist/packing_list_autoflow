@@ -263,3 +263,11 @@ def test_the_look_that_saw_both_boxes_is_shown():
     assert sheet.box == "40x30x40, 40x30x20" and "box size" in sheet.doubts
     odd = {4: "BOX: 40x30x40, 47x39x21"}
     assert join([read(one, sure=0.4), read(odd, sure=0.4), read(one, sure=0.4), read(one, sure=0.4)]).box == "40x30x40"         # never a size that nobody uses
+
+
+def test_cartons_counted_by_box_need_both_readers():
+    said, other, none = ({4: f"BOX: 40x30x40{n}"} for n in (" = 4", " = 9", ""))
+    assert join([read(said), read(said)]).by_box == {"40x30x40": 4}
+    for one, two in ((said, none), (said, other), (none, none)):        # a number that only one of them saw proves nothing, and is no question either
+        sheet = join([read(one), read(two)])
+        assert sheet.by_box == {} and sheet.box == "40x30x40" and "box size" not in sheet.doubts

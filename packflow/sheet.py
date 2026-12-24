@@ -30,6 +30,7 @@ class Sheet:
     rows: list[Row] = field(default_factory=list)
     doubts: list[str] = field(default_factory=list)
     box: str = ""         # "40x30x40, 40x30x20": the full carton and the small one, or "" when the page does not say
+    by_box: dict[str, int] = field(default_factory=dict)       # "40x30x40" -> how many cartons of that size, when the page says it
 
 
 BLANK = "paper without lines"       # a doubt about every line of the sheet, see reader/blank.py

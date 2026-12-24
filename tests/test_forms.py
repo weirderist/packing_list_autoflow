@@ -230,3 +230,9 @@ def test_a_carton_number_that_no_reader_saw_so_is_a_doubt(read):
 def test_readers_that_disagree_leave_a_doubt(read):
     sheet, _ = read(A, change=lambda r, c, text, reader: "8.500" if text == "8.000" and reader % 2 else "9.500" if text == "9.000" and reader % 2 else text, head=HEAD)
     assert {"net weight", "gross weight"} <= {*sheet.rows[1].doubts} and not sheet.rows[0].doubts
+
+
+def test_the_number_of_cartons_beside_a_box_size():
+    assert forms._so_many(["53", "53", "S3", "53", "58", "53", "53", ""], True) == 53 and forms._so_many(["02", "02", "O2", "2"], True) == 2
+    assert forms._so_many(["53", "58", "S3", ""], True) == 0            # fewer than half of the looks
+    assert forms._so_many(["40X30X40 = 68", "40x30x40=68", "40X30X40 - 6B", "40X30X40"], False) == 68 and forms._so_many(["40X30X40", "40X30X40"], False) == 0

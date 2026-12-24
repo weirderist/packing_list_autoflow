@@ -31,6 +31,8 @@ def judge(record: dict, form: dict) -> tuple[Sheet | None, dict]:
     """The sheet, or None while something is wrong, and what the page shows: problems, line totals and sums."""
     sheet, problems = _read(form)
     said = {str(t) for t in form.get("confirmed", [])}
+    if record["sheet"]:
+        sheet.by_box = to_sheet(record).by_box
     if not problems:
         problems = checks.check(sheet)
         if not sheet.ship:

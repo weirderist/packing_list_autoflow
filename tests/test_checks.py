@@ -134,3 +134,16 @@ def test_only_what_the_erp_settles_itself_may_be_unclear():
     for doubt in ("order number", "ship mode", "box size", "page total", "heading", "carton lines", "second reading", "corrections"):
         sheet = good(); sheet.doubts = [doubt]
         assert codes(sheet) == {"unclear"}, doubt
+
+
+def test_the_cartons_of_each_box_on_the_paper_prove_the_weights():
+    """A gross weight of 6.400 was read as 6.100: gross minus net still fits a box, but the small one."""
+    rows = [Row(1, 3, "44/46", 3, 26, 78, 9300, 8300), Row(4, 4, "44/46", 1, 8, 8, 3600, 2900), Row(5, 5, "44/46", 1, 16, 16, 6100, 5400)]
+    sheet = Sheet("T10-ABC-DEMO-100", "123456789", "100200", "BLUE", "SEA", 102, rows, box="40x30x40, 40x30x20", by_box={"40x30x40": 4, "40x30x20": 1})
+    found = [p for p in check(sheet) if p.code == "box_count"]
+    assert [p.text for p in found] == ["The paper says 4 cartons of 40x30x40 and 1 carton of 40x30x20, but by the weights there are 3 and 2. Compare gross and net of every line"]
+    assert unanswered(found, [found[0].text]) == []                     # the writer may have counted wrongly: a person can say so
+    rows[2].gross = 6400
+    assert "box_count" not in codes(sheet)
+    sheet.by_box = {}
+    assert "box_count" not in codes(sheet)

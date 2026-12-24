@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 
@@ -441,7 +441,7 @@ LABELS = {"style": ("STYLENO", "STYLE", "STYLENAME", "STYLENUMBER"), "order": ("
 # Lines at the top that say nothing about the packing. "PAGE 2" is not one of them: a list on two pages must stop.
 HARMLESS = re.compile(r"\W*(?:DATE|DT|BUYER|SUPPLIER|PACKING ?LIST)\b")
 STYLE_LIKE = re.compile(r"(?:[A-Z]{1,2}[ .\-]+)?[A-Z]\d\d[A-Z]\d\d[ .\-]+[A-Z][A-Z .\-]*[ .\-]\d{2,4}[A-Z]?")         # no colour looks like this
-BOX_COUNT = re.compile(r"(\d\d ?[X×*] ?\d\d ?[X×*] ?\d\d) ?[=\-:.] ?\d{1,3}(?!\d| ?[X×*])")       # 40x30x40 = 12: so many cartons of that size
+BOX_COUNT = re.compile(r"(\d\d ?[X×*] ?\d\d ?[X×*] ?\d\d) ?[=\-:.] ?(\d{1,3})(?!\d| ?[X×*])")       # 40x30x40 = 12: so many cartons of that size
 BOX_WORDS = re.compile(r"\b(?:FULL|BIG|LARGE|SMALL|HALF|AND|CTN|CARTON)\b")
 DATE = re.compile(r"\D{0,8}(?:0?[1-9]|[12]\d|3[01])[-./ ]{1,3}(?:0?[1-9]|1[0-2])[-./ ]{1,3}(?:20)?\d\d\W*")
 MODES = {"SEA": "SEA", "BYSEA": "SEA", "AIR": "AIR", "BYAIR": "AIR"}
@@ -516,10 +516,22 @@ def entries(line: Written) -> list[Written]:
     return [replace(line, text=line.text[a:b], confidence=line.confidence[a:b] if known else line.confidence) for a, b in parts(line.text)]
 
 
-def _boxes_in(value: str) -> list[tuple[int, int, int]] | None:
+def _box_line(value: str) -> str:
     value = BOX_WORDS.sub(" ", value).replace("O", "0").replace("I", "1")
-    value = re.sub(r"(?<!\d)([1-9]\d)([1-9]\d) ?(?=[X×*] ?\d\d(?!\d| ?[X×*]))", r"\1X\2", value)              # 4030x40: no side of a carton has four digits
-    return box_sizes(BOX_COUNT.sub(r"\1 ", value))
+    value = re.sub(r"(?<=\d) ?T ?(?=\d\d(?!\d))", "X", value)                                                    # 40x30T20
+    return re.sub(r"(?<!\d)([1-9]\d)([1-9]\d) ?(?=[X×*] ?\d\d(?!\d| ?[X×*]))", r"\1X\2", value)               # 4030x40: no side of a carton has four digits
+
+
+def _boxes_in(value: str) -> list[tuple[int, int, int]] | None:
+    return box_sizes(BOX_COUNT.sub(r"\1 ", _box_line(value)))
+
+
+def _by_box(values: Iterable[str]) -> dict[str, int]:
+    """How many cartons of each size the page says: "40x30x40 = 15"."""
+    found: dict[str, set[int]] = {}
+    for size, n in (m for value in values for m in BOX_COUNT.findall(_box_line(value))):
+        found.setdefault(box_text(box_sizes(size) or []), set()).add(int(n))
+    return {size: n.pop() for size, n in found.items() if size and len(n) == 1}
 
 
 def _header(lines: list[tuple[int, Written]], sheet: Sheet, head: dict[str, float]) -> None:
@@ -595,7 +607,7 @@ def _header(lines: list[tuple[int, Written]], sheet: Sheet, head: dict[str, floa
             clear &= word in MODES
             value = MODES.get(word, "")
         elif name == "box":                             # one line for each box, or both in one
-            boxes = [_boxes_in(v) for v, _ in found]
+            boxes, sheet.by_box = [_boxes_in(v) for v, _ in found], _by_box(v for v, _ in found)
             clear = all(boxes)
             boxes = list(dict.fromkeys(b for some in boxes for b in some or ()))
             clear &= len(boxes) <= 2

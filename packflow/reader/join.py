@@ -105,6 +105,11 @@ def _join_heading(out: Sheet, first: Sequence[Parsed], second: Sequence[Parsed],
             setattr(out, name, next(iter(both)) if len(both) == 1 else most)
         if doubt:
             _doubt(out.doubts, HEAD[name])
+    for size in out.box.split(", "):                                    # so many cartons of that size, when both readers saw the same number most of the time
+        one, two = (Counter(p.sheet.by_box[size] for p in family if size in p.sheet.by_box) for family in (first, second))
+        n, times = max((one + two).items(), key=lambda v: v[1], default=(0, 0))
+        if one[n] and two[n] and 2 * times > sum((one + two).values()):
+            out.by_box[size] = n
     if orders and HEAD["order"] in out.doubts:
         found = {number for pair in zip(first, second) if (number := listed_order(pair, orders))}
         if len(found) == 1:

@@ -349,3 +349,10 @@ def test_a_scrap_above_the_heading_is_no_question(top, asks):
     below = parse([Written("header", t, (0.95,) * len(t)) for t in (*head[1:], ":5EB:O:TY")]).sheet
     assert "heading" in below.doubts                                     # below them it may be an entry that nobody could read
 
+
+@pytest.mark.parametrize("line, box, counts", [
+    ("BOX: 40x30x40 = 15, 40x30x20 = 5", "40x30x40, 40x30x20", {"40x30x40": 15, "40x30x20": 5}), ("BOX - 4030x40=12 40x30T20=2", "40x30x40, 40x30x20", {"40x30x40": 12, "40x30x20": 2}),
+    ("BOX: 40x30x40, 40x30x20", "40x30x40, 40x30x20", {}), ("BOX: 40x30x40 = 7", "40x30x40", {"40x30x40": 7})])
+def test_cartons_counted_by_box(line, box, counts):
+    sheet = parse([Written("header", t, (0.95,) * len(t)) for t in ("STYLE NO: T10S54-ABC-ROSE-551", "ORDER NO: 990000001", "SHIP: SEA", line)]).sheet
+    assert sheet.box == box and sheet.by_box == counts and "box size" not in sheet.doubts
