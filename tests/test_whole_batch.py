@@ -4,6 +4,7 @@ import time
 from types import SimpleNamespace
 
 import pytest
+from dataclasses import replace
 
 from packflow import paths, settings
 from packflow.engine import Engine, Parts, for_erp
@@ -24,7 +25,7 @@ def wrong_weight():
 def office(tmp_path, monkeypatch):
     monkeypatch.setenv("PACKFLOW_HOME", str(tmp_path))
     erp = PracticeErp(delay_ms=50).start()
-    sheets = {"a.jpg": wrong_weight(), "b.jpg": sheet(), "c.jpg": copy.replace(sheet(), order="999999999"), "d.jpg": sheet()}
+    sheets = {"a.jpg": wrong_weight(), "b.jpg": sheet(), "c.jpg": replace(sheet(), order="999999999"), "d.jpg": sheet()}
     for name in sheets:
         (paths.inbox() / name).write_bytes(b"\xff\xd8\xff" + name.encode())
     chosen = settings.Settings(erp_url=erp.address, user="maker", sealed=settings.seal("demo"), practice=False, look_first=False)
@@ -62,7 +63,7 @@ def test_the_erp_settles_an_unclear_order_number(office):
 
     def read_photo(photo, orders=None):
         seen.append(len(orders or {}))
-        unclear = copy.replace(sheet(), doubts=[] if "123456700" in (orders or {}) else ["order number"])
+        unclear = replace(sheet(), doubts=[] if "123456700" in (orders or {}) else ["order number"])
         return SimpleNamespace(sheet=unclear, retake=None, page=None, row_boxes=[])
     office.engine._load_parts = lambda: Parts(read_photo, lambda s: Session(for_erp(ErpSettings, s), s.practice, headless=True, patience=6), StopBatch, lists_orders=True)
     office.engine.start()

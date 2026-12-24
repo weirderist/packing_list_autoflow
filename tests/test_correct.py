@@ -1,4 +1,6 @@
 """Correcting a skipped sheet by hand. Made-up data."""
+from __future__ import annotations
+
 import copy
 import json
 from dataclasses import replace
@@ -26,7 +28,7 @@ def record(sheet=None, problems=None, **more) -> dict:
     found = problems if problems is not None else [{"code": p.code, "text": p.text, "row": p.row} for p in (check(sheet) if sheet else [])]
     values = json.loads(json.dumps(sheet, default=vars)) if sheet else None
     return {"sheet": values, "problems": found, "boxes": [[0, 10 * i, 5, 5] for i in range(len(sheet.rows) if sheet else 0)],
-            "confirmed": [], "by_hand": ""} | more
+            "confirmed": [], "by_hand": "", **more}
 
 
 def texts(answer, only_open=True):
@@ -36,7 +38,7 @@ def texts(answer, only_open=True):
 def test_a_wrong_number_is_shown_and_can_be_corrected():
     rec = record(odd_carton())
     form = correct.as_form(rec)
-    assert form["rows"][1] | {"doubts": 0} == {"first": "6", "last": "6", "size": "36/38", "pieces": "6", "net": "3.400", "gross": "4.100", "doubts": 0,
+    assert {**form["rows"][1], "doubts": 0} == {"first": "6", "last": "6", "size": "36/38", "pieces": "6", "net": "3.400", "gross": "4.100", "doubts": 0,
                                                "unclear": False, "seen": False, "line": 1}
     sheet, answer = correct.judge(rec, form)
     assert sheet is None and not answer["ok"] and texts(answer) == ["Carton 6: net 3.400 is not usual for 6 pieces of size 36/38. About 2.500 would fit cartons 1 to 5"]
@@ -52,15 +54,15 @@ def test_a_wrong_number_is_shown_and_can_be_corrected():
 def test_a_person_can_confirm_an_unusual_weight_but_not_a_sum():
     rec, form = record(odd_carton()), correct.as_form(record(odd_carton()))
     said = texts(correct.judge(rec, form)[1])
-    sheet, answer = correct.judge(rec, form | {"confirmed": said})
+    sheet, answer = correct.judge(rec, {**form, "confirmed": said})
     assert answer["ok"] and answer["confirmed"] == said and sheet.rows[1].pieces == 6
-    other = copy.deepcopy(form) | {"confirmed": said}
+    other = {**copy.deepcopy(form), "confirmed": said}
     other["rows"][1]["net"], other["rows"][1]["gross"] = "3.600", "4.300"         # another number asks again
     assert not correct.judge(rec, other)[1]["ok"]
     form["total"] = "175"
-    wrong = texts(correct.judge(rec, form | {"confirmed": said})[1])
+    wrong = texts(correct.judge(rec, {**form, "confirmed": said})[1])
     assert wrong == ["The lines add up to 176, the page total says 175"]
-    assert not correct.judge(rec, form | {"confirmed": said + wrong})[1]["ok"]
+    assert not correct.judge(rec, {**form, "confirmed": said + wrong})[1]["ok"]
 
 
 def test_unclear_lines_count_only_after_a_person_compared_them():
@@ -83,7 +85,7 @@ def test_a_line_that_contradicts_itself_on_the_paper_stays_a_question():
     rec, form = record(sheet), correct.as_form(record(sheet))
     answer = correct.judge(rec, form)[1]
     assert texts(answer) == ["Carton 4: 1 x 30 is 30, the page says 20"] and answer["problems"][0]["confirm"]
-    assert correct.judge(rec, form | {"confirmed": texts(answer)})[1]["ok"]
+    assert correct.judge(rec, {**form, "confirmed": texts(answer)})[1]["ok"]
     form["rows"][1]["pieces"], form["total"] = "20", "80"
     form["rows"][1]["net"], form["rows"][1]["gross"] = "5.300", "6.300"
     assert correct.judge(rec, form)[1]["ok"]
@@ -96,7 +98,7 @@ def test_a_line_that_contradicts_itself_on_the_paper_stays_a_question():
     ({"net": "-5"}, "in kg, for example"), ({"size": ""}, "write the size"), ({"size": "XL"}, "write the size"), ({"net": "5.0000"}, "in kg")])
 def test_typed_text_that_is_no_value(change, words):
     form = correct.as_form(record(good(A)))
-    form["rows"][0] |= change
+    form["rows"][0].update(change)
     sheet, answer = correct.judge(record(good(A)), form)
     assert sheet is None and any(words in t for t in texts(answer)), texts(answer)
 
@@ -105,15 +107,15 @@ def test_a_sheet_that_was_not_read_is_typed_from_nothing():
     rec = record(problems=[{"code": "", "text": "The photo is blurred.", "row": None}])
     form = correct.as_form(rec)
     assert form["rows"] == [] and not correct.judge(rec, form)[1]["ok"]
-    form |= {"order": "100 000 001", "style": "T10", "article": "7", "colour": "RED", "ship": "sea", "total": "50", "rows": [
+    form.update({"order": "100 000 001", "style": "T10", "article": "7", "colour": "RED", "ship": "sea", "total": "50", "rows": [
         {"first": "1", "last": "2", "size": "44 / 46", "pieces": "20", "net": "5", "gross": "6,0"},
-        {"first": "3", "last": "", "size": '"', "pieces": "10", "net": "2.5", "gross": "3.2"}]}
+        {"first": "3", "last": "", "size": '"', "pieces": "10", "net": "2.5", "gross": "3.2"}]})
     sheet, answer = correct.judge(rec, form)
     assert answer["ok"], answer
     assert sheet.order == A and sheet.ship == "SEA" and sheet.rows == [Row(1, 2, "44/46", 2, 20, 40, 6000, 5000), Row(3, 3, "44/46", 1, 10, 10, 3200, 2500)]
-    assert texts(correct.judge(rec, form | {"ship": ""})[1]) == ["The sheet does not say Sea or Air. Choose one"]
+    assert texts(correct.judge(rec, {**form, "ship": ""})[1]) == ["The sheet does not say Sea or Air. Choose one"]
     heavy = copy.deepcopy(form)
-    heavy["rows"][0] |= {"net": "11.5", "gross": "12.5"}
+    heavy["rows"][0].update({"net": "11.5", "gross": "12.5"})
     assert "The ERP accepts at most 12.000" in " ".join(texts(correct.judge(rec, heavy)[1]))
 
 
@@ -122,14 +124,14 @@ def test_what_the_erp_found_unusual_can_be_confirmed():
     form = correct.as_form(rec)
     answer = correct.judge(rec, form)[1]
     assert texts(answer) == [QUESTION] and answer["problems"][0]["confirm"]
-    assert correct.judge(rec, form | {"confirmed": [QUESTION]})[1]["ok"]
+    assert correct.judge(rec, {**form, "confirmed": [QUESTION]})[1]["ok"]
 
 
 # --- in a batch
 
 def fix(r, number, **change):
     rec = r.store.sheet(number)
-    form = correct.as_form(rec) | change
+    form = {**correct.as_form(rec), **change}
     return form, r.engine.correct(number, form)
 
 
@@ -239,12 +241,12 @@ def test_an_answer_about_the_colour_is_not_asked_again_after_the_next_question()
     rec = record(sheet, [{"code": "colour", "text": asked, "row": None}])
     form = correct.as_form(rec)
     assert texts(correct.judge(rec, form)[1]) == [asked]
-    done, answer = correct.judge(rec, form | {"confirmed": [asked]})
+    done, answer = correct.judge(rec, {**form, "confirmed": [asked]})
     assert done and answer["confirmed"] == [asked]
     later = record(sheet, [{"code": "quantity", "text": "Size 40/42: 60 packed, 80 ordered", "row": None}], confirmed=[asked], by_hand="1")
     answer = correct.judge(later, correct.as_form(later))[1]
     assert texts(answer) == ["Size 40/42: 60 packed, 80 ordered"] and answer["confirmed"] == [asked]
-    assert asked not in texts(correct.judge(later, correct.as_form(later) | {"colour": "GREEN"})[1], only_open=False)      # it was about BLUE
+    assert asked not in texts(correct.judge(later, {**correct.as_form(later), "colour": "GREEN"})[1], only_open=False)      # it was about BLUE
 
 
 def test_the_box_size_can_be_typed_and_has_to_be_a_size():
@@ -254,8 +256,8 @@ def test_the_box_size_can_be_typed_and_has_to_be_a_size():
     rec = record(sheet)
     form = correct.as_form(rec)
     assert "The size of the box is missing" in texts(correct.judge(rec, form)[1])[0]
-    assert texts(correct.judge(rec, form | {"box": "50x40"})[1])[0].startswith("Box size: write length x width x height")
-    answer = correct.judge(rec, form | {"box": "50 x 40 x 40, 50x40x20"})[1]
+    assert texts(correct.judge(rec, {**form, "box": "50x40"})[1])[0].startswith("Box size: write length x width x height")
+    answer = correct.judge(rec, {**form, "box": "50 x 40 x 40, 50x40x20"})[1]
     assert [p["code"] for p in answer["problems"]] == ["new_box"] * 2 and all(p["confirm"] for p in answer["problems"])
-    done, _ = correct.judge(rec, form | {"box": "50 x 40 x 40, 50x40x20", "confirmed": texts(answer)})
+    done, _ = correct.judge(rec, {**form, "box": "50 x 40 x 40, 50x40x20", "confirmed": texts(answer)})
     assert done.box == "50x40x40, 50x40x20"

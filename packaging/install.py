@@ -24,7 +24,8 @@ ROOT = HERE.parent.parent
 sys.path.insert(0, str(HERE))
 import launcher  # noqa: E402
 
-RUNTIME = ("pythonw.exe", "python314.dll", "python314.zip", "vcruntime140.dll", "vcruntime140_1.dll", "_ctypes.pyd", "libffi-8.dll", "LICENSE.txt")
+PYTHON = f"python{sys.version_info[0]}{sys.version_info[1]}"          # the version's own Python runs this: python314, or python38 on Windows 7
+RUNTIME = ("pythonw.exe", f"{PYTHON}.dll", f"{PYTHON}.zip", "vcruntime140.dll", "vcruntime140_1.dll", "_ctypes.pyd", "libffi-*.dll", "LICENSE.txt", "ucrtbase.dll", "api-ms-win-*.dll")
 DESKTOP, START_MENU = "B4BFCC3A-DB2C-424C-B029-7FE99A87C641", "A77F5D77-2E2B-44C3-A6A2-ABA601054A51"
 NAME = launcher.NAME
 
@@ -71,9 +72,9 @@ def put_launcher() -> None:
     """The launcher has its own small Python, so it works when a version is broken. Files that are the same are left alone."""
     folder = ROOT / "launcher"
     folder.mkdir(exist_ok=True)
-    (HERE / "launcher._pth").write_text("python314.zip\n.\n", "ascii")
-    pairs = [(HERE / "python" / name, folder / name) for name in RUNTIME]
-    pairs += [(HERE / "launcher.py", folder / "launcher.py"), (HERE / "launcher._pth", folder / "python314._pth")]
+    (HERE / "launcher._pth").write_text(f"{PYTHON}.zip\n.\n", "ascii")
+    pairs = [(file, folder / file.name) for name in RUNTIME for file in sorted((HERE / "python").glob(name))]
+    pairs += [(HERE / "launcher.py", folder / "launcher.py"), (HERE / "launcher._pth", folder / f"{PYTHON}._pth")]
     for source, target in pairs:
         if target.exists() and filecmp.cmp(source, target, shallow=False):
             continue

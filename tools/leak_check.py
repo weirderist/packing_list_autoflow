@@ -8,7 +8,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BANNED_FILES = re.compile(r"(^|/)(data|notes|inbox)/|(^|/)CLAUDE(\.local)?\.md$|\.(jpe?g|heic|mp4|db|env)$|(^|/)\.env", re.I)
-PRIVATE_IP = re.compile(r"\b(?:192\.168|10\.\d+|172\.(?:1[6-9]|2\d|3[01]))\.\d+\.\d+\b")
+PART = r"(?:25[0-5]|2[0-4]\d|[01]?\d?\d)"         # 0 to 255: a version number like 10.0.99999.0 is no address
+PRIVATE_IP = re.compile(rf"\b(?:192\.168|10\.{PART}|172\.(?:1[6-9]|2\d|3[01]))\.{PART}\.{PART}\b")
 
 
 def private_words(root: Path = ROOT) -> set[str]:

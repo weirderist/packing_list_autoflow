@@ -19,6 +19,7 @@ from functools import lru_cache
 import numpy as np
 
 from ..checks import CONFIRM, PAIRS, size_numbers, check
+from ..older import together
 from ..sheet import Row, Sheet
 from .parse import (CORRECTIONS, FIELDS, HEAD, HEADER, LINE, Ink, NAMES, TOTAL, WEIGHS, Parsed, Written, _before, _cartons, _corrects, _counted, _doubt, _label, _mode, _plain, _size, _weights,
                     entries, parse, parse_line, parts, settle, spare)
@@ -693,7 +694,7 @@ def _table(lines: Sequence[Written], meanings: dict, limits: Limits) -> Table | 
 def _totals(lines: Sequence[Written], tables: Sequence[np.ndarray]) -> tuple[dict[int, float] | None, float]:
     """Every page total that the ink allows, with its cost, and the least cost of the others. None: no total is written."""
     totals, whole = None, DEPTH
-    for line, prob in zip(lines, tables, strict=True):
+    for line, prob in together(lines, tables):
         if line.kind == "total":
             values, full = numbers(prob)
             whole = min(whole, full)
@@ -740,7 +741,7 @@ def _once(known: dict | None, key: tuple, table: np.ndarray, make):
 def _meanings(lines: Sequence[Written], tables: Sequence[np.ndarray], known: dict | None = None, raw: Sequence[np.ndarray] = ()) -> dict[int, tuple[list[Choice], float]]:
     """`raw`: the tables as the reader gave them, by which `known` finds them again."""
     found = {i: _once(known, ("choices", id(raw[i]), line.kind) if known is not None else (), raw[i] if known is not None else prob, lambda: choices(prob))
-             for i, (line, prob) in enumerate(zip(lines, tables, strict=True)) if line.kind in ("carton", "correction")}
+             for i, (line, prob) in enumerate(together(lines, tables)) if line.kind in ("carton", "correction")}
     # "13 - 38 - 1x12" is carton 13 of size 38, or size 13 in carton 38. One hand writes one order, and the whole page shows which.
     price = {way: sum(min((c.cost for c in ways if c.size_first == way), default=DEPTH) for ways, _ in found.values()) for way in (False, True)}
     if abs(price[False] - price[True]) > DEPTH:
@@ -753,7 +754,7 @@ def decode_page(lines: Sequence[Written], tables: Sequence[np.ndarray], limits: 
     """`lines` as parse() takes them, `tables` the same recogniser's probabilities for each line. The result goes to join() like parse()'s.
     `known`: an empty dict, given again with every look at the same page, saves working out what has not changed."""
     lines, raw = settle(lines), tables
-    tables = [without(prob, line.kind) for line, prob in zip(lines, tables, strict=True)]
+    tables = [without(prob, line.kind) for line, prob in together(lines, tables)]
     plain = parse(lines)
     out = _header(plain, lines, tables, limits, known, raw)
     meanings = _meanings(lines, tables, known, raw)
@@ -955,7 +956,7 @@ def _twins(prob: np.ndarray, row: Row, least: float) -> tuple[float, float]:
     return twin, one
 
 
-Digits = list[tuple[int, int, int]]         # place in the text, digit, what it is worth in grams
+Digits = "list[tuple[int, int, int]]"         # place in the text, digit, what it is worth in grams
 
 
 @lru_cache(4096)

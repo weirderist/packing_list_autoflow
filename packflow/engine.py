@@ -6,7 +6,6 @@ idle -> running -> finishing -> idle, running -> pausing -> paused -> running, a
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import os
@@ -20,6 +19,7 @@ from pathlib import Path
 from . import checks, correct, inbox, paths, settings
 from .inbox import Refused
 from .known import Known, not_found, sure_number
+from .older import sha256
 from .reader import ReaderError
 from .sheet import Sheet, colour_key
 from .store import OPEN, Store, reason, to_sheet
@@ -275,7 +275,7 @@ class Engine:
             if self.mode == "idle":
                 self._prepare()
             fresh = {"problems": [], "erp_no": ""}
-            new = lambda s: fresh if keep and self.store.sheet(s)["by_hand"] else fresh | READ_AGAIN
+            new = lambda s: fresh if keep and self.store.sheet(s)["by_hand"] else {**fresh, **READ_AGAIN}
             moved = [s for s in sheets if self.store.move(s, before, "waiting", **new(s), **values)]
             if not moved:
                 raise Refused(refusal)
@@ -721,7 +721,7 @@ class Engine:
             return self._next_for(record, sheet, [{"code": p.code, "text": p.text, "row": p.row} for p in left], chosen.practice)
         try:
             with open(photo, "rb") as file:
-                fingerprint = hashlib.file_digest(file, "sha256").hexdigest()
+                fingerprint = sha256(file)
         except OSError:
             return "retake", {"problems": [reason("The photo file is missing. Add the photo again.")]}
         self.store.set_hash(record["id"], fingerprint)
@@ -734,7 +734,7 @@ class Engine:
             if sheet is not None:
                 values["sheet"] = sheet
             if reading.retake or sheet is None:
-                return "retake", values | {"problems": [reason(reading.retake or "No packing list was found in the photo")]}
+                return "retake", {**values, "problems": [reason(reading.retake or "No packing list was found in the photo")]}
             problems = [{"code": p.code, "text": p.text, "row": p.row} for p in checks.check(sheet)]
         except ReaderError:
             raise
@@ -748,12 +748,12 @@ class Engine:
         if chosen.look_first and not problems:
             problems.append(reason(LOOK_FIRST))
         state, after = self._next_for(record, sheet, problems, chosen.practice)
-        return state, values | after
+        return state, {**values, **after}
 
     def _next_for(self, record: dict, sheet: Sheet, problems: list[dict], practice: bool) -> tuple[str, dict]:
         """What comes after reading. When the order number is clear, an order that is entered already or that the ERP does not know is found out first."""
         if problems and sure_number(sheet):
-            mine = record | {"order_no": sheet.order, "sheet": asdict(sheet)}
+            mine = {**record, "order_no": sheet.order, "sheet": asdict(sheet)}
             for twin in self.store.same_orders(mine, practice):
                 if _same_list(mine, twin):
                     return "already", {"problems": [reason(f"Order {sheet.order} {_where(twin)}")]}

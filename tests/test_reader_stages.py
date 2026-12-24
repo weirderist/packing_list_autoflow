@@ -70,7 +70,7 @@ def test_what_another_look_contradicts_is_asked():
     """Both readers are sure of 1.0 kg less in the other looks."""
     line, weak = ROW + 5, (ROWS[5], {at(ROWS[5], "10.000", 3): {"7": 0.3}, at(ROWS[5], "9.000", 2): {"7": 0.3}})
     less = (ROWS[5].replace("10.000 9.000", "9.400 8.400"), None)
-    changes = everywhere(line, less, less) | {(0, 0, line): (weak, weak), (2, 0, line): ((ROWS[5], None), (ROWS[5], None))}
+    changes = {**everywhere(line, less, less), (0, 0, line): (weak, weak), (2, 0, line): ((ROWS[5], None), (ROWS[5], None))}
     changes[0, 0, line] = less, (ROWS[5], None)
     assert in_stages(KINDS, see(changes), 2)[0].rows[5].doubts
 
@@ -93,7 +93,7 @@ def test_an_unclear_order_number_is_looked_at_again():
 def test_two_looks_that_show_different_order_numbers():
     other = (HEADER[1].replace("990000001", "940000001"), None)
     weak = (HEADER[1], {at(HEADER[1], "990000001", 1): {"4": 0.4}})
-    changes = everywhere(1, weak, weak, pairs=(0,)) | {(1, 0, 1): ((HEADER[1], None), (HEADER[1], None)), (2, 0, 1): (other, other)}
+    changes = {**everywhere(1, weak, weak, pairs=(0,)), (1, 0, 1): ((HEADER[1], None), (HEADER[1], None)), (2, 0, 1): (other, other)}
     assert "order number" in in_stages(KINDS, see(changes), 1)[0].doubts or in_stages(KINDS, see(changes), 1)[0].order == "940000001"
 
 
@@ -129,7 +129,7 @@ def test_pieces_that_the_page_total_does_not_prove_have_to_be_clearer():
     changes = everywhere(line, weak, weak)
     assert in_stages(KINDS, see(changes), 1)[0].rows[4].doubts == []
     unread = str(TOTAL), {0: {"3": 0.45}, 1: {"0": 0.45}}
-    changes |= everywhere(len(KINDS) - 1, unread, unread)
+    changes.update(everywhere(len(KINDS) - 1, unread, unread))
     assert "pieces" in in_stages(KINDS, see(changes), 1)[0].rows[4].doubts
 
 

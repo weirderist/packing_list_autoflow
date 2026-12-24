@@ -21,7 +21,7 @@ BOX_LIKE = re.compile(r"([1-9][05]){3}")         # 604040 can be 60x40x40 withou
 HEAD = {"style": "style", "order": "order number", "article": "article number", "colour": "colour", "ship": "ship mode", "box": "box size"}
 LINE, LINES, TOTAL, HEADER, CORRECTIONS = "line", "carton lines", "page total", "heading", "corrections"
 
-Span = tuple[int, int]
+Span = "tuple[int, int]"
 
 
 @dataclass(frozen=True)
@@ -244,7 +244,7 @@ def _after(t: str, x: int, count: int) -> Iterator[tuple[dict, bool, bool, dict[
                 values = dict(pieces=pieces, total=total, gross=max(w[:2]) if w else 0, net=min(w[:2]) if w else 0)
                 spans = {"pieces": (start, b), "total": (c, d)}
                 if w:
-                    spans |= {"gross": w[3], "net": w[4]} if w[0] >= w[1] else {"gross": w[4], "net": w[3]}
+                    spans.update({"gross": w[3], "net": w[4]} if w[0] >= w[1] else {"gross": w[4], "net": w[3]})
                 values["clear"] = bool(w) and w[2]
                 values["gross_first"] = None if not w or w[0] == w[1] else w[0] > w[1]
                 yield values, literal, fits, spans, "glued" if c == b else ""
@@ -269,9 +269,9 @@ def _ways(text: str, above: str) -> tuple[list[_Way], list[_Way]]:
             if not count_fits and not plain:
                 continue
             for right, placed, product_fits, more, special in _after(t, right_start, left["cartons"]):
-                values = left | right
+                values = {**left, **right}
                 placed &= plain
-                way = _Way(tuple(values[f] for f in FIELDS), right["gross_first"], placed and right["clear"], placed, spans | more, special)
+                way = _Way(tuple(values[f] for f in FIELDS), right["gross_first"], placed and right["clear"], placed, {**spans, **more}, special)
                 if count_fits and product_fits:
                     if way not in good:
                         good[way] = way

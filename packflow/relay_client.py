@@ -27,6 +27,7 @@ import cv2
 import numpy as np
 
 from . import paths
+from .older import without_start
 
 MAX_PHOTO = 4 * 1024 * 1024
 TIMEOUT = 20                     # seconds without any answer
@@ -166,7 +167,7 @@ class Collector:
         """Finish what a power cut or a locked file interrupted."""
         done = []
         for part in self._inbox.glob("phone-*.part"):
-            id = part.stem.removeprefix("phone-")
+            id = without_start(part.stem, "phone-")
             if id in saved:
                 done.append(self._rename(part, saved[id]))
             elif ID.fullmatch(id):
@@ -294,7 +295,6 @@ class _AuthInfo(ctypes.Structure):
                 ("aad_done", wintypes.ULONG), ("data_done", ctypes.c_ulonglong), ("flags", wintypes.ULONG)]
 
 
-AES_GCM = ctypes.c_void_p(0x1E1)         # BCRYPT_AES_GCM_ALG_HANDLE, Windows 10 and later
 TAG = 16
 
 
@@ -320,12 +320,22 @@ def _crypt(function: str, key: bytes, nonce: bytes, data: bytes, bound: bytes, t
     call.argtypes = [pointer, ctypes.c_char_p, ulong, pointer, pointer, ulong, pointer, ulong, ctypes.POINTER(ulong), ulong]
     info = _AuthInfo(size=ctypes.sizeof(_AuthInfo), version=1, nonce=nonce, nonce_size=len(nonce), bound=bound, bound_size=len(bound),
                      tag=ctypes.addressof(tag), tag_size=TAG)
-    handle, size, out = pointer(), ulong(), ctypes.create_string_buffer(max(1, len(data)))
-    if bcrypt.BCryptGenerateSymmetricKey(AES_GCM, ctypes.byref(handle), None, 0, key, len(key), 0):
+    bcrypt.BCryptOpenAlgorithmProvider.argtypes = [ctypes.POINTER(pointer), ctypes.c_wchar_p, ctypes.c_wchar_p, ulong]
+    bcrypt.BCryptSetProperty.argtypes = [pointer, ctypes.c_wchar_p, ctypes.c_wchar_p, ulong, ulong]
+    bcrypt.BCryptCloseAlgorithmProvider.argtypes = [pointer, ulong]
+    aes, handle, size, out = pointer(), pointer(), ulong(), ctypes.create_string_buffer(max(1, len(data)))
+    mode = "ChainingModeGCM"
+    # Opened by name: Windows 7 has no ready-made handle for it.
+    if bcrypt.BCryptOpenAlgorithmProvider(ctypes.byref(aes), "AES", None, 0):
         raise OSError("Windows could not prepare the key")
     try:
+        if (bcrypt.BCryptSetProperty(aes, "ChainingMode", mode, 2 * (len(mode) + 1), 0)
+                or bcrypt.BCryptGenerateSymmetricKey(aes, ctypes.byref(handle), None, 0, key, len(key), 0)):
+            raise OSError("Windows could not prepare the key")
         if call(handle, data, len(data), ctypes.byref(info), None, 0, out, len(data), ctypes.byref(size), 0):
             raise ValueError("wrong key or damaged data")
     finally:
-        bcrypt.BCryptDestroyKey(handle)
+        if handle:
+            bcrypt.BCryptDestroyKey(handle)
+        bcrypt.BCryptCloseAlgorithmProvider(aes, 0)
     return out.raw[:size.value]

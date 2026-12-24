@@ -1,0 +1,111 @@
+"""The same program runs on Windows 7 with Python 3.8 and a browser of its own."""
+from __future__ import annotations
+
+import ast
+import io
+import re
+import sys
+import zipfile
+from pathlib import Path
+
+import pytest
+from fake_release import KEY, ROOT
+
+import build
+from packflow import older, update
+
+TOO_NEW = {"removeprefix", "removesuffix", "file_digest", "is_relative_to", "with_stem", "pairwise", "batched", "randbytes", "bit_count", "UTC"}
+ARGUMENTS = {"strict", "slots", "kw_only", "ignore_cleanup_errors", "delete_on_close"}
+FILES = [*(ROOT / "packflow").rglob("*.py"), *(ROOT / "packaging").glob("*.py")]
+
+
+@pytest.mark.parametrize("file", FILES, ids=lambda f: f.relative_to(ROOT).as_posix())
+def test_nothing_in_the_program_needs_a_python_newer_than_3_8(file):
+    text = file.read_text("utf-8")
+    tree = ast.parse(text, feature_version=(3, 8))
+    notes = {id(y) for n in ast.walk(tree) for x in ([n.annotation] if isinstance(n, (ast.AnnAssign, ast.arg)) else [n.returns] if isinstance(n, ast.FunctionDef) else [])
+             if x is not None for y in ast.walk(x)}
+    for n in ast.walk(tree):
+        assert not isinstance(n, getattr(ast, "Match", ())), f"line {n.lineno}: match"
+        if isinstance(n, ast.Attribute):
+            assert n.attr not in TOO_NEW, f"line {n.lineno}: {n.attr}"
+        if isinstance(n, ast.keyword):
+            assert n.arg not in ARGUMENTS, f"line {n.value.lineno}: {n.arg}="
+        if isinstance(n, ast.BinOp) and isinstance(n.op, ast.BitOr) and id(n) not in notes:
+            assert not {type(n.left), type(n.right)} & {ast.Dict, ast.DictComp}, f"line {n.lineno}: joins dictionaries with |"
+        if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Name) and id(n) not in notes:
+            assert n.value.id not in ("list", "dict", "tuple", "set", "Mapping", "Sequence", "Callable", "Iterator", "Iterable"), f"line {n.lineno}: put this type into quotes"
+    if any(isinstance(n, ast.FunctionDef) for n in ast.walk(tree)):
+        assert "from __future__ import annotations" in text
+
+
+def test_the_little_helpers():
+    assert list(older.together([1, 2], "ab")) == [(1, "a"), (2, "b")]
+    with pytest.raises(ValueError):
+        older.together([1, 2], "abc")                       # never leaves one out in silence
+    assert older.without_start("phone-12", "phone-") == "12" and older.without_start("12", "phone-") == "12"
+    assert older.without_end("a.b", ".b") == "a" and older.without_end("a.b", "") == "a.b"
+    assert older.sha256(io.BytesIO(b"abc")).startswith("ba7816bf")
+
+
+@pytest.fixture
+def windows_7(tmp_path, monkeypatch):
+    """The program as it lies in the package for Windows 7."""
+    here = tmp_path / "versions/1.2.3"
+    (here / "app/packflow").mkdir(parents=True)
+    (here / "browser").mkdir()
+    (here / "browser/chrome.exe").write_bytes(b"")
+    (here / "browser/certificates.pem").write_text("certificates")
+    monkeypatch.setattr(older, "__file__", str(here / "app/packflow/older.py"))
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.setenv("NODE_SKIP_PLATFORM_CHECK", "")
+    return here
+
+
+def test_the_package_for_windows_7_uses_its_own_browser_and_certificates(windows_7, monkeypatch):
+    import os
+    assert older.own_browser() == str(windows_7 / "browser/chrome.exe") and older.edition() == "-Windows-7"
+    monkeypatch.setattr(sys, "getwindowsversion", lambda: (6, 1, 7601))
+    older.prepare()
+    assert os.environ["NODE_SKIP_PLATFORM_CHECK"] == "1" and os.environ["SSL_CERT_FILE"] == str(windows_7 / "browser/certificates.pem")
+
+
+def test_everywhere_else_the_browser_of_the_pc_is_used():
+    assert older.own_browser() == "" and older.edition() == ""
+
+
+def test_an_update_of_the_other_kind_is_refused(tmp_path, monkeypatch, request):
+    for kind in (build.NEW, build.WINDOWS_7):
+        file = tmp_path / f"PackingListAutoflow{kind.edition}-1.2.3.zip"
+        file.write_bytes(b"zip")
+        build.describe(file, "1.2.3", 5, KEY, kind)
+    key, new, old = build.sign.public_key(KEY).hex(), (tmp_path / "update.json").read_bytes(), (tmp_path / "update-windows-7.json").read_bytes()
+    assert update.read_offer(new, key).file == "PackingListAutoflow-1.2.3.zip"
+    with pytest.raises(update.Failed):
+        update.read_offer(old, key)
+    request.getfixturevalue("windows_7")
+    assert update.read_offer(old, key).file == "PackingListAutoflow-Windows-7-1.2.3.zip"
+    with pytest.raises(update.Failed):
+        update.read_offer(new, key)
+
+
+def test_both_packages_have_the_same_photo_library():
+    """Another version straightens a photo a little differently, and then other values are read."""
+    of = lambda name: re.search(r"^opencv-python-headless==(\S+)", (ROOT / "packaging" / name).read_text("utf-8"), re.M)[1]
+    assert of("lock.txt") == of("lock-windows-7.txt")
+
+
+def test_what_a_person_extracts_on_windows_7_is_complete(tmp_path):
+    folder, file = tmp_path / "package", tmp_path / "PackingListAutoflow-Windows-7-1.2.3.zip"
+    (folder / "python").mkdir(parents=True)
+    for name in ("python.exe", "python38.dll", "python38._pth"):
+        (folder / "python" / name).write_bytes(b"x")
+    file.write_bytes(b"zip")
+    with zipfile.ZipFile(build.first_installation(folder, file, "1.2.3")) as made:
+        names = {n.partition("/")[2] for n in made.namelist()}
+        cmd = made.read("Packing List Autoflow for Windows 7/Install.cmd")
+        assert made.read("Packing List Autoflow for Windows 7/files/python/python38._pth") == b"python38.zip\n.\n"
+    text = cmd.decode("ascii")
+    assert not re.search(r"@[A-Z0-9]+@", text) and cmd.count(b"\n") == cmd.count(b"\r\n")
+    for name in re.findall(r"%HERE%(files[^\"]+)\"", text):
+        assert name.replace("\\", "/") in names, name

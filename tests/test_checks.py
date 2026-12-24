@@ -1,7 +1,9 @@
 """The rules a sheet must pass. All values here are made up."""
-import copy
+from __future__ import annotations
+
 
 import pytest
+from dataclasses import replace
 
 from packflow.checks import box_sizes, boxes_of, check, unanswered
 from packflow.sheet import Row, Sheet
@@ -83,7 +85,7 @@ def test_weight_that_does_not_suit_the_pieces():
 
 def test_totals_and_header():
     for change, code in [(dict(total=99), "total"), (dict(total=None), "total"), (dict(order="12345678"), "order"), (dict(rows=[]), "empty")]:
-        sheet = copy.replace(good(), **change)
+        sheet = replace(good(), **change)
         assert code in codes(sheet)
 
 

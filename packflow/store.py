@@ -89,7 +89,7 @@ class Store:
 
     def batches(self) -> list[dict]:
         """Newest first, each with the number of sheets per state."""
-        found = {b["id"]: b | {"counts": {}} for b in self._all("select * from batches order by id desc")}
+        found = {b["id"]: {**b, "counts": {}} for b in self._all("select * from batches order by id desc")}
         for r in self._all("select batch, state, count(*) as n from sheets where state != 'removed' group by batch, state"):
             found[r["batch"]]["counts"][r["state"]] = r["n"]
         return [b for b in found.values() if b["counts"]]
@@ -154,7 +154,7 @@ class Store:
         if isinstance(values.get("sheet"), Sheet):
             values["order_no"] = values["sheet"].order
             values["sheet"] = json.dumps(asdict(values["sheet"]))
-        values |= {"state": state, "updated": now()}
+        values.update(state=state, updated=now())
         with self._lock:
             done = self._run(f"update sheets set {', '.join(f'{k} = ?' for k in values)} where id = ? and state in ({_marks(before)})",
                              [*values.values(), sheet, *before]).rowcount == 1
@@ -212,7 +212,7 @@ class Store:
 
 
 def to_sheet(record: dict) -> Sheet:
-    return Sheet(**record["sheet"] | {"rows": [Row(**r) for r in record["sheet"]["rows"]]})
+    return Sheet(**{**record["sheet"], "rows": [Row(**r) for r in record["sheet"]["rows"]]})
 
 
 def _marks(values: tuple) -> str:
@@ -220,5 +220,5 @@ def _marks(values: tuple) -> str:
 
 
 def _unpacked(row: dict) -> dict:
-    return row | {"sheet": json.loads(row["sheet"]) if row["sheet"] else None, "boxes": json.loads(row["boxes"]), "problems": json.loads(row["problems"]),
+    return {**row, "sheet": json.loads(row["sheet"]) if row["sheet"] else None, "boxes": json.loads(row["boxes"]), "problems": json.loads(row["problems"]),
                   "confirmed": json.loads(row["confirmed"])}

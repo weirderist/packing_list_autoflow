@@ -1,0 +1,11 @@
+# Windows 7: Python 3.8 and the newest versions that ask Windows for nothing that Windows 7 lacks (checked file by file). opencv must be the same version as in
+# requirements.txt: an older one straightens the photos differently, and then other values are read. onnxruntime after 1.14 needs Windows 8.
+greenlet==2.0.1 --hash=sha256:d6ee1aa7ab36475035eb48c01efae87d37936a8173fc4d7b10bb02c2d75dd8f6
+msvc-runtime==14.34.31931 --hash=sha256:0ab774f87001a9707f6a538b0af0d17c6eb417db33ca2b43c286becf01e05c6d
+numpy==1.24.4 --hash=sha256:692f2e0f55794943c5bfff12b3f56f99af76f902fc47487bdfe97856de51a706
+onnxruntime==1.14.1 --hash=sha256:de40a558e00fc00f92e298d5be99eb8075dba51368dabcb259670a00f4670e56
+opencv-python-headless==5.1.0.95 --hash=sha256:2fd11ce2e88feb28869ad5762a31546ce0062e7c55c130c425ccd3918a19e4fa
+pillow==10.4.0 --hash=sha256:5161eef006d335e46895297f642341111945e2c1c899eb406882a6c61a4357ab
+playwright==1.29.1 --hash=sha256:4cc60189e77db718924c58fbee46af25c77ef5509665999f2ca960225a1f49df
+pyee==9.0.4 --hash=sha256:9f066570130c554e9cc12de5a9d86f57c7ee47fece163bbdaa3e9c933cfbdfa5
+typing-extensions==4.12.2 --hash=sha256:04e5ca0351e0f3f85c6853954072df659d0d13fac324d0072316b67d7794700d

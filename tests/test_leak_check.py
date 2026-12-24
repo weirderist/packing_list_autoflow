@@ -35,6 +35,15 @@ def test_private_things_are_refused(repo, name, text):
     assert leak_check.main(repo) == 1
 
 
+def test_every_address_of_an_office_network_is_found_and_a_version_number_is_none():
+    parts = [0, 1, 9, 10, 99, 100, 199, 200, 249, 250, 255]
+    for start in ("10.0", "10.255", "192.168", "172.16", "172.31"):
+        for a in parts:
+            for b in parts:
+                assert leak_check.PRIVATE_IP.search(f"x http://{start}.{a}.{b}/y"), (start, a, b)
+    assert not leak_check.PRIVATE_IP.search("runtime-10.0." + "20348.0-x")
+
+
 def test_without_a_word_list_nothing_is_allowed(repo):
     (repo / "data/samples/truth.txt").unlink()
     stage(repo, "app.py", "x")

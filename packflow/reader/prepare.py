@@ -101,14 +101,34 @@ def _pitch(lines: np.ndarray) -> float:
     return float(next(i for i in peaks if total[i] > 0.7 * best))
 
 
-def _upside_down(red: np.ndarray) -> bool:
+def _without_table(red: np.ndarray) -> np.ndarray:
+    """The red print without broad reddish areas: a brown table next to the page, fingers."""
+    return cv2.subtract(red, cv2.dilate(cv2.morphologyEx(red, cv2.MORPH_OPEN, np.ones((25, 25), np.uint8)), np.ones((9, 9), np.uint8)))
+
+
+def _upside_down(red: np.ndarray, table: np.ndarray, pitch: float) -> bool:
     """True when the red margin is on the right and the red header at the bottom (ruled lines already level)."""
-    h, w = red.shape
+    red = cv2.subtract(red, table)
+    wide = np.ones((max(15, int(0.4 * pitch)),) * 2, np.uint8)
+    red = cv2.subtract(red, cv2.dilate(cv2.morphologyEx(red, cv2.MORPH_OPEN, wide), np.ones((9, 9), np.uint8)))      # fingers
     v = cv2.morphologyEx(red, cv2.MORPH_OPEN, np.ones((41, 1), np.uint8)).sum(0).astype(float)
     a = cv2.morphologyEx(red, cv2.MORPH_OPEN, np.ones((1, 41), np.uint8)).sum(1).astype(float)
     def lean(p: np.ndarray) -> float:       # -1: all at the start, +1: all at the end
         return float((p * np.linspace(-1, 1, len(p))).sum() / (p.sum() + 1e-6))
     return lean(v) + 1.5 * lean(a) > 0
+
+
+def _brown_table(img: np.ndarray, pitch: float) -> np.ndarray:
+    """0/255 mask of a brown table around the page and of what is next to it, found in the photo as it is: improved, its rim looks like red print."""
+    small = cv2.resize(img, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA)
+    b, g, r = (c.astype(np.int16) for c in cv2.split(cv2.blur(small, (3, 3))))
+    square = lambda n: np.ones((max(3, int(n * pitch / 4)),) * 2, np.uint8)
+    warm = (((r - g) * 8 > r) & ((r - b) * 5 > r)).astype(np.uint8) * 255
+    warm = cv2.copyMakeBorder(warm, 40, 40, 40, 40, cv2.BORDER_REPLICATE)             # a narrow strip at the edge of the photo goes on outside it
+    warm = cv2.dilate(cv2.morphologyEx(warm, cv2.MORPH_OPEN, square(0.4)), square(0.9))[40:-40, 40:-40]
+    if warm.mean() > 0.6 * 255:                                                       # the light is brown, not a table
+        warm[:] = 0
+    return cv2.resize(warm, (img.shape[1], img.shape[0]), interpolation=cv2.INTER_NEAREST)
 
 
 def _slopes(lines: np.ndarray, pitch: float) -> np.ndarray:
@@ -222,7 +242,7 @@ def _page_sides(lines: np.ndarray, rows: list[int], pitch: float) -> tuple[int, 
 
 def _red_lines(red: np.ndarray, rules: list[int]) -> tuple[int, int]:
     """(y of the red line under the header, x of the red margin line) on a finished page."""
-    red = cv2.subtract(red, cv2.dilate(cv2.morphologyEx(red, cv2.MORPH_OPEN, np.ones((25, 25), np.uint8)), np.ones((9, 9), np.uint8)))   # table, fingers
+    red = _without_table(red)
     a = cv2.blur((cv2.morphologyEx(red, cv2.MORPH_OPEN, np.ones((1, 61), np.uint8)) > 0)[:, :int(red.shape[1] * 0.6)].mean(1).reshape(-1, 1), (1, 15)).ravel()
     a = a[:max(rules[0] + PITCH, int(len(a) * 0.45))]
     a[:PITCH] = 0
@@ -245,7 +265,7 @@ def straighten(img: np.ndarray) -> Page:
     pitch = _pitch(lines)
     if pitch == 0:
         raise lost
-    if _upside_down(red_print(flat)):
+    if _upside_down(red_print(flat), _brown_table(img, pitch), pitch):
         turned += 180
         img, flat, lines = (cv2.rotate(i, cv2.ROTATE_180) for i in (img, flat, lines))
     brightness = float(np.median(_paper(img)))

@@ -1,4 +1,6 @@
 """The ERP entry against the practice ERP. Needs Chrome. All values are made up."""
+from __future__ import annotations
+
 import copy
 import json
 from dataclasses import replace
@@ -82,7 +84,7 @@ def test_an_order_with_nothing_left_to_pack_is_told_so(erp, settings):
 def test_an_entered_order_is_found_in_a_slow_or_long_list(erp, settings, mode):
     erp.mode = mode
     row = {"job": "DEMO-JOB-00009", "style": "X", "order": "X", "supplier": "X", "quantity": 5}
-    erp.saved = [row | {"no": f"DEMO-IPL-{i:05}", "ref": f"{200000000 + i}-DEMO"} for i in range(30)] + [row | {"no": "DEMO-IPL-00077", "ref": "123456700-DEMO-X"}]
+    erp.saved = [{**row, "no": f"DEMO-IPL-{i:05}", "ref": f"{200000000 + i}-DEMO"} for i in range(30)] + [{**row, "no": "DEMO-IPL-00077", "ref": "123456700-DEMO-X"}]
     got = run(settings, sheet())
     assert got.state == "skipped" and "DEMO-IPL-00077" in got.reason and erp.save_requests == 0
 
@@ -102,11 +104,11 @@ def test_a_person_can_confirm_a_quantity_but_never_a_size_that_is_not_ordered(er
 
 
 def test_sheets_that_do_not_fit_the_order_are_skipped_and_the_next_one_goes_in(erp, settings):
-    unknown = copy.replace(sheet(), order="999999999")
-    other_style = copy.replace(sheet(), style="X99Y11-QQQ-WWWWW-111")
-    no_ship = copy.replace(sheet(), ship="")
-    colours = copy.replace(sheet(), order="123456900", style="T30S15-ABC-IRIS-553")
-    two_styles = copy.replace(sheet(), order="123457000", style="T40S15-ABC-NERO1-51")
+    unknown = replace(sheet(), order="999999999")
+    other_style = replace(sheet(), style="X99Y11-QQQ-WWWWW-111")
+    no_ship = replace(sheet(), ship="")
+    colours = replace(sheet(), order="123456900", style="T30S15-ABC-IRIS-553")
+    two_styles = replace(sheet(), order="123457000", style="T40S15-ABC-NERO1-51")
     short = copy.deepcopy(sheet()); short.rows = short.rows[:3]; short.total = 228
     got = run(settings, unknown, other_style, no_ship, colours, two_styles, short, sheet())
     assert [g.state for g in got] == ["no_order"] + ["skipped"] * 5 + ["entered"], got
@@ -204,7 +206,7 @@ def test_colours_that_look_alike_are_a_question():
 
 
 def test_sizes_in_another_order_in_the_erp(erp, settings):
-    got = run(settings, copy.replace(sheet(), order="123457100", style="T50S15-ABC-LOTUS-51"))
+    got = run(settings, replace(sheet(), order="123457100", style="T50S15-ABC-LOTUS-51"))
     assert got.state == "entered", got
     assert sorted((r["from"], r["to"], r["size"], r["pcs"]) for r in erp.saved[0]["rows"]) == [(1, 3, "36", 20), (4, 4, "36", 18), (5, 10, "38", 25), (11, 18, "40", 24), (19, 19, "40", 6)]
 
@@ -213,7 +215,7 @@ def test_a_long_sheet_whose_lines_scroll_under_the_totals(erp, settings):
     """In the real ERP the heading TTL PCS and lines scrolled out of sight were taken for the total."""
     pieces = [("36", 20)] * 3 + [("36", 15)] + [("38", 25)] * 5 + [("38", 20)] + [("40", 24)] * 7 + [("40", 22)]
     rows = [Row(i, i, size, 1, n, n, n * 250 + 1000, n * 250) for i, (size, n) in enumerate(pieces, 1)]
-    got = run(settings, copy.replace(sheet(), rows=rows, total=sum(n for _, n in pieces)))
+    got = run(settings, replace(sheet(), rows=rows, total=sum(n for _, n in pieces)))
     assert got.state == "entered", got
     assert [(r["from"], r["size"], r["pcs"]) for r in erp.saved[0]["rows"]] == [(i, s, n) for i, (s, n) in enumerate(pieces, 1)]
 
@@ -309,7 +311,7 @@ def test_a_person_who_signs_in_during_the_batch_is_signed_out(erp, settings):
         assert s.enter(sheet()).state == "entered"
         erp.sessions.clear()
         erp.in_use = True
-        assert s.enter(copy.replace(sheet(), order="123457100", style="T50S15-ABC-LOTUS-51")).state == "entered"
+        assert s.enter(replace(sheet(), order="123457100", style="T50S15-ABC-LOTUS-51")).state == "entered"
         assert not erp.in_use and erp.relogins == 1 and erp.save_requests == 2
 
 
@@ -329,9 +331,9 @@ def test_rules_without_a_browser():
 
 
 def test_unclear_letters_in_style_and_colour_are_settled_by_the_order_in_the_erp(erp, settings):
-    slips = copy.replace(sheet(), style="T10S54-A8C-RQSE-55", colour="BLVF", doubts=["style", "colour", "article number"])
-    other = copy.replace(slips, style="X99Y11-QQQ-WWWWW-111")
-    two_colours = copy.replace(of_colour("RED"), doubts=["colour"])
+    slips = replace(sheet(), style="T10S54-A8C-RQSE-55", colour="BLVF", doubts=["style", "colour", "article number"])
+    other = replace(slips, style="X99Y11-QQQ-WWWWW-111")
+    two_colours = replace(of_colour("RED"), doubts=["colour"])
     got = run(settings, other, two_colours, slips)
     assert [g.state for g in got] == ["skipped", "skipped", "entered"], got
     assert "style on the sheet" in got[0].reason and "RED, GREEN" in got[1].reason and "could not be read clearly" in got[1].reason
@@ -340,4 +342,4 @@ def test_unclear_letters_in_style_and_colour_are_settled_by_the_order_in_the_erp
 
 @pytest.mark.parametrize("doubt", ["order number", "ship mode", "box size", "page total", "heading", "carton lines"])
 def test_any_other_doubt_never_reaches_the_erp(erp, settings, doubt):
-    assert run(settings, copy.replace(sheet(), doubts=[doubt])).state == "skipped" and erp.save_requests == 0
+    assert run(settings, replace(sheet(), doubts=[doubt])).state == "skipped" and erp.save_requests == 0

@@ -61,7 +61,7 @@ def _all(numbers: set[int]) -> str:
 
 def not_found(sheet: Sheet, orders: Mapping[str, list[str]]) -> str:
     """The number is never put right by itself, but an order that differs by one or two digits and has the same style is worth a hint."""
-    near = [no for no, styles in orders.items() if 0 < sum(a != b for a, b in zip(no, sheet.order, strict=False)) <= 2 and len(no) == len(sheet.order)
+    near = [no for no, styles in orders.items() if 0 < sum(a != b for a, b in zip(no, sheet.order)) <= 2 and len(no) == len(sheet.order)
             and any(same_style(sheet.style, s) for s in styles)]
     hint = f" Order {near[0]} has this style: is that the number on the paper?" if len(near) == 1 else ""
     return (f"Order {sheet.order} is not in the ERP.{hint} If the number is right, the order has not been made in the ERP yet. "

@@ -19,8 +19,8 @@ from .recognise import Text
 STAGES = [(look, pair) for pair in (0, 1) for look in (0, 2, 1, 3, 4, 5, 6)]      # which of lines.LOOKS, and which two readers: the small ones first
 HEADING = 3          # the heading is always read in this many looks: no sum shows a wrong digit in the order number, only another look does
 LONGEST = 15.0       # seconds for one page on a slow PC: after that only the heading is still looked at, and what is unclear stays unclear
-Seen = tuple[np.ndarray, Text]                                  # what one reader makes of a line: its table, and the most probable text
-See = Callable[[int, int, Mapping[int, str]], Mapping[int, tuple[Seen, Seen]]]
+Seen = "tuple[np.ndarray, Text]"                                  # what one reader makes of a line: its table, and the most probable text
+See = "Callable[[int, int, Mapping[int, str]], Mapping[int, tuple[Seen, Seen]]]"
 
 
 def in_stages(kinds: Sequence[str], see: See, pairs: int = 1, development: bool = False, orders: Orders | None = None) -> tuple[Sheet, list[int]]:

@@ -1,4 +1,6 @@
 """The photo side of the reader, on notebook pages drawn here. All values are made up."""
+from __future__ import annotations
+
 import cv2
 import numpy as np
 import pytest
@@ -51,6 +53,15 @@ def test_any_side_up(quarter):
     img = np.ascontiguousarray(np.rot90(page(), quarter))       # counter-clockwise
     assert straighten(img).turned == 90 * quarter
     assert kinds(img).count("carton") == len(ROWS)
+
+
+@pytest.mark.parametrize("quarter", [0, 1, 2, 3])
+@pytest.mark.parametrize("table", [(0, 40, 45, 60), (30, 12, 0, 90), (20, 160, 25, 35)])
+def test_a_brown_table_around_the_page_does_not_turn_it(table, quarter):
+    top, bottom, left, right = table
+    img = cv2.copyMakeBorder(page(), top, bottom, left, right, cv2.BORDER_CONSTANT, value=(70, 95, 130))
+    img = np.clip(img + np.random.default_rng(1).normal(0, 3, img.shape), 0, 255).astype(np.uint8)
+    assert straighten(np.ascontiguousarray(np.rot90(img, quarter))).turned == 90 * quarter
 
 
 @pytest.mark.parametrize("degrees", [-4, 3])

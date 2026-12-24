@@ -31,6 +31,7 @@ def make_version(folder: Path, version: str, start: str = "good", self_test: str
     (app / "__init__.py").write_text(f'__version__ = "{version}"\n')
     (app / "update.py").write_text(f"import sys\nprint({self_test!r})\nsys.exit({int(bool(self_test))})\n")
     shutil.copyfile(ROOT / "packflow/update.py", app / "real_update.py")
+    shutil.copyfile(ROOT / "packflow/older.py", app / "older.py")
     (app / "__main__.py").write_text(
         "import os, sys, time\nfrom pathlib import Path\nfrom . import __version__\n"
         "with open(Path(__file__).parents[4] / 'started.txt', 'a') as out:\n"
@@ -82,7 +83,7 @@ class ReleaseServer:
 
     def publish(self, version: str, data: bytes, key: bytes = KEY, **changes) -> None:
         name = f"PackingListAutoflow-{version}.zip"
-        offer = {"version": version, "file": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "unpacked": len(data)} | changes
+        offer = {"version": version, "file": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "unpacked": len(data), **changes}
         text = json.dumps(offer)
         self.files["/releases/latest/download/update.json"] = json.dumps({"release": text, "signature": sign.sign(key, text.encode()).hex()}).encode()
         self.files[f"/releases/download/v{version}/{name}"] = data

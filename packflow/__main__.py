@@ -1,4 +1,6 @@
 """python -m packflow: start the program and open its window. --no-window is for development, --self-test for the updater."""
+from __future__ import annotations
+
 import os
 import sys
 

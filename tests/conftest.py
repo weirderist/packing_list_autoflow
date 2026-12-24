@@ -1,4 +1,6 @@
 """No test may write outside a temporary folder: not to the owner's real program data, not into the repo, not to the desktop."""
+from __future__ import annotations
+
 import os
 import re
 import sys
@@ -16,7 +18,7 @@ refused = []
 def is_allowed(path) -> bool:
     if isinstance(path, int):
         return True
-    text = os.path.abspath(os.fsdecode(path))
+    text = os.path.abspath(re.sub(r"^\\\\\?\\", "", os.fsdecode(path)))         # Python 3.8 deletes folders by their long names
     if text.startswith("\\\\.\\") or "__pycache__" in text or ".pytest_cache" in text:
         return True
     real = os.path.normcase(os.path.realpath(text))
@@ -44,6 +46,8 @@ def pytest_configure(config):
     # A test that forgets PACKFLOW_HOME gets an empty one, never the real one. Programs started by tests inherit it.
     os.environ["PACKFLOW_HOME"] = str(Path(tempfile.mkdtemp(prefix="packflow-tests-")))
     sys.addaudithook(watch)
+    from packflow import settings
+    settings.WITHOUT_A_LOOK = True              # most tests are about what the program does alone; test_server.py checks the lock
 
 
 @pytest.fixture(autouse=True)

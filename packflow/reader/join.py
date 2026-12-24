@@ -16,7 +16,7 @@ LIMIT = 0.80        # below this a sign counts as not read, where only the text 
 HALF = 0.5          # one reader may be less sure when the other one is surer, but never below this share of what a value needs
 NO_SECOND = "second reading"
 NEAR, CLEARER = 6.0, 3.0    # nats: how badly an order of the ERP may fit the ink, and how much worse every other order has to fit
-Orders = Mapping[str, Sequence[str]]        # what the ERP knows: order number -> its styles
+Orders = "Mapping[str, Sequence[str]]"      # what the ERP knows: order number -> its styles
 
 
 def listed_order(readings: Sequence[Parsed], orders: Orders) -> str:

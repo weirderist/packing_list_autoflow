@@ -6,12 +6,13 @@ No AI service and no paid service: everything is read on the PC.
 **This is a beta.** It reads handwritten sheets in [one format](docs/packing-list-format.pdf), on a white page with lines. Many sheets still need a person to correct some lines before they are entered. A new version comes about every week.
 
 - A sheet is entered only when every check passes: carton numbers, cartons x pieces, page total, box weights, and the order in the ERP.
+- A person compares every sheet with its photo once before it is entered.
 - A sheet with a doubt is not entered. It opens as a table next to its photo; correct it there and send it back into the batch.
 - An order that is already in the ERP is left out by itself.
 
 ## Install
 
-You need a 64-bit Windows 10 or 11 with Chrome or Edge, about 1 GB of free space and an internet connection. No administrator is needed.
+For Windows 7 see [below](#windows-7). You need a 64-bit Windows 10 or 11 with Chrome or Edge, about 1 GB of free space and an internet connection. No administrator is needed.
 
 1. Open the [newest version](https://github.com/weirderist/packing_list_autoflow/releases/latest) and click `Install-Packing-List-Autoflow.cmd`.
 2. If the browser says the file could be harmful, choose **Keep**. The file is new and not signed, so browsers and Windows do not know it yet.
@@ -22,6 +23,18 @@ You need a 64-bit Windows 10 or 11 with Chrome or Edge, about 1 GB of free space
    The password is kept on this PC only, sealed by Windows.
 
 If the installation stops, the black window says why. Start the same file again after that; nothing is lost.
+
+### Windows 7
+
+You need a 64-bit Windows 7 with Service Pack 1 and about 1.5 GB of free space. The browser for the ERP is inside the package.
+
+1. Open the [newest version](https://github.com/weirderist/packing_list_autoflow/releases/latest) and click `Packing-List-Autoflow-for-Windows-7.zip` (about 230 MB). If Chrome warns, choose **Keep**.
+2. In the folder Downloads, click the file with the **right** mouse button, choose **Extract All**, then **Extract**.
+3. Open the new folder and the folder in it, and double-click **Install**. If Windows asks, click **Run**.
+4. Keep the black window open until the program starts, then go on with step 5 above.
+
+If the black window asks for the update KB3063858, install it from Microsoft, restart the PC and start **Install** again.
+Microsoft and Google no longer repair Windows 7 or its browsers. Use this browser for the ERP only.
 
 ## First use
 
@@ -55,5 +68,7 @@ python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements-dev.txt
 .venv\Scripts\python -m tools.run_tests
 ```
+
+The package for Windows 7 has the same program with Python 3.8 and Chromium 109: `python packaging/build.py --windows-7`.
 
 Photos, order data, logins and ERP addresses are never committed.

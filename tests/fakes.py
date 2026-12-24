@@ -1,4 +1,6 @@
 """A made-up reader and ERP. The photo's text says what happens to it: b"JPG order what"."""
+from __future__ import annotations
+
 import threading
 import time
 from types import SimpleNamespace

@@ -1,4 +1,6 @@
 """From the text of the lines to a Sheet. All values are made up."""
+from __future__ import annotations
+
 import random
 
 import pytest

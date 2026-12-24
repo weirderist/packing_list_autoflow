@@ -4,6 +4,7 @@ import json
 import logging
 import threading
 import zipfile
+from pathlib import Path
 
 import pytest
 
@@ -22,7 +23,7 @@ class Page:
         self.cookie = f"packflow_{self.port}={app.token}"
 
     def ask(self, method, path, body=None, **change):
-        headers = {"Host": self.here, "Cookie": self.cookie} | ({"Origin": f"http://{self.here}"} if method == "POST" else {}) | change
+        headers = {"Host": self.here, "Cookie": self.cookie, **({"Origin": f"http://{self.here}"} if method == "POST" else {}), **change}
         line = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         line.request(method, path, body, {k: v for k, v in headers.items() if v is not None})
         answer = line.getresponse()
@@ -87,7 +88,7 @@ def test_the_link_works_once(page):
 def test_a_batch_through_the_page_and_the_password_stays_inside(page, tmp_path):
     answers = [page.ask("POST", "/api/settings", json.dumps(FORM).encode())[1]]
     assert settings.load().password == PASSWORD and settings.load().browser == "edge"
-    page.post("/api/settings", json.dumps(FORM | {"password": ""}))
+    page.post("/api/settings", json.dumps({**FORM, "password": ""}))
     assert settings.load().password == PASSWORD            # empty keeps the saved one
     for name, text in [("a", "100000001"), ("b", "100000777"), ("c", "100000666"), ("d", "100000004 wrong"), ("e", "100000888")]:
         page.post(f"/api/add?group=g&name={name}.jpg", HEAD + text.encode())
@@ -118,7 +119,7 @@ def test_a_batch_through_the_page_and_the_password_stays_inside(page, tmp_path):
 
 def test_wrong_settings_and_refusals_are_explained(page):
     for change in ({"erp_url": "ftp://x"}, {"over_percent": "abc"}, {"login": "boss"}, {"practice": "yes"}, {"look_first": "yes"}):
-        status, data, _ = page.ask("POST", "/api/settings", json.dumps(FORM | change).encode())
+        status, data, _ = page.ask("POST", "/api/settings", json.dumps({**FORM, **change}).encode())
         assert status == 409 and json.loads(data)["error"]
     assert "user name" in json.loads(page.ask("POST", "/api/start", b"")[1])["error"]
     page.post("/api/settings", json.dumps(FORM))
@@ -237,3 +238,15 @@ def test_from_the_source_code_an_update_is_refused(page):
     assert page.get("/api/state")["update"] == {"step": "idle", "version": "", "percent": 0, "text": "", "installed": False, "busy": False}
     status, data, _ = page.ask("POST", "/api/update_look", b"")
     assert status == 409 and json.loads(data)["error"] == "Only an installed program can update itself"
+
+
+def test_nobody_can_switch_the_look_of_a_person_off_until_the_readers_have_proven_themselves(page, monkeypatch):
+    page.post("/api/settings", json.dumps(FORM))
+    assert settings.load().look_first is False                  # possible in the tests only
+    monkeypatch.setattr(settings, "WITHOUT_A_LOOK", False)
+    assert settings.load().look_first is True                   # also when it was switched off in an older version
+    page.post("/api/settings", json.dumps(FORM))
+    assert json.loads(settings.paths.settings().read_text("utf-8"))["look_first"] is True
+    assert settings.load().public()["look_first_may_change"] is False
+    source = (Path(settings.__file__)).read_text("utf-8")
+    assert "\nWITHOUT_A_LOOK = False\n" in source               # change it only after a passed safety test, see notes

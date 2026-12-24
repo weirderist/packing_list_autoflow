@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass, field, replace
 from urllib.parse import urlsplit
 
 from . import paths
+from .older import own_browser
 
 CHOICES = {"login": ("supplier", "master"), "browser": ("chrome", "edge")}
 LOCK = threading.RLock()          # held from load() to save() by whoever changes something
@@ -19,6 +20,11 @@ LOCK = threading.RLock()          # held from load() to save() by whoever change
 
 class Invalid(Exception):
     """A value the person must correct. The text is shown to them."""
+
+
+# May sheets be entered that no person has compared with the photo? Only when the large safety test says so (at most 1 wrong sheet in 3,000).
+# The test of 0.9.0 did not. Until then everybody compares, whatever was chosen before.
+WITHOUT_A_LOOK = False
 
 
 @dataclass(frozen=True)
@@ -47,6 +53,8 @@ class Settings:
         out = asdict(self)
         out["password_saved"] = bool(out.pop("sealed"))
         del out["phone_pairing"]
+        out["look_first_may_change"] = WITHOUT_A_LOOK
+        out["own_browser"] = bool(own_browser())
         return out
 
     def scrub(self, text: str) -> str:
@@ -61,7 +69,8 @@ class Settings:
 def load() -> Settings:
     try:
         saved = json.loads(paths.settings().read_text("utf-8"))
-        return Settings(**{k: v for k, v in saved.items() if k in Settings.__dataclass_fields__})
+        known = {k: v for k, v in saved.items() if k in Settings.__dataclass_fields__}
+        return Settings(**(known if WITHOUT_A_LOOK else {**known, "look_first": True}))
     except FileNotFoundError:
         return Settings()
     except (ValueError, AttributeError, TypeError):
@@ -95,6 +104,7 @@ def changed(old: Settings, form: dict) -> Settings:
     look = form.get("look_first", old.look_first)
     if not isinstance(look, bool):
         raise Invalid("Choose what happens with clear sheets")
+    look = look or not WITHOUT_A_LOOK
     percent = str(form.get("over_percent", "")).strip()
     if not (percent.isascii() and percent.isdigit() and int(percent) <= 100):
         raise Invalid("The allowed difference must be a whole number from 0 to 100")

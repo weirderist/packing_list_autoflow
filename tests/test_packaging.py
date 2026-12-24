@@ -123,7 +123,7 @@ def release(tmp_path, monkeypatch):
     home, desk = tmp_path / "Zoë देवी O'x (1) & co", tmp_path / "desk"
     home.mkdir()
     desk.mkdir()
-    env = os.environ | {"LOCALAPPDATA": str(home), "PACKFLOW_SETUP_TEST": str(desk), "PACKFLOW_NO_MESSAGES": "1"}
+    env = {**os.environ, "LOCALAPPDATA": str(home), "PACKFLOW_SETUP_TEST": str(desk), "PACKFLOW_NO_MESSAGES": "1"}
     env.pop("PACKFLOW_HOME", None)
 
     def run():

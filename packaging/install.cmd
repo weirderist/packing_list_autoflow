@@ -16,8 +16,8 @@ echo   Please keep this window open. It closes by itself.
 echo.
 
 if not exist "%SystemRoot%\SysWOW64" set "WHY=This PC has a 32-bit Windows. The program needs a 64-bit Windows 10 or 11." & goto failed
-if not exist "%SYS%\curl.exe" set "WHY=This Windows is too old. Install the Windows updates and try again." & goto failed
-if not exist "%SYS%\tar.exe" set "WHY=This Windows is too old. Install the Windows updates and try again." & goto failed
+if not exist "%SYS%\curl.exe" set "WHY=This Windows is too old for this file. For Windows 7, download Packing-List-Autoflow-for-Windows-7.zip from the same page." & goto failed
+if not exist "%SYS%\tar.exe" set "WHY=This Windows is too old for this file. For Windows 7, download Packing-List-Autoflow-for-Windows-7.zip from the same page." & goto failed
 
 md "%ROOT%\downloads" 2>nul
 md "%ROOT%\versions" 2>nul

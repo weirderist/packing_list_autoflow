@@ -16,13 +16,13 @@ ROWS = 300
 def as_form(record: dict) -> dict:
     """What the reader found, as text for the page. An unclear line has to be ticked by the person before it counts."""
     if not record["sheet"]:
-        return {"rows": [], "total": "", "unclear": [], "confirmed": [], "seen": False} | dict.fromkeys(TOP, "")
+        return {"rows": [], "total": "", "unclear": [], "confirmed": [], "seen": False, **dict.fromkeys(TOP, "")}
     sheet = to_sheet(record)
     every = any(d in ABOUT_LINES for d in sheet.doubts)
     kg = lambda grams: checks.kg(grams) if grams else ""
     rows = [{"first": str(r.first), "last": str(r.last), "size": r.size, "pieces": str(r.pieces or ""), "net": kg(r.net), "gross": kg(r.gross),
              "doubts": r.doubts, "unclear": every or bool(r.doubts), "seen": False, "line": i} for i, r in enumerate(sheet.rows)]
-    return {k: getattr(sheet, k) for k in TOP} | {"total": "" if sheet.total is None else str(sheet.total), "rows": rows,
+    return {**({k: getattr(sheet, k) for k in TOP}), "total": "" if sheet.total is None else str(sheet.total), "rows": rows,
                                                   "unclear": [d for d in sheet.doubts if d not in ABOUT_LINES and d != "article number"], "seen": False,
                                                   "confirmed": record["confirmed"]}
 

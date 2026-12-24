@@ -8,6 +8,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+from packflow.older import without_start
 
 PAGES = Path(__file__).parent / "pages"
 
@@ -81,7 +82,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send("", status=HTTPStatus.FOUND, headers=[("Location", where), *headers])
 
     def signed_in(self) -> bool:
-        return any(c.strip().removeprefix("sid=") in self.server.sessions for c in self.headers.get("Cookie", "").split(";"))
+        return any(without_start(c.strip(), "sid=") in self.server.sessions for c in self.headers.get("Cookie", "").split(";"))
 
     def page(self, name: str):
         shell = (PAGES / "shell.html").read_text(encoding="utf-8")

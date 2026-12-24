@@ -26,6 +26,7 @@ from . import __version__, checks, correct, inbox, learning, paths, settings, up
 from .engine import Engine, load_parts
 from .inbox import Refused
 from .known import sure_pieces
+from .older import own_browser, without_end
 from .phones import Phones, Stuck
 from .store import OPEN, Store, to_sheet
 
@@ -95,7 +96,7 @@ class App:
             chosen = settings.load()
             return {"version": __version__, "practice": chosen.practice, "mode": engine.mode, "stopped_by": engine.stopped_by, "tries_again": bool(engine.again_at),
                     "missing": chosen.missing(), "phone": self.phones.status(),
-                    "update": self.updater.state() | {"installed": update.installed() is not None, "busy": engine.is_busy()},
+                    "update": {**self.updater.state(), "installed": update.installed() is not None, "busy": engine.is_busy()},
                     "inbox": {"photos": len(ready) + copying, "other": other[:20]},
                     "queue": [b for b in reversed(batches) if b["state"] in ("arriving", "queued", "running", "held")],
                     "batch": self.batch(shown) if shown else None,
@@ -107,11 +108,11 @@ class App:
         found = self.store.batch(number)
         if not found:
             raise Refused("This batch is not in the list")
-        return found | {"sheets": [_short(s) for s in self.store.sheets(number)]}
+        return {**found, "sheets": [_short(s) for s in self.store.sheets(number)]}
 
     def sheet(self, number: int) -> dict:
         record = self._record(number)
-        out = _short(record) | {"problems": record["problems"], "boxes": record["boxes"], "straight": bool(record["page"]), "values": None,
+        out = {**_short(record), "problems": record["problems"], "boxes": record["boxes"], "straight": bool(record["page"]), "values": None,
                                 "form": correct.as_form(record) if record["state"] in OPEN else None, "changed": record["updated"],
                                 "by_hand": bool(record["by_hand"])}
         if record["sheet"]:
@@ -205,8 +206,7 @@ def _short(record: dict) -> dict:
     values, pieces = record["sheet"] or {}, None
     if values and (total := sum(r["total"] for r in values["rows"])) in sure_pieces(to_sheet(record)):       # a number that is not clear must not look like one
         pieces = total
-    return {k: record[k] for k in ("id", "batch", "pos", "name", "state", "erp_no")} | {
-        "order": record["order_no"], "style": values.get("style", ""), "pieces": pieces or None,
+    return {**({k: record[k] for k in ("id", "batch", "pos", "name", "state", "erp_no")}), "order": record["order_no"], "style": values.get("style", ""), "pieces": pieces or None,
         "reason": record["problems"][0]["text"] if record["problems"] else "", "more": max(len(record["problems"]) - 1, 0),
         "only_ship": [p["code"] for p in record["problems"]] == ["ship"] and record["state"] == "skipped"}
 
@@ -282,56 +282,54 @@ class Handler(BaseHTTPRequestHandler):
 
     def _get(self, app: App, path: str, ask: dict):
         number = int(ask.get("id", 0))
-        match path:
-            case "/api/state": return app.state()
-            case "/api/batches": return {"batches": app.store.batches()}
-            case "/api/batch": return app.batch(number)
-            case "/api/sheet": return app.sheet(number)
-            case "/api/list": return {"sheets": [_short(s) for s in app.store.listed(ask.get("state", ""), 500)]}
-            case "/api/settings": return settings.load().public()
-            case "/api/photo" | "/api/page":
-                file = app.picture(number, page=path == "/api/page")
-                return self._send(200, file.read_bytes(), TYPES[file.suffix.lower()])
-            case "/api/phone_code": return self._send(200, app.phones.picture(), "image/png")
-            case "/api/csv":
-                return self._send(200, app.table(number), "text/csv; charset=utf-8", {"Content-Disposition": f'attachment; filename="batch {number}.csv"'})
+        if path == "/api/state": return app.state()
+        elif path == "/api/batches": return {"batches": app.store.batches()}
+        elif path == "/api/batch": return app.batch(number)
+        elif path == "/api/sheet": return app.sheet(number)
+        elif path == "/api/list": return {"sheets": [_short(s) for s in app.store.listed(ask.get("state", ""), 500)]}
+        elif path == "/api/settings": return settings.load().public()
+        elif path in ("/api/photo", "/api/page"):
+            file = app.picture(number, page=path == "/api/page")
+            return self._send(200, file.read_bytes(), TYPES[file.suffix.lower()])
+        elif path == "/api/phone_code": return self._send(200, app.phones.picture(), "image/png")
+        elif path == "/api/csv":
+            return self._send(200, app.table(number), "text/csv; charset=utf-8", {"Content-Disposition": f'attachment; filename="batch {number}.csv"'})
         return self._send(404)
 
     def _post(self, app: App, path: str, ask: dict, body: bytes):
         engine, number = app.engine, int(ask.get("id", 0))
-        match path:
-            case "/api/start": engine.start_batch(number) if "id" in ask else engine.start()
-            case "/api/pause": engine.pause()
-            case "/api/resume": engine.resume()
-            case "/api/stop": engine.stop()
-            case "/api/skip": engine.skip(number)
-            case "/api/retry": engine.retry(number)
-            case "/api/look_again": engine.look_again()
-            case "/api/check": return app.judge(number, json.loads(body))
-            case "/api/correct": return engine.correct(number, json.loads(body))
-            case "/api/pause_batch": engine.hold(number)
-            case "/api/resume_batch": engine.put_back(number)
-            case "/api/cancel_batch": engine.cancel(number)
-            case "/api/remove": engine.remove(number)
-            case "/api/in_erp": engine.found_in_erp(number, True)
-            case "/api/not_in_erp": engine.found_in_erp(number, False)
-            case "/api/for_real": engine.enter_for_real(number)
-            case "/api/add": engine.add(ask.get("group", "")[:64], ask.get("name", ""), body)
-            case "/api/added": return {"batch": engine.all_added(ask.get("group", "")[:64])}
-            case "/api/new_photo": app.new_photo(number, ask.get("name", ""), body)
-            case "/api/settings": return app.save_settings(json.loads(body))
-            case "/api/phone_first": app.phones.first_code()
-            case "/api/phone_new": app.phones.new_code(give_up="give_up" in ask)
-            case "/api/phone_ok": app.phones.forget_problems()
-            case "/api/for_training": return app.for_training()
-            case "/api/shortcut": inbox.make_shortcut()
-            case "/api/open_inbox": os.startfile(paths.inbox())
-            case "/api/update_look": app.updater.check()
-            case "/api/update_get": app.updater.start()
-            case "/api/update_switch": return app.switch_version()
-            case "/api/restart": return app.restart()
-            case "/api/close": return app.quit()
-            case _: return self._send(404)
+        if path == "/api/start": engine.start_batch(number) if "id" in ask else engine.start()
+        elif path == "/api/pause": engine.pause()
+        elif path == "/api/resume": engine.resume()
+        elif path == "/api/stop": engine.stop()
+        elif path == "/api/skip": engine.skip(number)
+        elif path == "/api/retry": engine.retry(number)
+        elif path == "/api/look_again": engine.look_again()
+        elif path == "/api/check": return app.judge(number, json.loads(body))
+        elif path == "/api/correct": return engine.correct(number, json.loads(body))
+        elif path == "/api/pause_batch": engine.hold(number)
+        elif path == "/api/resume_batch": engine.put_back(number)
+        elif path == "/api/cancel_batch": engine.cancel(number)
+        elif path == "/api/remove": engine.remove(number)
+        elif path == "/api/in_erp": engine.found_in_erp(number, True)
+        elif path == "/api/not_in_erp": engine.found_in_erp(number, False)
+        elif path == "/api/for_real": engine.enter_for_real(number)
+        elif path == "/api/add": engine.add(ask.get("group", "")[:64], ask.get("name", ""), body)
+        elif path == "/api/added": return {"batch": engine.all_added(ask.get("group", "")[:64])}
+        elif path == "/api/new_photo": app.new_photo(number, ask.get("name", ""), body)
+        elif path == "/api/settings": return app.save_settings(json.loads(body))
+        elif path == "/api/phone_first": app.phones.first_code()
+        elif path == "/api/phone_new": app.phones.new_code(give_up="give_up" in ask)
+        elif path == "/api/phone_ok": app.phones.forget_problems()
+        elif path == "/api/for_training": return app.for_training()
+        elif path == "/api/shortcut": inbox.make_shortcut()
+        elif path == "/api/open_inbox": os.startfile(paths.inbox())
+        elif path == "/api/update_look": app.updater.check()
+        elif path == "/api/update_get": app.updater.start()
+        elif path == "/api/update_switch": return app.switch_version()
+        elif path == "/api/restart": return app.restart()
+        elif path == "/api/close": return app.quit()
+        else: return self._send(404)
         return {}
 
     def _answer(self, work) -> None:
@@ -374,7 +372,7 @@ class Handler(BaseHTTPRequestHandler):
             headers = {"Content-Type": kind, "Content-Length": str(len(body)), "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
                        "Referrer-Policy": "no-referrer",
                        "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}
-            for name, value in (headers | (extra or {})).items():
+            for name, value in {**headers, **(extra or {})}.items():
                 self.send_header(name, value)
             self.end_headers()
             self.wfile.write(body)
@@ -436,7 +434,7 @@ def run(parts=load_parts, window: bool = True, key: str = "") -> int:
         through_launcher = update.restart_command()        # it starts the version that is chosen now; its own folder must stay free
         subprocess.Popen(through_launcher or [sys.executable, *_program(), "--restarted"], close_fds=True, creationflags=subprocess.CREATE_NO_WINDOW,
                          cwd=os.environ.get("SystemRoot", "C:/") if through_launcher else Path(__file__).parent.parent,
-                         env=os.environ | {"PACKFLOW_KEY": app.next_key})
+                         env={**os.environ, "PACKFLOW_KEY": app.next_key})
     return 0
 
 
@@ -456,7 +454,7 @@ def _reported() -> bool:
 def _program() -> list[str]:
     """How this program was started: `-m packflow`, or another script."""
     main = sys.modules["__main__"]
-    return ["-m", main.__spec__.name.removesuffix(".__main__")] if main.__spec__ else [str(Path(main.__file__).absolute())]
+    return ["-m", without_end(main.__spec__.name, ".__main__")] if main.__spec__ else [str(Path(main.__file__).absolute())]
 
 
 def _wait_for_the_end(app: App, tick: float = 5) -> None:
@@ -532,8 +530,8 @@ def open_window(link: str) -> None:
     names = ["chrome.exe", "msedge.exe"]
     if settings.load().browser == "edge":
         names.reverse()
-    for name in names:
-        if program := find_browser(name):
+    for program in [own_browser(), *map(find_browser, names)]:
+        if program:
             try:
                 subprocess.Popen([program, f"--app={link}", f"--user-data-dir={paths.home() / 'Window'}", "--no-first-run",
                                   "--no-default-browser-check", "--window-size=1280,740"], close_fds=True)

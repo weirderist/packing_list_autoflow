@@ -1,7 +1,9 @@
 """What the ERP already has, compared with a sheet. Made-up numbers."""
-import copy
+from __future__ import annotations
+
 
 import pytest
+from dataclasses import replace
 
 from packflow.known import Entry, compare, not_found, sure_number, sure_pieces
 from packflow.sheet import Row, Sheet
@@ -11,7 +13,7 @@ STYLE = "T10S54-ABC-ROSE-551"
 
 def sheet(**change) -> Sheet:
     rows = [Row(1, 10, "36/38", 10, 40, 400, 9400, 8400), Row(11, 17, "40/42", 7, 40, 280, 9400, 8400)]
-    return copy.replace(Sheet(STYLE, "123456700", "100200", "BLUE", "SEA", 680, rows), **change)
+    return replace(Sheet(STYLE, "123456700", "100200", "BLUE", "SEA", 680, rows), **change)
 
 
 def test_the_office_takes_a_few_pieces_out_and_it_is_still_the_same_packing_list():
@@ -41,7 +43,7 @@ def test_an_unknown_order_gets_a_hint_but_is_never_put_right():
     orders = {"123456790": ["ABC-" + STYLE], "999999999": ["ABC-" + STYLE], "123456701": ["Z99X11-QQQ-LILY-90"]}
     assert "Order 123456790 has this style: is that the number on the paper?" in not_found(sheet(), orders)
     assert "has this style" not in not_found(sheet(), {}) and "looks again at every start" in not_found(sheet(), {})
-    assert "has this style" not in not_found(sheet(), orders | {"123456780": [STYLE]})                 # two could be meant
+    assert "has this style" not in not_found(sheet(), {**orders, "123456780": [STYLE]})                 # two could be meant
 
 
 @pytest.mark.parametrize("order", ["", "12345", "1234567890"])

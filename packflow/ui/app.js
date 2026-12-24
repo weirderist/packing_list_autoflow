@@ -617,7 +617,7 @@ function settingsScreen(s) {
   const picked = name => document.querySelector(`input[name=${name}]:checked`)?.value;
   const save = () => act("settings", JSON.stringify({
     erp_url: $("erp_url").value, user: $("user").value, password: $("password").value, over_percent: $("over_percent").value,
-    login: picked("login"), browser: picked("browser"), practice: picked("practice") === "on", look_first: picked("look_first") === "on",
+    login: picked("login"), browser: picked("browser") ?? s.browser, practice: picked("practice") === "on", look_first: (picked("look_first") ?? "on") === "on",
     phone_address: $("phone_address").value,
   }), () => { drawn = ""; say("Settings saved."); });
   draw(el("div", { class: "title" }, el("h2", {}, "Settings")), el("section", { class: "form" },
@@ -626,9 +626,10 @@ function settingsScreen(s) {
     field("User name", "", text("user", s.user), "user"),
     field("Password", s.password_saved ? "A password is saved. Leave empty to keep it." : "No password is saved.",
       text("password", "", { type: "password", autocomplete: "new-password", placeholder: s.password_saved ? "Saved" : "" }), "password"),
-    field("Browser", "", choice("browser", s.browser, { chrome: "Chrome", edge: "Edge" })),
+    s.own_browser ? "" : field("Browser", "", choice("browser", s.browser, { chrome: "Chrome", edge: "Edge" })),
     field("Practice mode", "On: everything is typed, nothing is saved.", choice("practice", s.practice ? "on" : "off", { on: "On", off: "Off, save in the ERP" })),
-    field("Sheets that were read without a doubt", "", choice("look_first", s.look_first ? "on" : "off", { on: "A person compares them once, then they are entered", off: "Enter them without asking" })),
+    field("Sheets that were read without a doubt", "", s.look_first_may_change ? choice("look_first", s.look_first ? "on" : "off", { on: "A person compares them once, then they are entered", off: "Enter them without asking" })
+      : el("div", {}, "A person compares them once with the photo, then they are entered.")),
     field("Allowed difference from the ordered quantity, in percent", "", text("over_percent", s.over_percent, { type: "number", min: 0, max: 100 }), "over_percent"),
     field("Address for phone photos", "Starts with https://. Leave empty if phones are not used.", text("phone_address", s.phone_address), "phone_address"),
     field("Inbox shortcut on the desktop", "Photos that are put in this folder together become one batch.", el("div", {}, button("Create shortcut", () => act("shortcut", "", () => say("The shortcut Inbox is on the desktop."))))),

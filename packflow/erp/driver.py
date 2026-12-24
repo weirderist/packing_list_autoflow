@@ -20,6 +20,7 @@ from playwright.sync_api import sync_playwright
 
 from ..checks import cartons_of, check, too_heavy, unanswered
 from ..known import Entry, Known, compare, not_found
+from ..older import own_browser, together
 from ..sheet import Sheet, colour_key
 from .plan import NOT_ORDERED, TYPED, colour_questions, lines_for, orders_of, our_colour, quantity_problems, same_style, size_key, totals_for, wrong_in_request
 
@@ -111,7 +112,7 @@ def _no_password_windows(profile: Path) -> None:
     if not isinstance(chosen.get("profile"), dict):
         chosen["profile"] = {}
     chosen["credentials_enable_service"] = False
-    chosen["profile"] |= {"password_manager_enabled": False, "password_manager_leak_detection": False}
+    chosen["profile"].update(password_manager_enabled=False, password_manager_leak_detection=False)
     try:
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(json.dumps(chosen), "utf-8")
@@ -151,7 +152,7 @@ class Session:
         self._pw = sync_playwright().start()
         try:
             self._ctx = self._pw.chromium.launch_persistent_context(
-                str(self.s.profile_dir), channel=self.s.browser, headless=self.headless, viewport=VIEWPORT,
+                str(self.s.profile_dir), headless=self.headless, viewport=VIEWPORT, **({"executable_path": own_browser()} if own_browser() else {"channel": self.s.browser}),
                 args=["--disable-extensions", "--disable-background-networking"])
         except BrowserError as e:
             self._pw.stop()
@@ -536,7 +537,7 @@ class Session:
             raise SkipSheet("; ".join(left), () if any(w.endswith(NOT_ORDERED) for w in left) else left)
         if len(colours) > 1:
             self._only_colour(mine)
-        self._ids = {size_key(r["size"]): ids for r, ids in zip(self._grid(), self._js("ids", GRID), strict=True)}
+        self._ids = {size_key(r["size"]): ids for r, ids in together(self._grid(), self._js("ids", GRID))}
         if len({colour for colour, _ in self._ids.values()}) != 1 or not all(all(ids) for ids in self._ids.values()):
             raise SkipSheet("The carton lines in the ERP look different from what the program knows")
 

@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import __version__
+from .older import edition, own_browser, sha256
 
 log = logging.getLogger("packflow")
 REPOSITORY = "https://github.com/weirderist/packing_list_autoflow"
@@ -143,7 +144,7 @@ class Updater:
     def _look(self) -> None:
         self._offer = None
         try:
-            with self._open(f"{self._address}/releases/latest/download/update.json") as answer:
+            with self._open(f"{self._address}/releases/latest/download/update{edition().lower()}.json") as answer:
                 offer = read_offer(answer.read(64 * 1024), self._key)
         except urllib.error.HTTPError as error:
             if error.code != 404:
@@ -203,7 +204,7 @@ class Updater:
             if part.exists() and part.stat().st_size < offer.size:
                 self._pause(self._wait)
         with open(part, "rb") as file:
-            good = part.stat().st_size == offer.size and hashlib.file_digest(file, "sha256").hexdigest() == offer.sha256
+            good = part.stat().st_size == offer.size and sha256(file) == offer.sha256
         if not good:
             part.unlink()
             raise Failed("The downloaded file is damaged and was deleted. Press Update again.")
@@ -237,7 +238,7 @@ class Updater:
             raise _Closing
 
     def _open(self, address: str, extra: dict | None = None):
-        return urllib.request.urlopen(urllib.request.Request(address, headers=AGENT | (extra or {})), timeout=30)
+        return urllib.request.urlopen(urllib.request.Request(address, headers={**AGENT, **(extra or {})}), timeout=30)
 
 
 class _Closing(Exception):
@@ -252,7 +253,7 @@ def read_offer(data: bytes, public_key: str) -> Offer:
         if not signature_fits(bytes.fromhex(public_key), text.encode("utf-8"), bytes.fromhex(outer["signature"])):
             raise Failed("The new version does not come from the maker of this program. It was not installed.")
         offer = Offer(**json.loads(text))
-        if not (VERSION.fullmatch(offer.version) and offer.file == f"PackingListAutoflow-{offer.version}.zip" and re.fullmatch("[0-9a-f]{64}", offer.sha256)
+        if not (VERSION.fullmatch(offer.version) and offer.file == f"PackingListAutoflow{edition()}-{offer.version}.zip" and re.fullmatch("[0-9a-f]{64}", offer.sha256)
                 and 0 < offer.size < 2**31 and 0 < offer.unpacked < 2**32):
             raise ValueError("update.json")
         return offer
@@ -458,43 +459,45 @@ def self_test(complete: bool = True) -> str:
     import pkgutil
 
     import packflow
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
-        before = os.environ.get("PACKFLOW_HOME")
-        os.environ["PACKFLOW_HOME"] = folder
-        part = ""
-        try:
-            for part in ("numpy", "cv2", "onnxruntime", "PIL.Image", "playwright.sync_api"):
-                importlib.import_module(part)
-            for found in pkgutil.walk_packages(packflow.__path__, "packflow."):
-                part = found.name
-                importlib.import_module(part)
-            part = "the database"
-            from .store import Store
-            store = Store(Path(folder) / "test.db")
-            store.new_batch()
-            store.close()
-            part = "the protection of the password"
-            from . import settings
-            if settings.unseal(settings.seal("test")) != "test":
-                raise ValueError("DPAPI")
-            part = "the reading of handwriting"
-            from .reader.recognise import load_recognisers
-            if complete and len(load_recognisers()) < 2:
-                raise ValueError("one of the two readers is missing")
-            part = "the browser control"
-            from playwright.sync_api import sync_playwright
-            with sync_playwright():
-                pass
-            from .server import find_browser
-            if not (find_browser("chrome.exe") or find_browser("msedge.exe")):
-                return "Google Chrome is missing. Install it from google.com/chrome and try again."
-        except Exception as error:
-            print(f"{type(error).__name__}: {error}", file=sys.stderr)
-            return f"A part of the program does not work on this PC: {part}."
-        finally:
-            os.environ.pop("PACKFLOW_HOME")
-            if before is not None:
-                os.environ["PACKFLOW_HOME"] = before
+    folder = tempfile.mkdtemp()
+    before = os.environ.get("PACKFLOW_HOME")
+    os.environ["PACKFLOW_HOME"] = folder
+    part = ""
+    try:
+        for part in ("numpy", "cv2", "onnxruntime", "PIL.Image", "playwright.sync_api"):
+            importlib.import_module(part)
+        for found in pkgutil.walk_packages(packflow.__path__, "packflow."):
+            part = found.name
+            importlib.import_module(part)
+        part = "the database"
+        from .store import Store
+        store = Store(Path(folder) / "test.db")
+        store.new_batch()
+        store.close()
+        part = "the protection of the password"
+        from . import settings
+        if settings.unseal(settings.seal("test")) != "test":
+            raise ValueError("DPAPI")
+        part = "the reading of handwriting"
+        from .reader.recognise import load_recognisers
+        if complete and len(load_recognisers()) < 2:
+            raise ValueError("one of the two readers is missing")
+        part = "the browser control"
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as play:
+            if own_browser():                      # the PC has no other one that would do, so it must really start
+                play.chromium.launch(executable_path=own_browser()).close()
+        from .server import find_browser
+        if not (own_browser() or find_browser("chrome.exe") or find_browser("msedge.exe")):
+            return "Google Chrome is missing. Install it from google.com/chrome and try again."
+    except Exception as error:
+        print(f"{type(error).__name__}: {error}", file=sys.stderr)
+        return f"A part of the program does not work on this PC: {part}."
+    finally:
+        os.environ.pop("PACKFLOW_HOME")
+        if before is not None:
+            os.environ["PACKFLOW_HOME"] = before
+        shutil.rmtree(folder, ignore_errors=True)
     return ""
 
 

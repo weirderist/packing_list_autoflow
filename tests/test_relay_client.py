@@ -2,6 +2,8 @@
 
 Set RELAY_WORKER=1 to run the contract tests against the real Worker too (needs `npm install` in relay/).
 """
+from __future__ import annotations
+
 import hashlib
 import io
 import json
@@ -482,7 +484,7 @@ class Relay(str):
 
 
 def training(folder, *command) -> str:
-    done = subprocess.run(["node", str(RELAY / "training.mjs"), *command], env=os.environ | {"TRAINING_DATA": str(folder)}, capture_output=True, text=True, timeout=60)
+    done = subprocess.run(["node", str(RELAY / "training.mjs"), *command], env={**os.environ, "TRAINING_DATA": str(folder)}, capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
     return done.stdout
 
@@ -503,7 +505,7 @@ def worker(tmp_path_factory):
         process = subprocess.Popen(["node", str(RELAY / "node_modules/wrangler/bin/wrangler.js"), "dev", "--port", str(port), "--ip", "127.0.0.1",
                                     "--persist-to", str(folder / "state"), "--show-interactive-dev-session=false",
                                     "--var", f"TRAINING_KEY:{box['public']}", "--var", f"TRAINING_BOX:{channel}"], cwd=RELAY, stdout=log,
-                                   stderr=log, stdin=subprocess.DEVNULL, env=os.environ | {"WRANGLER_SEND_METRICS": "false", "CI": "1"})
+                                   stderr=log, stdin=subprocess.DEVNULL, env={**os.environ, "WRANGLER_SEND_METRICS": "false", "CI": "1"})
     try:
         for _ in range(100):
             try:

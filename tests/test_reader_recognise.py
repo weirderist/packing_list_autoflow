@@ -1,4 +1,6 @@
 """Decoding of the line recogniser. All values are made up."""
+from __future__ import annotations
+
 import numpy as np
 
 from packflow.reader.recognise import ALPHABET, HEIGHT, decode, network_input

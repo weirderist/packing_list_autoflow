@@ -77,7 +77,7 @@ def lines_for(sheet: Sheet) -> list[Line]:
 def _line(row: Row, length: int, width: int, height: int) -> Line:
     values = (row.cartons, row.first, row.last, row.pieces, Decimal(row.net) / 1000, Decimal(row.gross) / 1000, length, width, height)
     cells = {k: Decimal(v) for k, v in zip(TYPED, values)}
-    return Line(size_key(row.size), cells | {"ttlpcs": Decimal(row.total)})
+    return Line(size_key(row.size), {**cells, "ttlpcs": Decimal(row.total)})
 
 
 # What the ERP page sends when SAVE is pressed, and our name for each value.
