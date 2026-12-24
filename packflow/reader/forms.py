@@ -101,7 +101,7 @@ def lean(page: Page) -> float:
         return float(np.median([(x[-1] - x[0]) / len(x) for x in lines]))
     dark = cv2.resize(_dark(page), None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA)
     h, w = dark.shape
-    best = COLUMNS, 0.0
+    best = 3, 0.0                                                       # some of the lines may be cut off at the edge of the page: straight() looks whether it is a form
     for by in np.arange(-0.18, 0.181, 0.02):
         level = cv2.warpAffine(dark, np.float32([[1, -by, by * h / 2], [0, 1, 0]]), (w, h))
         level = cv2.morphologyEx((level > 50).astype(np.uint8), cv2.MORPH_OPEN, np.ones((int(0.3 * PITCH), 1), np.uint8))

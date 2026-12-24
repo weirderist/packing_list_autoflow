@@ -30,10 +30,11 @@ class Word:
     y: float = 0.0              # the middle of its digits
 
 
-def straighten_blank(img: np.ndarray) -> Page:
+def straighten_blank(img: np.ndarray, cut: bool = True) -> Page:
     """Like straighten(), for a page without ruled lines: every row of writing is followed from word to word, however it climbs, and put on a line of its
-    own. The page has to be photographed upright. Raises PhotoError when no rows of writing are seen."""
-    corners = _corners(img)
+    own. The page has to be photographed upright. Raises PhotoError when no rows of writing are seen. `cut`: False when what looks like the edge of the paper
+    may be a shadow."""
+    corners = _corners(img) if cut else None
     if corners is not None:
         img = _cut_out(img, corners)
     flat = _without_edges(improve(img))
@@ -76,7 +77,10 @@ def _corners(img: np.ndarray) -> np.ndarray | None:
         if len(four) == 4:
             p = four.reshape(4, 2).astype(np.float32) * 4
             total, apart = p.sum(1), p[:, 0] - p[:, 1]
-            return np.float32([p[total.argmin()], p[apart.argmax()], p[total.argmax()], p[apart.argmin()]])
+            four = np.float32([p[total.argmin()], p[apart.argmax()], p[total.argmax()], p[apart.argmin()]])
+            top, right, bottom, left = np.linalg.norm(four - np.roll(four, -1, 0), axis=1)
+            # The edge of a shadow is no edge of the paper: nobody photographs a page so that one side is half as long as the other.
+            return four if min(top, bottom) > 0.5 * max(top, bottom) and min(left, right) > 0.5 * max(left, right) else None
     return None
 
 

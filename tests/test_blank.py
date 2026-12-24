@@ -205,7 +205,7 @@ def test_blank_paper_is_turned_the_right_way_up(monkeypatch, turned):
     photo[0, 0] = 255                                                   # the top left corner of the page
     tried = []
 
-    def level(img):
+    def level(img, cut):
         tried.append(img.shape)
         if img.shape[0] < img.shape[1] and turned is None:
             raise PhotoError("no rows")
@@ -213,7 +213,7 @@ def test_blank_paper_is_turned_the_right_way_up(monkeypatch, turned):
     monkeypatch.setattr(lines, "find_all", lambda page: [SimpleNamespace(kind="carton", crop=np.zeros((1, 1 if page.right else 2)))] * 5)
     seen = photo if turned is None else cv2.rotate(photo, turned)
     assert reader._right_way_up(seen, level, [Sees(), Sees()]).right
-    assert len(tried) == {None: 1, cv2.ROTATE_180: 2}.get(turned, len(tried)) and len(tried) <= 4
+    assert len(tried) == {None: 1, cv2.ROTATE_180: 3}.get(turned, len(tried)) and len(tried) <= 5
 
 
 def test_a_page_that_nobody_understands_stays_as_it_was_photographed(monkeypatch):
@@ -221,11 +221,29 @@ def test_a_page_that_nobody_understands_stays_as_it_was_photographed(monkeypatch
 
     from packflow.reader import lines
     monkeypatch.setattr(lines, "find_all", lambda page: [SimpleNamespace(kind="carton", crop=np.zeros((1, 2)))] * 5)
-    assert reader._right_way_up(np.zeros((40, 30, 3), np.uint8), lambda img: img.shape, [Sees()]) == (40, 30, 3)
+    assert reader._right_way_up(np.zeros((40, 30, 3), np.uint8), lambda img, cut: (*img.shape, cut), [Sees()]) == (40, 30, 3, True)
     with pytest.raises(PhotoError, match="first"):
-        reader._right_way_up(np.zeros((40, 30, 3), np.uint8), lambda img: (_ for _ in ()).throw(PhotoError("first")), [Sees()])
+        reader._right_way_up(np.zeros((40, 30, 3), np.uint8), lambda img, cut: (_ for _ in ()).throw(PhotoError("first")), [Sees()])
 
 
-@pytest.mark.parametrize("text, fits", [("1-34-1x15-15-3.400", True), ("3-4 40 2X38 = 76", True), ("2 x 38 => 77", False), ("9L-8E X2", False), ("4X30X40", False), ("", False)])
+@pytest.mark.parametrize("text, fits", [("1-34-1x15-15-3.400", True), ("3-4 40 2X38 = 76  8.200 9.200", True), ("3-4 40 2X38 = 76", False), ("2 x 38 => 77", False), ("9L-8E X2", False), ("4X30X40", False), ("", False)])
 def test_a_line_that_says_a_product(text, fits):
     assert reader._a_product(text) == fits
+
+
+@pytest.mark.parametrize("lean", [0.0, 0.45])
+def test_the_edge_of_a_shadow_is_no_edge_of_the_paper(lean):
+    """A hard shadow over the page: the bright part was cut out as if it were the page."""
+    from packflow.reader import _right_way_up
+    from packflow.reader.recognise import Text
+    img = page()
+    h, w = img.shape[:2]
+    far = np.arange(w)[None, :] + lean * np.arange(h)[:, None] - 0.62 * w
+    img = (img * (1 - 0.45 / (1 + np.exp(-far / 12)))[:, :, None]).astype(np.uint8)
+
+    class Reads:                                                        # knows a whole line by its width
+        def look(self, crop, kind="carton"):
+            return None, Text("3-4-40-2X38=76-8.200 9.200" if crop.shape[1] > 740 else "3-4-40-2X38=76", [])
+    level = _right_way_up(img, straighten_blank, [Reads(), Reads()])
+    lines = [line for line in find_all(level) if line.kind == "carton"]
+    assert len(lines) == len(ROWS) and min(line.crop.shape[1] for line in lines) > 740

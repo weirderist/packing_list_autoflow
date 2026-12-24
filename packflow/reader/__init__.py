@@ -83,15 +83,17 @@ def read_photo(path: str | Path, development: bool = False, orders: dict[str, li
 
 
 def _right_way_up(photo, straighten: Callable, models: list):
-    """The straightened page. No ruled line shows which side of blank paper is up, but only then most lines say something like "2 x 38 = 76"."""
+    """The straightened page. No ruled line shows which side of blank paper is up, but only then most lines say something like "2 x 38 = 76  8.200". The same
+    shows whether the edge of a shadow was taken for the edge of the paper."""
     import cv2
 
     from .lines import find_all
     from .prepare import PhotoError
     best, most, first = None, -1, None
-    for turn in (None, cv2.ROTATE_180, cv2.ROTATE_90_CLOCKWISE, cv2.ROTATE_90_COUNTERCLOCKWISE):
+    turns = (None, cv2.ROTATE_180, cv2.ROTATE_90_CLOCKWISE, cv2.ROTATE_90_COUNTERCLOCKWISE)
+    for turn, cut in ((None, True), (None, False), *((turn, cut) for cut in (True, False) for turn in turns[1:])):
         try:
-            page = straighten(photo if turn is None else cv2.rotate(photo, turn))
+            page = straighten(photo if turn is None else cv2.rotate(photo, turn), cut)
         except PhotoError as e:
             first = first or e
             continue
@@ -108,7 +110,8 @@ def _right_way_up(photo, straighten: Callable, models: list):
 
 
 def _a_product(text: str) -> bool:
-    return any(int(m[1]) * int(m[2]) == int(m[3]) for m in re.finditer(r"(?<!\d)(\d{1,3}) ?[X×*] ?(\d{1,3})(?!\d)\D{1,6}(\d{1,4})(?!\d)", text.upper()))
+    """"2 x 38 = 76", and the weights behind it."""
+    return any(int(m[1]) * int(m[2]) == int(m[3]) for m in re.finditer(r"(?<!\d)(\d{1,3}) ?[X×*] ?(\d{1,3})(?!\d)\D{1,6}(\d{1,4})(?=\D{1,6}\d[\d., ]{2})", text.upper()))
 
 
 def read_page(page, models: list, development: bool = False, orders: dict[str, list[str]] | None = None) -> tuple[Sheet, list[tuple[int, int, int, int]]] | None:
