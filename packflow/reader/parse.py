@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 
@@ -29,7 +29,7 @@ class Written:
     """One line as a recogniser read it. An empty confidence means that it is not known."""
     kind: str                               # "header", "carton", "total" or "note", as lines.py says; settle() knows more kinds
     text: str
-    confidence: tuple[float, ...] = ()
+    confidence: Sequence[float] = ()
 
 
 @dataclass

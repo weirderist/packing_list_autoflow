@@ -771,12 +771,14 @@ def decode_page(lines: Sequence[Written], tables: Sequence[np.ndarray], limits: 
     `known`: an empty dict, given again with every look at the same page, saves working out what has not changed."""
     lines, raw = settle(lines), tables
     tables = [without(prob, line.kind) for line, prob in together(lines, tables)]
-    plain = parse(lines)
+    # How sure each sign of a carton line is takes long to work out, and says nothing when the page fits as a whole: only then is it left out.
+    plain = parse([replace(line, confidence=()) if line.kind in ("carton", "correction") else line for line in lines])
     out = _header(plain, lines, tables, limits, known, raw)
     meanings = _meanings(lines, tables, known, raw)
     out.totals = _totals(lines, tables)[0] or {}
     found = explain(lines, tables, limits, meanings)
     if found is None:
+        plain = parse(lines)
         out.sheet.rows, out.sheet.total, out.sources, out.sure = plain.sheet.rows, plain.sheet.total, plain.sources, plain.sure
         table = _table(lines, meanings, limits)
         return _line_by_line(out, table, meanings, limits, tables, lines, known, raw) if table else _refused(out)

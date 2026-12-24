@@ -44,7 +44,7 @@ def each_stage(kinds: Sequence[str], see: See, pairs: int = 1, development: bool
             if kinds[i] == "header" and any(is_columns(text.text) for _, text in both):
                 kinds[i] = "names"                                  # the names of the columns say nothing, however else they are read
             for k, (table, text) in enumerate(both):
-                lines[k][i], tables[k][i] = Written(kinds[i], text.text, tuple(text.confidence)) if kinds[i] != "names" else Written("names", ""), table
+                lines[k][i], tables[k][i] = Written(kinds[i], text.text, text.confidence) if kinds[i] != "names" else Written("names", ""), table
         return bool(found)
 
     end, headings = time.monotonic() + (LONGEST if longest is None else longest), 0

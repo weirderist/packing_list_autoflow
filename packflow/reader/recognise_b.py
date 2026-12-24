@@ -10,7 +10,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .recognise import ALPHABET, Text
+from .recognise import ALPHABET, Later, Text
 
 HEIGHT = 48             # of the network input
 DIGIT = 24              # height a usual digit gets
@@ -77,7 +77,7 @@ def decode(prob: np.ndarray) -> Text:
     """prob: steps x (1 + ALPHABET). The best path gives the text; every sign is then weighed against all other texts one sign away."""
     best = prob.argmax(1)
     code = [int(c) for t, c in enumerate(best) if c and (t == 0 or c != best[t - 1])]
-    return Text("".join(ALPHABET[c - 1] for c in code), weigh(prob, code)) if code else Text("", [])
+    return Text("".join(ALPHABET[c - 1] for c in code), Later(len(code), lambda: weigh(prob, code))) if code else Text("", [])
 
 
 def weigh(prob: np.ndarray, code: list[int]) -> list[float]:

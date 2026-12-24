@@ -14,7 +14,7 @@ from ..checks import BOXES, PAIRS, box_text
 from ..sheet import PRINTED
 from .parse import _grams, distance
 from .prepare import PITCH, Page
-from .recognise import ALPHABET, Text
+from .recognise import ALPHABET, Later, Text
 
 COLUMNS = 5             # fewer upright lines than this: a notebook page, with its margin lines at most
 REACH = 0.45            # share of the page's height that an upright line of the table must cover
@@ -300,7 +300,8 @@ def _printed(text: str) -> tuple[np.ndarray, Text]:
 
 
 def _joined(parts: Sequence[tuple[np.ndarray, Text]]) -> tuple[np.ndarray, Text]:
-    return np.concatenate([table for table, _ in parts]), Text("".join(t.text for _, t in parts), [c for _, t in parts for c in t.confidence])
+    text = "".join(t.text for _, t in parts)
+    return np.concatenate([table for table, _ in parts]), Text(text, Later(len(text), lambda: [c for _, t in parts for c in t.confidence]))
 
 
 def _heading(page: Page, bottom: float, ink: np.ndarray, look: Callable) -> list[tuple[str, np.ndarray]]:

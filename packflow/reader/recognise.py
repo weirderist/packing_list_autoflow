@@ -1,6 +1,7 @@
 """Our own recogniser for one handwritten line (a small network run with onnxruntime)."""
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -14,10 +15,25 @@ TALL = 96               # crop rows used at most
 LIMIT = 1120            # widest input
 
 
+class Later(Sequence):
+    """`count` numbers that are only worked out when somebody asks for them."""
+
+    def __init__(self, count: int, work: Callable[[], Sequence[float]]):
+        self.count, self.work, self.made = count, work, None
+
+    def __len__(self) -> int:
+        return self.count
+
+    def __getitem__(self, i):
+        if self.made is None:
+            self.made, self.work = self.work(), None
+        return self.made[i]
+
+
 @dataclass
 class Text:
     text: str
-    confidence: list[float]     # per character, 0..1
+    confidence: Sequence[float]     # per character, 0..1
 
 
 def network_input(crop: np.ndarray) -> np.ndarray:

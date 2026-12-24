@@ -108,3 +108,12 @@ def test_only_a_wrong_line_that_the_checks_miss_counts_as_let_through():
     assert not passes(page, 1, "2-46-1x31-31-9.500 8.500")                  # right
     assert not passes(page, 1, "2-46-1x37-31-9.500 8.500")                  # the product shows it
     assert passes(page, 1, "2-48-1x31-31-9.500 8.500")                      # only the ERP's size list could show it
+
+
+def test_how_sure_each_sign_is_is_only_worked_out_when_asked(monkeypatch):
+    """It took a fifth of the reading time, and nobody looks at it when the page fits as a whole."""
+    asked, weigh = [], b.weigh
+    monkeypatch.setattr(b, "weigh", lambda prob, code: asked.append(1) or weigh(prob, code))
+    got = b.decode(steps({"1": .99}, {"": .99}, {"7": .99}))
+    assert got.text == "17" and len(got.confidence) == 2 and bool(got.confidence) and not asked
+    assert min(got.confidence) > 0.9 and list(got.confidence[:1]) == [got.confidence[0]] and len(asked) == 1
