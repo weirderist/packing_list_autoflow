@@ -13,7 +13,7 @@ import numpy as np
 
 from ..checks import BOXES, PAIRS, box_text
 from ..sheet import PRINTED
-from .parse import BOX_COUNT, _grams, distance
+from .parse import _grams, distance
 from .prepare import PITCH, Page, PhotoError, straighten
 from .recognise import ALPHABET, Later, Text
 
@@ -365,25 +365,26 @@ def _heading(page: Page, bottom: float, ink: np.ndarray, look: Callable) -> list
             if k := int(np.bincount(around.ravel(), minlength=1).argmax()):
                 inside.setdefault(k, []).append(int(i))
 
-    def written(k: int, top: float, end: float) -> np.ndarray | None:
-        ids = [i for i in inside.get(k, ()) if top < middle[i] < end]
+    def written(among: Sequence[int], top: float, end: float) -> np.ndarray | None:
+        ids = [i for i in among if top < middle[i] < end]
         if not any(stats[i, 3] > 0.2 * PITCH for i in ids):
             return None
         y0, y1 = int(min(stats[i, 1] for i in ids)), int(max(stats[i, 1] + stats[i, 3] for i in ids))
         return _crop(ink, np.isin(parts[y0:y1], ids), 0, y0)[1]
 
     names = {"style": "STYLE NO", "order": "ORDER NO", "article": "AR NO", "colour": "COLOUR", "ship": "SHIP"}
-    out = []
+    out, cartons, sizes = [], [], []
     for k in sorted(inside, key=lambda k: (rooms[k, 1], rooms[k, 0])):
         x, y, a, b = (int(v) for v in rooms[k, :4])
-        if b > 2.2 * PITCH or (own := written(k, y - 6, y + b + 6)) is None:
+        if b > 2.2 * PITCH or (own := written(inside[k], y - 6, y + b + 6)) is None:
             continue
         # The box beside it may be higher: some forms have one for several names. Then only what stands beside this name belongs to it.
         value = next((v for o in sorted(inside, key=lambda o: rooms[o, 0]) if abs(rooms[o, 0] - x - a) < 0.4 * PITCH and rooms[o, 1] < y + b / 2 < rooms[o, 1] + rooms[o, 3]
-                      and (v := written(o, y - 0.1 * PITCH, y + b + 0.1 * PITCH)) is not None), None)
+                      and (v := written(inside[o], y - 0.1 * PITCH, y + b + 0.1 * PITCH)) is not None), None)
         texts = look(own)
         if any(TWO_X.search(t.upper()) for t in texts):                 # "40x30x40 = 68", or printed, with the number beside it
             if value is not None or any(re.search(r"[=\-] ?\d", t) for t in texts):
+                sizes.append((x, y))
                 out.append(("BOX", own))
                 if value is not None:
                     out.append(("CARTONS", value))                      # so many of them, in the box beside it
@@ -391,9 +392,30 @@ def _heading(page: Page, bottom: float, ink: np.ndarray, look: Callable) -> list
         half = len(texts) // 2                                          # each reader looks twice: as at a heading, and as at a carton line
         read = [{_name_in(t) for t in texts[i::half]} for i in range(half)]
         name, readers = Counter(n for seen in read for n in seen if n).most_common(1)[0] if any(n for seen in read for n in seen) else ("", 0)
+        if sum(any(_is_carton(t) for t in texts[i::half]) for i in range(half)) >= 2:
+            cartons.append((x, x + a, y, b))
         if value is not None and readers >= 2 and name in names:
             out.append((names[name], value))
+    # "CARTON | 40 x 30 x 40 = 68" in a low row: the strokes of the pen reach from line to line and look like walls. What stands between two names is one entry.
+    every = [i for some in inside.values() for i in some]
+    every += [int(i) for i in np.flatnonzero(good) if int(i) not in {*every} and middle[i] < h and 0.2 * PITCH < stats[i, 3] < 1.1 * PITCH and stats[i, 2] >= 9]
+    for x, start, y, b in cartons:
+        end = min((o[0] for o in cartons if o[0] > x and abs(o[2] - y) < 0.4 * PITCH), default=w)
+        if any(start - 6 < at < end and abs(top - y) < 0.4 * PITCH for at, top in sizes):
+            continue
+        entry = written([i for i in every if start < stats[i, 0] + stats[i, 2] / 2 < end], y - 6, y + b + 6)
+        if entry is None:
+            continue
+        line = cv2.morphologyEx((entry < 170).astype(np.uint8), cv2.MORPH_OPEN, np.ones((1, int(0.9 * PITCH)), np.uint8))       # a rest of the printed line makes a 5 of a 3
+        entry = np.where(cv2.dilate(line, np.ones((7, 3), np.uint8)) > 0, 255, entry).astype(np.uint8)
+        if sum(bool(TWO_X.search(t.upper().replace("O", "0"))) for t in look(entry)) >= 2:
+            out.append(("BOX", entry))
     return out
+
+
+def _is_carton(text: str) -> bool:
+    text = re.sub(r"[^A-Z0-9]", "", text.upper()).replace("0", "O").replace("1", "I").replace("5", "S")
+    return min(distance(text, word) for word in ("CARTOON", "CARTON", "BOXSIZE", "CTNSIZE")) <= 1
 
 
 NAMES_IN_PRINT = {"style": ("STYLENO", "STYLE"), "order": ("ORDERNO", "KORDERNO", "ORDER"), "article": ("ARTICLENO", "ARTNO", "ARNO", "ARTICLE"), "colour": ("COLOUR", "COLOR"),
@@ -581,7 +603,8 @@ def _from_boxes(row, first: int, last: int, size: str, count, pieces, total, net
 
 def _so_many(texts: Sequence[str], alone: bool) -> int:
     """The number of cartons beside a box size, or behind it: "40x30x40 = 53". 0 when fewer than half of the looks agree."""
-    found = Counter(int(m[1]) for t in texts if (m := re.fullmatch(r"\D{0,2}(\d{1,3})\D{0,2}", t.strip()) if alone else BOX_COUNT.search(t.upper()) and re.search(r"(\d{1,3})\D*$", t)))
+    form = r"\D{0,2}(\d{1,3})\D{0,2}" if alone else r".*X ?\w{1,4} ?= ?(\d{1,3})\W*|.*X.*X ?\w{1,4} ?[\-:.] ?(\d{1,3})\W*"
+    found = Counter(int(m[m.lastindex]) for t in texts if (m := re.fullmatch(form, t.upper().replace("×", "X").strip())))
     n, times = found.most_common(1)[0] if found else (0, 0)
     return n if 2 * times >= len(texts) else 0
 

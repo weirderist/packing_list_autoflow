@@ -10,7 +10,7 @@ import pytest
 from packflow import correct
 from packflow.checks import check
 from packflow.reader import forms, lines
-from packflow.reader.prepare import PITCH, straighten
+from packflow.reader.prepare import PITCH, Page, straighten
 from packflow.sheet import PRINTED
 
 PEN = (140, 60, 40)
@@ -236,3 +236,26 @@ def test_the_number_of_cartons_beside_a_box_size():
     assert forms._so_many(["53", "53", "S3", "53", "58", "53", "53", ""], True) == 53 and forms._so_many(["02", "02", "O2", "2"], True) == 2
     assert forms._so_many(["53", "58", "S3", ""], True) == 0            # fewer than half of the looks
     assert forms._so_many(["40X30X40 = 68", "40x30x40=68", "40X30X40 - 6B", "40X30X40"], False) == 68 and forms._so_many(["40X30X40", "40X30X40"], False) == 0
+    assert forms._so_many(["40 8.30 X40 =3", "4O X30 X20 = 3", "40X30X20 - 3", "40X30X20-"], False) == 3 and forms._so_many(["40X30-40", "40X30-40"], False) == 0
+
+
+def test_a_box_line_whose_strokes_reach_from_line_to_line():
+    """In a low row the upright strokes of 4, 1 and x were taken for printed lines, and the entry fell to pieces."""
+    img = np.full((420, 1600, 3), 240, np.uint8)
+    for y in (60, 112, 164, 216):
+        cv2.line(img, (40, y), (1560, y), (60, 60, 60), 2)
+    for x in (40, 320, 1560):
+        cv2.line(img, (x, 60), (x, 216), (60, 60, 60), 2)
+    cv2.putText(img, "CARTOON", (60, 150), cv2.FONT_HERSHEY_DUPLEX, 0.9, (40, 40, 40), 2, cv2.LINE_AA)
+    cv2.putText(img, "40 x 30 x 40 = 68", (360, 161), cv2.FONT_HERSHEY_SIMPLEX, 1.5, PEN, 3, cv2.LINE_AA)
+    for x in (396, 602):                                                # the long strokes of both 4
+        cv2.line(img, (x, 114), (x, 162), PEN, 4)
+    crops = []
+
+    def look(crop):
+        crops.append(crop.shape[1])
+        return ["40 X 30 X 40 = 68"] * 4 if crop.shape[1] > 340 else ["CARTOON"] * 4 if len(crops) == 1 else ["40"] * 4
+    page = Page(img, [60, 112, 164, 216], 0, 0, np.full(img.shape[:2], 255, np.uint8), 0, 52.0, 240.0, (False, False))
+    ink = lines.clean_ink(page)
+    found = forms._heading(page, 216, ink, look)
+    assert [name for name, _ in found] == ["BOX"] and found[0][1].shape[1] > 340 and max(crops[:-2]) < 300
