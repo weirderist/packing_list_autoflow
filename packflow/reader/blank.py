@@ -337,7 +337,8 @@ def _on_lines(img: np.ndarray, flat: np.ndarray, parts: np.ndarray, stats: np.nd
         if min(near) < 0.55 * pitch:
             owner[i] = int(np.argmin(near))
     digits = [stats[i, 3] for row in rows for g in row for i in g.strokes if stats[i, 2] < 1.5 * stats[i, 3]]
-    scale = DIGIT / max(1.0, float(np.median(digits)))
+    usual = max(1.0, float(np.median(digits)))
+    scale = DIGIT / usual
     left, right = max(0, int(min(row[0].x0 for row in rows) - pitch)), min(w, int(max(row[-1].x1 for row in rows) + pitch))
     wide, page, places = int((right - left) * scale), [], []
     across = np.arange(wide, dtype=np.float32) / scale + left
@@ -349,8 +350,12 @@ def _on_lines(img: np.ndarray, flat: np.ndarray, parts: np.ndarray, stats: np.nd
         own = cv2.dilate((of == k).astype(np.uint8), np.ones((3, 3), np.uint8)) & ((of == k) | (of < 0)).astype(np.uint8)
         alone = np.where(own[:, :, None] > 0, flat, 245).astype(np.uint8)
         page.append(cv2.remap(alone, x, y, cv2.INTER_CUBIC, borderValue=(245, 245, 245)))
-        a, b = max(0, int(row[0].x0) - 4), min(w, int(row[-1].x1) + 4)
-        places.append((a, max(0, int(line[a:b].min() - 0.45 * pitch)), b - a, int(np.ptp(line[a:b]) + 0.9 * pitch)))
+        # What the person sees marked: all signs of the row, the small ones too, but no bracket that reaches into the next row and no edge of the paper.
+        mine = [stats[i, :4] for i in np.nonzero(owner == k)[0] if stats[i, 3] < 2 * usual and 1 < stats[i, 0] and stats[i, 0] + stats[i, 2] < w - 1]
+        mine = np.array(mine or [stats[i, :4] for g in row for i in g.strokes])
+        (a, top), (b, bottom) = mine[:, :2].min(0) - 4, (mine[:, :2] + mine[:, 2:]).max(0) + 4
+        a, top = max(0, int(a)), max(0, int(top))
+        places.append((a, top, min(w, int(b)) - a, min(h, int(bottom)) - top))
     image = np.vstack([np.full((PITCH, wide, 3), 245, np.uint8), *page, np.full((PITCH, wide, 3), 245, np.uint8)])
     rules = [round((k + 0.87) * PITCH) for k in range(len(rows) + 2)]
     return Page(image, rules, round(0.25 * PITCH), 0, np.full(image.shape[:2], 255, np.uint8), 0, PITCH / scale, float(np.median(_paper(img))), (False, False), lined=False,

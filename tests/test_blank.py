@@ -83,6 +83,18 @@ def test_the_person_sees_the_page_as_it_is():
     assert level.shown.shape[:2] != level.image.shape[:2] and x < 90 and x + w > 1030 and y < 960 and y + h > 1060
 
 
+def test_small_signs_at_both_ends_belong_to_the_marked_row():
+    """The bar beside the row went through "10-11" and through the last zeros of a weight, because only signs of full size were counted. A shadow at the
+    edge of the paper is no sign."""
+    img = climbing()
+    y = 400 + 74 * 4                                                    # the fifth row: a small 10 before it, two small zeros behind it
+    cv2.putText(img, "10", (52, y), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (140, 70, 50), 2, cv2.LINE_AA)
+    cv2.putText(img, "00", (1056, int(y - 0.064 * 976)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (140, 70, 50), 2, cv2.LINE_AA)
+    img[y - 12:y - 2, :5] = 60
+    x, _, w, _ = straighten_blank(img).places[len(HEAD) + 4]
+    assert 40 < x <= 53 and x + w >= 1074
+
+
 def test_tall_signs_are_no_brackets():
     """A 9 with a long tail was taken for a bracket, and the weight behind it was gone."""
     img = page()
