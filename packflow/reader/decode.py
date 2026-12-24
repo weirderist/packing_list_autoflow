@@ -314,6 +314,8 @@ def _parted(cuts: list[tuple[dict, dict, float]], first, second, known: dict | N
 def _without_tick(piece: dict[str, float]) -> dict[str, float]:
     """The same texts without their first sign: the makers tick cartons off right beside the number, and "/16" reads as 116."""
     out: dict[str, float] = {}
+    if not piece:                                                       # nothing that a carton number can be
+        return out
     if len(min(piece, key=piece.get)) <= 1:                             # it stands alone, whatever it is
         out[""] = 0.0
     for text, cost in piece.items():

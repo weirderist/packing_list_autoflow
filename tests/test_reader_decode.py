@@ -395,3 +395,11 @@ def test_a_box_that_does_not_suit_its_weight_is_a_doubt_on_a_page_that_does_not_
     text = "9-44/46-1x20-20-7.100 6.400"
     got = read(ROWS[:4] + [text] + ROWS[5:], total=str(TOTAL + 10), other={4: {at(text, "7.1", 2): {"4": math.exp(-7.4)}}}).sheet
     assert "gross weight" in got.rows[4].doubts and not any(r.doubts for i, r in enumerate(got.rows) if i != 4)
+
+
+@pytest.mark.parametrize("mark", ["W", "WS", "NO"])
+def test_a_line_that_starts_with_a_sign_no_number_can_have_does_not_stop_the_reader(mark):
+    """A page of another supplier: words stood where the carton number belongs."""
+    line = f"{mark}  {ROWS[0]}"
+    assert isinstance(D.choices(table(line)), object)
+    assert D._without_tick({}) == {}
