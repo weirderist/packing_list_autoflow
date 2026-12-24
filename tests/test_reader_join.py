@@ -6,8 +6,8 @@ import pytest
 
 from packflow import reader
 from packflow.checks import check
-from packflow.reader.join import join
-from packflow.reader.parse import Written, parse
+from packflow.reader.join import STEADY, join
+from packflow.reader.parse import FIELDS, Ink, Written, parse
 from packflow.reader.recognise import decode
 from tests.test_reader_decode import table
 from tests.test_reader_prepare import ROWS as DRAWN, page as drawn
@@ -64,6 +64,27 @@ def test_one_weak_sign_in_either_reading_is_a_doubt(weak, doubt):
 def test_readings_without_confidence_are_doubts():
     bare = parse([Written(kind, text) for kind, text in TEXTS])
     assert "order number" in unclear(join([read(), bare]))
+
+
+def looks(*twins):
+    """One reader's looks at the page: it reads the same every time, but is not always equally sure of a digit that stands in both weights."""
+    out = [read() for _ in twins]
+    for page, twin in zip(out, twins):
+        page.ink = [Ink({f: 9.0 for f in FIELDS}, twin=twin if k == 0 else 12.0) for k in range(2)]
+    return out
+
+
+@pytest.mark.parametrize("one, two, doubt", [
+    ((9, 9, 9), (9, 9, 9), False), ((9, 9, 2), (9, 9, 9), False),               # one poor look of three does not matter
+    ((9, 2, 3), (9, 9, 9), True), ((9, 9, 9), (3, 9, 4), True),                 # one good look of three is not enough
+    ((9, 9, 9), (9, 2, 2), False),                                              # the same look twice counts once
+])
+def test_a_digit_in_both_weights_is_clear_in_most_looks(one, two, doubt):
+    """9.9 - 8.9 was 9.7 - 8.7: one look was sure, the others were not, and nothing on the page speaks against it."""
+    assert 2 < STEADY < 9
+    sheet = join([page for pair in zip(looks(*one), looks(*two)) for page in pair])
+    assert any("gross" in d or "net" in d for d in sheet.rows[0].doubts) == doubt
+    assert not sheet.rows[1].doubts
 
 
 def test_the_box_size_needs_both_readings():
