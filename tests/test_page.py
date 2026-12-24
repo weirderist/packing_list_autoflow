@@ -36,12 +36,13 @@ def page(tmp_path, monkeypatch):
     assert page.faults == []
 
 
-def login(page, practice=True):
+def login(page, practice=True, look_first=False):
     page.get_by_role("button", name="Settings", exact=True).click()
     page.get_by_label("ERP address").fill("http://erp.example")
     page.get_by_label("User name").fill("someone")
     page.get_by_label("Password").fill("made-up-pass")
     page.get_by_label("On", exact=True).check() if practice else page.get_by_label("Off, save in the ERP").check()
+    page.get_by_label("A person compares them once" if look_first else "Enter them without asking").check()
     page.get_by_role("button", name="Save settings").click()
     expect(page.get_by_text("Settings saved.")).to_be_visible()
     page.get_by_role("button", name="Batch", exact=True).click()
@@ -203,6 +204,19 @@ def test_a_skipped_sheet_is_corrected_in_its_table(page):
     send.click()
     expect(page.get_by_text("Entered", exact=True)).to_have_count(2)
     assert page.world.saved == [A, B] and page.world.typed[-1][0].ship == "AIR"
+
+
+def test_a_clear_sheet_waits_for_one_look_and_one_click(page):
+    login(page, practice=False, look_first=True)
+    page.set_input_files("#files", [photo(page, "a.jpg", A)])
+    page.get_by_role("button", name="Start", exact=True).click()
+    page.get_by_role("button", name="Open sheet 1").click()
+    expect(page.get_by_text("Everything was read clearly. Compare the sheet with the photo once")).to_be_visible()
+    page.screenshot(path=str(page.folder / "look.png"), full_page=True)
+    assert page.world.saved == []
+    page.get_by_role("button", name="Check and enter").click()
+    expect(page.get_by_text("Entered", exact=True)).to_be_visible()
+    assert page.world.saved == [A]
 
 
 def test_batches_wait_in_a_queue_and_can_be_paused_and_cancelled(page):

@@ -16,7 +16,7 @@ You need a 64-bit Windows 10 or 11 with Chrome or Edge, about 1 GB of free space
 1. Open the [newest version](https://github.com/weirderist/packing_list_autoflow/releases/latest) and click `Install-Packing-List-Autoflow.cmd`.
 2. If the browser says the file could be harmful, choose **Keep**. The file is new and not signed, so browsers and Windows do not know it yet.
 3. Double-click the file in the folder Downloads. If a blue window says "Windows protected your PC", click **More info**, then **Run anyway**.
-4. Keep the black window open. It loads the program, checks it, puts an icon on the desktop and starts the program. This can take some minutes.
+4. Keep the black window open. It loads the program, checks it, puts the program and the Inbox folder on the desktop and starts the program. This can take some minutes.
 5. Open **Settings** in the program. Fill in the ERP address, the login type, your own user name and your password, then click **Save settings**.
    The password is kept on this PC only, sealed by Windows.
 
@@ -30,11 +30,17 @@ Then choose **Off, save in the ERP** in Settings.
 While the program works in the ERP, do not use the same ERP login on another PC. If the login is still open somewhere, the program signs in all the
 same, and the other window is signed out.
 
+## Photos from the Inbox
+
+Put photos into the **Inbox** folder on the desktop while the program is open. A photo disappears from the Inbox when the program has taken it, after
+a few seconds. Photos that are put there together become one batch; click **Start** to enter it. A photo that stays there has not been taken: open the
+program, or check that it is a JPG or PNG photo. These photos stay on the PC.
+
 ## Photos from phones
 
 Open **Phones** in the program, click **Show phone code** and scan the code with the phone's camera. Photos that are sent together become one batch.
 Photos are encrypted on the phone. During the beta a copy of each photo also goes to the maker of this program, to teach it to read better; the page
-on the phone says so. Photos from a folder on the PC are not copied anywhere.
+on the phone says so.
 
 ## Update and remove
 

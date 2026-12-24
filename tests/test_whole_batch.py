@@ -27,7 +27,7 @@ def office(tmp_path, monkeypatch):
     sheets = {"a.jpg": wrong_weight(), "b.jpg": sheet(), "c.jpg": copy.replace(sheet(), order="999999999"), "d.jpg": sheet()}
     for name in sheets:
         (paths.inbox() / name).write_bytes(b"\xff\xd8\xff" + name.encode())
-    chosen = settings.Settings(erp_url=erp.address, user="maker", sealed=settings.seal("demo"), practice=False)
+    chosen = settings.Settings(erp_url=erp.address, user="maker", sealed=settings.seal("demo"), practice=False, look_first=False)
     parts = Parts(lambda photo: SimpleNamespace(sheet=copy.deepcopy(sheets[photo.name]), retake=None, page=None, row_boxes=[]),
                   lambda s: Session(for_erp(ErpSettings, s), s.practice, headless=True, patience=6), StopBatch)
     engine = Engine(Store(paths.database()), Inbox(settle=0), lambda: parts, lambda: office.chosen)

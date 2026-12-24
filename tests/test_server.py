@@ -12,7 +12,7 @@ from tests.fakes import HEAD, World, until
 
 PASSWORD = "Made-Up-Pass-77"
 FORM = {"erp_url": "http://erp.example", "user": "someone", "password": PASSWORD, "login": "master", "browser": "edge",
-        "practice": False, "over_percent": "10"}
+        "practice": False, "over_percent": "10", "look_first": False}
 
 
 class Page:
@@ -117,7 +117,7 @@ def test_a_batch_through_the_page_and_the_password_stays_inside(page, tmp_path):
 
 
 def test_wrong_settings_and_refusals_are_explained(page):
-    for change in ({"erp_url": "ftp://x"}, {"over_percent": "abc"}, {"login": "boss"}, {"practice": "yes"}):
+    for change in ({"erp_url": "ftp://x"}, {"over_percent": "abc"}, {"login": "boss"}, {"practice": "yes"}, {"look_first": "yes"}):
         status, data, _ = page.ask("POST", "/api/settings", json.dumps(FORM | change).encode())
         assert status == 409 and json.loads(data)["error"]
     assert "user name" in json.loads(page.ask("POST", "/api/start", b"")[1])["error"]

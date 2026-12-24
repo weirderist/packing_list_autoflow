@@ -54,8 +54,7 @@ def main() -> int:
     for link in links:
         shortcut(link, ROOT / "launcher/pythonw.exe", f'"{ROOT / "launcher/launcher.py"}"', ROOT / "icon.ico", "Types packing lists into the ERP")
     inbox = desktop / "Inbox.lnk"
-    if not inbox.exists() and launcher.tell("Put a folder called Inbox on the desktop?\n\nPhotos of packing lists that you put into it "
-                                            "are read by the program.", question=True):
+    if not inbox.exists():
         target = Path(os.environ.get("PACKFLOW_HOME") or Path(os.environ["LOCALAPPDATA"]) / "PackingListAutoflow") / "Inbox"
         target.mkdir(parents=True, exist_ok=True)
         shortcut(inbox, target, "", None, "Photos of packing lists")

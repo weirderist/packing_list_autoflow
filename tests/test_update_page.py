@@ -101,7 +101,7 @@ def test_failed_download_can_be_tried_again(page, releases, folder, tmp_path):
 
 def test_never_during_a_batch(page, releases, folder, tmp_path):
     releases.publish("2.0.0", small(tmp_path))
-    server.settings.save(server.settings.Settings("http://erp.example", user="someone", sealed=server.settings.seal("made-up")))
+    server.settings.save(server.settings.Settings("http://erp.example", user="someone", sealed=server.settings.seal("made-up"), look_first=False))
     app, world = page.world.app, page.world
     press(page, "Update")
     expect(page.get_by_role("button", name="Install")).to_be_enabled()

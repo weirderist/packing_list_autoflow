@@ -57,6 +57,8 @@ class World:
         if what == "blurred":
             return SimpleNamespace(sheet=None, retake="The photo is blurred. Take it again from closer.", page=None, row_boxes=[])
         sheet = good(order)
+        if what == "strange":
+            sheet.rows = [Row(i, i, "44/46", 1, 20, 20, 6000, 5000, ["size"]) for i in (1, 2, 3)]
         if what == "wrong":
             sheet.rows[1].net = 7400
         if what == "unclear":

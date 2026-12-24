@@ -1,4 +1,4 @@
-"""The Inbox folder: photos that are put here together (WhatsApp, drag and drop) become one batch."""
+"""The Inbox folder: a photo that is put here is taken out at once, so the person sees that the program has it. Photos put here together are one batch."""
 from __future__ import annotations
 
 import logging
@@ -14,7 +14,7 @@ log = logging.getLogger("packflow")
 PHOTOS = (".jpg", ".jpeg", ".png")
 HIDDEN = (".part", ".tmp", ".crdownload", ".ini", ".db")     # half copied files and files Windows makes itself
 SETTLE = 1.0                                                 # seconds a file must stay the same before it is used
-GATHER = 4.0                                                 # seconds without a new photo, then what is there is one batch
+GATHER = 4.0                                                 # seconds without a new photo, then the batch is complete
 TOO_LONG = 30.0                                              # one file that never gets ready must not hold up the others
 RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"{d}{n}" for d in ("COM", "LPT") for n in range(1, 10))}
 
@@ -53,20 +53,18 @@ class Inbox:
             self._seen = seen
         return ready, copying, other
 
-    def batch(self, now: bool = False) -> list[Path]:
-        """The photos that were put here together, or nothing while more may be coming. `now`: do not wait for more."""
-        ready, copying, _ = self.look()
-        with self._lock:
-            ages = [time.monotonic() - since for _, since in self._seen.values()]
-        complete = not copying and ages and min(ages) >= self._gather
-        return ready if ready and (now or complete or max(ages) >= TOO_LONG) else []
+    def is_over(self, quiet: float, copying: int) -> bool:
+        """Is the batch complete? `quiet`: seconds since its last photo was taken; `copying`: photos that are not ready yet."""
+        return quiet >= (TOO_LONG if copying else self._gather)
 
 
 def _is_free(path: Path) -> bool:
-    """False while another program is still writing the file."""
+    """False while another program is still writing the file, or holds it so that it cannot be moved."""
     try:
         with open(path, "r+b" if os.access(path, os.W_OK) else "rb"):
-            return True
+            pass
+        os.rename(path, path)
+        return True
     except OSError:
         return False
 

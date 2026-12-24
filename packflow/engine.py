@@ -27,9 +27,12 @@ from .store import OPEN, Store, reason, to_sheet
 log = logging.getLogger("packflow")
 STARTING = "The program is starting again"
 NO_SHIP = "The sheet does not say Sea or Air"
+OTHER_FORM = "No line could be read for certain. The sheet may not be written in the agreed way. Type the values into the table, or ask for a sheet in the agreed way"
+LOOK_FIRST = "Everything was read clearly. Compare the sheet with the photo once, then send it"
 FRESH = 6 * 3600             # seconds for which the ERP's lists of orders and entries are good
 AGAIN = 300             # seconds until a batch that could not reach the ERP, or found the login in use, tries again by itself
 RECENT = 600                 # the same while a sheet waits for its order, or before a person is told that the ERP does not have it
+INBOX = "inbox"              # the group of a batch that is arriving through the Inbox folder
 QUIET = 90                   # seconds without another photo of a batch that is still arriving; then it is complete
 # A phone gives the photos that were chosen together the same first 16 digits, then how many there are and which one this is.
 PHONE = re.compile(r"([0-9a-f]{16})([0-9a-f]{2})([0-9a-f]{2})[0-9a-f]{12} (.+\.(?:jpg|png))")
@@ -364,15 +367,24 @@ class Engine:
                     self.store.drop_empty_batch(batch)
                     if taken and (place >= total or self.store.photos(batch) >= total):
                         self._complete(batch)
-            if photos := self.inbox.batch(now):
-                batch = self.store.new_batch("queued", "Inbox folder")
-                for photo in photos:
-                    self._take(photo, batch, photo.name)
-                self.store.drop_empty_batch(batch)
-                self.changed.notify_all()
+            self._empty_inbox(now)
             for batch in self.store.batches_in("arriving"):
                 if time.monotonic() - self._arrived.get(batch, 0) > QUIET:
                     self._complete(batch)
+
+    def _empty_inbox(self, now: bool) -> None:
+        """Take every photo out of the Inbox as soon as it is copied completely. `now`: the batch is complete, do not wait for more photos."""
+        ready, copying, _ = self.inbox.look()
+        if ready:
+            found = self.store.batches_in("arriving", group=INBOX)
+            batch = found[0] if found else self.store.new_batch("arriving", "Inbox folder", INBOX)
+            if any([self._take(photo, batch, photo.name) for photo in ready]):       # one that another program holds must not keep the batch waiting
+                self._arrived[batch] = time.monotonic()
+                self.changed.notify_all()
+            self.store.drop_empty_batch(batch)
+        for batch in self.store.batches_in("arriving", group=INBOX):
+            if now or self.inbox.is_over(time.monotonic() - self._arrived.get(batch, 0), copying):
+                self._complete(batch)
 
     def _batch_of(self, group: str, source: str) -> int:
         """The batch this photo belongs to, as long as it has not begun."""
@@ -731,6 +743,10 @@ class Engine:
             return "skipped", {"problems": [reason("The photo could not be read. Try again or take a new photo.")]}
         if not sheet.ship:
             problems.append({"code": "ship", "text": NO_SHIP, "row": None})
+        if len(sheet.rows) >= 3 and len({p["row"] for p in problems} - {None}) == len(sheet.rows):
+            problems.insert(0, reason(OTHER_FORM))
+        if chosen.look_first and not problems:
+            problems.append(reason(LOOK_FIRST))
         state, after = self._next_for(record, sheet, problems, chosen.practice)
         return state, values | after
 

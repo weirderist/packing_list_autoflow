@@ -1,6 +1,7 @@
 """Batches with a made-up reader and ERP."""
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -18,10 +19,10 @@ def run(tmp_path, monkeypatch):
     started = []
 
     class Run:
-        def __init__(self, practice=False):
+        def __init__(self, practice=False, look_first=False):
             self.world = World()
             settings.save(settings.changed(settings.Settings(), {"erp_url": "http://erp.example", "user": "someone", "password": "made-up-pass",
-                          "login": "supplier", "browser": "chrome", "practice": practice, "over_percent": 10}))
+                          "login": "supplier", "browser": "chrome", "practice": practice, "over_percent": 10, "look_first": look_first}))
             self.store = Store(paths.database())
             self.engine = engine.Engine(self.store, inbox.Inbox(settle=0), self.world.parts)
             started.append(self)
@@ -63,6 +64,30 @@ def test_normal_batch(run):
     assert r.store.sheets(1)[0]["erp_no"] == "PK-1" and len(r.world.sessions) == 1
     with pytest.raises(Refused):
         r.engine.start()
+
+
+def test_a_clear_sheet_waits_for_one_look_when_that_is_chosen(run):
+    r = run(look_first=True)
+    r.go(A, B + " wrong")
+    r.wait()
+    assert r.states() == ["skipped", "skipped"] and r.world.saved == []
+    clear, wrong = r.store.sheets(1)
+    assert [p["text"] for p in clear["problems"]] == [engine.LOOK_FIRST] and engine.LOOK_FIRST not in [p["text"] for p in wrong["problems"]]
+    form = correct.as_form(clear)
+    assert form["unclear"] == [] and correct.judge(clear, form)[1]["ok"]          # nothing to type or to tick
+    r.engine.correct(clear["id"], form)
+    until(lambda: r.states()[0] == "entered")
+    assert r.world.saved == [A]
+
+
+def test_a_sheet_that_is_written_in_another_way_is_told_so_first(run):
+    """Four suppliers write the values in an order of their own: no line was clear, and the person got a long list of small problems."""
+    r = run()
+    r.go(A + " strange", B + " wrong")
+    r.wait()
+    strange, wrong = r.store.sheets(1)
+    assert strange["state"] == "skipped" and strange["problems"][0]["text"] == engine.OTHER_FORM and len(strange["problems"]) > 3
+    assert engine.OTHER_FORM not in [p["text"] for p in wrong["problems"]]
 
 
 def test_bad_sheets_never_stop_the_batch(run):
@@ -419,7 +444,7 @@ def test_missing_parts_and_settings_are_said(run, monkeypatch):
     r.engine._load_parts = missing
     with pytest.raises(Refused, match="not available yet"):
         r.engine.start()
-    assert len(list(paths.inbox().iterdir())) == 1
+    assert len(photos_kept()) == 1
 
 
 def test_settings_for_the_erp(run):
@@ -435,7 +460,7 @@ def test_reader_that_cannot_work_is_told_once(run):
     r.photos(A, B)
     with pytest.raises(Refused, match="Install the program again"):
         r.engine.start()
-    assert len(list(paths.inbox().iterdir())) == 2 and r.store.batches() == []
+    assert len(photos_kept()) == 2
     r.world.no_reader = ""
     gate = r.world.hold("read", A)
     r.engine.start()
@@ -469,6 +494,11 @@ def test_a_photo_still_being_read_after_stop_counts_as_busy(run):
 
 
 # --- the queue
+
+def photos_kept():
+    """Wherever they are by now: still in the Inbox or already taken."""
+    return [*paths.inbox().iterdir(), *paths.batch(1).iterdir()]
+
 
 def batches(r):
     return [(b["id"], b["state"]) for b in reversed(r.store.batches())]
@@ -627,11 +657,37 @@ def test_photos_put_into_the_inbox_together_are_one_batch(run):
     r = run()
     r.engine.inbox._gather = 0.3
     r.photos(A, B)
-    until(lambda: len(r.store.batches()) == 1)
-    time.sleep(0.4)
+    until(lambda: batches(r) == [(1, "queued")])
     r.photos(C)
     until(lambda: len(r.store.batches()) == 2)
     assert [len(r.states(n)) for n in (1, 2)] == [2, 1] and r.store.batch(1)["source"] == "Inbox folder" and r.engine.mode == "idle"
+
+
+def test_a_photo_leaves_the_inbox_at_once_and_its_batch_waits_for_the_others(run):
+    r = run()
+    r.photos(A)
+    r.engine.collect()
+    assert not list(paths.inbox().iterdir()) and batches(r) == [(1, "arriving")]
+    r.photos(B)
+    r.engine.collect()
+    assert not list(paths.inbox().iterdir()) and batches(r) == [(1, "arriving")] and r.states(1) == ["waiting"] * 2
+    assert all(Path(s["path"]).is_file() for s in r.store.sheets(1))
+    r.engine.start()                                                  # Start does not wait for more photos
+    r.wait()
+    assert r.world.saved == [A, B]
+
+
+def test_a_photo_that_is_open_in_another_program_does_not_hold_up_the_others(run, monkeypatch):
+    r = run()
+    r.engine.inbox._gather = 0.3
+    monkeypatch.setattr(inbox, "TOO_LONG", 0.6)
+    r.photos(A, B)
+    with open(paths.inbox() / "p1.jpg", "rb"):
+        until(lambda: batches(r) == [(1, "queued")])
+        time.sleep(1.2)                                               # it is tried again and again, and uses up no batch number
+        assert [p.name for p in paths.inbox().iterdir()] == ["p1.jpg"] and len(r.states(1)) == 1
+    until(lambda: batches(r) == [(1, "queued"), (2, "queued")])
+    assert not list(paths.inbox().iterdir())
 
 
 def test_a_file_that_is_no_photo_makes_no_batch(run):

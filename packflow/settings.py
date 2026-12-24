@@ -30,6 +30,7 @@ class Settings:
     browser: str = "chrome"          # "chrome" or "edge"
     practice: bool = True
     over_percent: int = 10           # allowed difference from the ordered quantity
+    look_first: bool = True          # a person compares also a sheet that was read without a doubt before it is entered
     phone_address: str = ""          # the relay for phone photos, https://...
     phone_pairing: str = field(default="", repr=False)   # Pairing.text() of relay_client, sealed
 
@@ -91,6 +92,9 @@ def changed(old: Settings, form: dict) -> Settings:
             raise Invalid(f"Choose a value for {key}")
     if not isinstance(form.get("practice"), bool):
         raise Invalid("Choose practice mode on or off")
+    look = form.get("look_first", old.look_first)
+    if not isinstance(look, bool):
+        raise Invalid("Choose what happens with clear sheets")
     percent = str(form.get("over_percent", "")).strip()
     if not (percent.isascii() and percent.isdigit() and int(percent) <= 100):
         raise Invalid("The allowed difference must be a whole number from 0 to 100")
@@ -102,7 +106,7 @@ def changed(old: Settings, form: dict) -> Settings:
         except ValueError as error:
             raise Invalid(str(error)) from None
     password = str(form.get("password") or "")
-    return replace(old, erp_url=url, user=str(form.get("user", "")).strip(), phone_address=phone, practice=form["practice"], over_percent=int(percent),
+    return replace(old, erp_url=url, user=str(form.get("user", "")).strip(), phone_address=phone, practice=form["practice"], look_first=look, over_percent=int(percent),
                    sealed=seal(password) if password else old.sealed, **{key: form[key] for key in CHOICES})
 
 
