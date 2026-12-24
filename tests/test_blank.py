@@ -95,6 +95,16 @@ def test_small_signs_at_both_ends_belong_to_the_marked_row():
     assert 40 < x <= 53 and x + w >= 1074
 
 
+def test_ticks_between_two_rows_are_no_row():
+    """The writer had ticked the numbers off. Loose ticks became rows of their own, and the first two carton lines were taken for the heading."""
+    img = climbing()
+    for i in (0, 1, 4):
+        y = int(400 + 74 * i + 27 - (0.02 + 0.011 * i) * 300)
+        cv2.line(img, (380, y + 11), (392, y - 11), (140, 70, 50), 3, cv2.LINE_AA)
+    level = straighten_blank(img)
+    assert len(level.places) == len(HEAD) + len(SLANTED) and [line.kind for line in find_all(level)].count("carton") == len(SLANTED)
+
+
 def test_tall_signs_are_no_brackets():
     """A 9 with a long tail was taken for a bracket, and the weight behind it was gone."""
     img = page()

@@ -47,7 +47,7 @@ def straighten_blank(img: np.ndarray) -> Page:
     words = _words([i for i in strokes if stats[i, 3] >= full], stats, pitch)       # a scrap of an arrow must not begin a row and draw numbers to it
     dots += [i for i in strokes if stats[i, 3] < full]
     rows, slope = _follow(words, pitch, dark.shape)
-    rows = _worth(_joined(rows, slope, dark.shape, pitch), dark.shape, pitch)
+    rows = _worth(_without_ticks(_joined(rows, slope, dark.shape, pitch), slope, dark.shape, pitch), dark.shape, pitch)
     if len(rows) < ROWS:
         raise PhotoError(LOST)
     return _on_lines(img, flat, parts, stats, count, rows, dots, slope, pitch)
@@ -249,23 +249,37 @@ def _follow(words: list[Word], pitch: float, shape: tuple[int, int]) -> tuple[li
     return rows, slope
 
 
+def _height(row: list[Word], x: float, slope: np.ndarray, shape: tuple[int, int]) -> float:
+    """Where the row runs at x; beyond its ends it goes on as the page climbs there."""
+    end = row[0] if x < row[0].x else row[-1] if x > row[-1].x else None
+    if end is None:
+        return float(np.interp(x, [g.x for g in row], [g.y for g in row]))
+    return end.y + float(_terms_of((x + end.x) / 2, end.y, shape) @ slope) * (x - end.x)
+
+
+def _without_ticks(rows: list[list[Word]], slope: np.ndarray, shape: tuple[int, int], pitch: float) -> list[list[Word]]:
+    """Some writers tick every number off. A tick between two rows that are next to each other is no row of its own: there is no room for one."""
+    signs = lambda row: sum(len(g.strokes) for g in row)
+    full = [row for row in rows if signs(row) > 4]
+
+    def squeezed(row: list[Word]) -> bool:
+        x, y = float(np.mean([g.x for g in row])), float(np.mean([g.y for g in row]))
+        near = [_height(other, x, slope, shape) - y for other in full]
+        above, below = max((n for n in near if n < 0), default=-np.inf), min((n for n in near if n >= 0), default=np.inf)
+        return below - above < 1.5 * pitch
+    return [row for row in rows if signs(row) > 3 or not squeezed(row)]
+
+
 def _joined(rows: list[list[Word]], slope: np.ndarray, shape: tuple[int, int], pitch: float) -> list[list[Word]]:
     """Without parts of rows: words that stand a little too high or too low for their row, and fit into a gap of it or behind its end."""
     rows = sorted(rows, key=len)
-
-    def height(row: list[Word], x: float) -> float:
-        end = row[0] if x < row[0].x else row[-1] if x > row[-1].x else None
-        if end is None:
-            return float(np.interp(x, [g.x for g in row], [g.y for g in row]))
-        return end.y + float(_terms_of((x + end.x) / 2, end.y, shape) @ slope) * (x - end.x)
-
     k = 0
     while k < len(rows):
         part, best, least = rows[k], None, 0.55 * pitch
         for row in rows[k + 1:]:
             if len(row) < 2 or any(min(a.x1, b.x1) - max(a.x0, b.x0) > 0.2 * pitch for a in part for b in row):
                 continue
-            off = float(np.median([abs(height(row, g.x) - g.y) for g in part]))
+            off = float(np.median([abs(_height(row, g.x, slope, shape) - g.y) for g in part]))
             if off < least:
                 best, least = row, off
         if best is None:
