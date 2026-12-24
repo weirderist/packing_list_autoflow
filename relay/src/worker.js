@@ -5,8 +5,12 @@
 //   GET    /v1/photos/<id>      PC: one photo            header X-Pickup-Secret
 //   DELETE /v1/photos/<id>      PC: photo is saved       header X-Pickup-Secret
 //   DELETE /v1/photos           PC: stop using this channel for good
+//   GET    /v1/training         phone: the public key for training copies (404: this relay makes none)
 //
 // The channel is SHA-256 of the pickup secret, so whoever has only the QR code can hand in but not collect or delete.
+//
+// Training copies: with the variables TRAINING_KEY and TRAINING_BOX (see training.mjs) a photo that comes with the header X-Copy-Key is also
+// put into the channel TRAINING_BOX, behind that header's 256 bytes: the photo's own key, which only the owner of TRAINING_KEY can open.
 import { DurableObject } from "cloudflare:workers";
 import page from "./phone.html";
 
@@ -16,6 +20,8 @@ const MAX_WAITING = 150;                         // photos per channel
 const MAX_BYTES = 150 * 1024 * 1024;             // per channel; 30 channels stay under the 5 GB of the free plan
 const KEEP = 7 * 24 * 3600 * 1000;
 const CHUNK = 1024 * 1024;                       // one database row has a size limit
+const COPY_KEY = 256;                            // bytes in front of a training copy
+const MAX_COPIES = 800, MAX_COPY_BYTES = 800 * 1024 * 1024;
 
 const HEADERS = {
   "Cache-Control": "no-store",
@@ -46,15 +52,17 @@ async function phonePage() {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, context) {
     const path = new URL(request.url).pathname;
+    const training = env.TRAINING_KEY && /^[\w-]{43}$/.test(env.TRAINING_BOX ?? "");
     if (path === "/") {
       if (request.method !== "GET" && request.method !== "HEAD") return answer(405);
       const { html, policy } = await (ready ??= phonePage());
       return new Response(html, { headers: { ...HEADERS, "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": policy } });
     }
-    const box = (channel, body) => env.MAILBOX.get(env.MAILBOX.idFromName(channel))
-      .fetch(new Request(`https://box${id ? "/" + id : "/"}`, { method: request.method, body }));
+    if (path === "/v1/training") return request.method !== "GET" ? answer(405) : training ? answer(200, { key: env.TRAINING_KEY }) : answer(404);
+    const box = (channel, body, copy = "") => env.MAILBOX.get(env.MAILBOX.idFromName(channel))
+      .fetch(new Request(`https://box${id ? "/" + id : "/"}${copy}`, { method: request.method, body }));
 
     const upload = path.match(/^\/v1\/([\w-]{43})\/([0-9a-f]{32})$/);
     const pickup = path.match(/^\/v1\/photos(?:\/([0-9a-f]{32}))?$/);
@@ -66,7 +74,14 @@ export default {
       if (size > MAX_PHOTO) return answer(413);
       if (size < MIN_PHOTO) return answer(400);
       // The whole photo first: time that a mailbox spends waiting for a slow phone counts against the daily limit.
-      return box(upload[1], await request.arrayBuffer());
+      const photo = await request.arrayBuffer(), copyKey = request.headers.get("X-Copy-Key") ?? "";
+      const stored = await box(upload[1], photo);
+      // The copy never holds up or fails the photo itself.
+      if (training && stored.ok && /^[\w-]{342}$/.test(copyKey)) {
+        const key = Uint8Array.from(atob(copyKey.replace(/-/g, "+").replace(/_/g, "/") + "=="), (c) => c.charCodeAt(0));
+        context.waitUntil(box(env.TRAINING_BOX, new Blob([key, photo]), "?copy").catch(() => {}));
+      }
+      return stored;
     }
     if (pickup) {
       const secret = request.headers.get("X-Pickup-Secret") ?? "";
@@ -100,20 +115,20 @@ export class Mailbox extends DurableObject {
   }
 
   async fetch(request) {
-    const id = new URL(request.url).pathname.slice(1);
+    const { pathname, search } = new URL(request.url), id = pathname.slice(1);
     const data = request.method === "PUT" ? new Uint8Array(await request.arrayBuffer()) : null;
     if (this.one("SELECT at FROM closed")) return answer(410);
-    if (data) return this.put(id, data);
+    if (data) return this.put(id, data, search === "?copy");
     if (request.method === "DELETE") return id ? this.remove(id) : this.close();
     return id ? this.get(id) : answer(200, { photos: this.sql.exec("SELECT id, at, size FROM photos ORDER BY at, id").toArray() });
   }
 
-  async put(id, data) {
+  async put(id, data, copy) {
     // A phone that did not hear our answer sends the photo again, perhaps after the PC has already collected it.
     if (this.one("SELECT id FROM photos WHERE id = ? UNION ALL SELECT id FROM done WHERE id = ?", id, id)) return answer(200);
-    if (data.length < MIN_PHOTO || data.length > MAX_PHOTO) return answer(400);
+    if (data.length < MIN_PHOTO || data.length > MAX_PHOTO + (copy ? COPY_KEY : 0)) return answer(400);
     const { count, bytes } = this.one("SELECT COUNT(*) AS count, COALESCE(SUM(size), 0) AS bytes FROM photos");
-    if (count >= MAX_WAITING || bytes + data.length > MAX_BYTES) return answer(507);
+    if (count >= (copy ? MAX_COPIES : MAX_WAITING) || bytes + data.length > (copy ? MAX_COPY_BYTES : MAX_BYTES)) return answer(507);
     const last = this.one("SELECT MAX(at) AS at FROM photos").at ?? 0;
     const at = Math.max(Date.now(), last + 1);   // keeps the order in which photos arrived
     this.ctx.storage.transactionSync(() => {

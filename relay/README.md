@@ -1,7 +1,8 @@
 # Photo relay
 
 Passes photos from a phone to one office PC. It runs on Cloudflare's free plan. Photos are encrypted on the phone; the key is only in the
-QR code and on the PC, so neither Cloudflare nor the owner of the account can open them. Photos not collected within 7 days are deleted.
+QR code and on the PC, so neither Cloudflare nor the owner of the account can open them, unless training copies are switched on (below).
+Photos not collected within 7 days are deleted.
 
 ## Put it online (once)
 
@@ -15,6 +16,18 @@ You need a free Cloudflare account (no card) and Node on the PC you do this from
 5. Type that address into the program's settings on each office PC. The program then shows the QR code for the phones.
 
 After a change in this folder, run step 3 again. Linked phones stay linked.
+
+## Training copies (off unless switched on)
+
+During the test version the maker of the program may get a copy of each photo, to teach the program to read better. The phone page says so.
+Step 3 above switches nothing on, so an office with a Cloudflare account of its own shares nothing. For the maker:
+
+1. Once: `node relay/training.mjs new https://photo-relay.your-name.workers.dev` makes the keys in `data/training_box.json`. Keep a copy of that file.
+2. `node relay/training.mjs deploy` instead of step 3. Step 3 alone switches the copies off again.
+3. At least every 7 days: `node relay/training.mjs collect` brings the copies to `data/from_phones` and deletes them from the relay.
+
+The phone seals the key of each photo for the maker's key, so Cloudflare still cannot open anything, and a copy opens no other photo. At most
+800 copies or 800 MB wait at a time; after that no copies are made, and the photos reach the office PC all the same.
 
 ## If something is wrong
 

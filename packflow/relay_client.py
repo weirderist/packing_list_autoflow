@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import ctypes
 import hashlib
+import hmac
 import http.client
 import json
 import os
@@ -203,18 +204,23 @@ def close(pairing: Pairing) -> None:
 def seal_photo(pairing: Pairing, id: str, photo: bytes) -> bytes:
     """What the phone page does. Here for tests."""
     nonce = secrets.token_bytes(12)
-    return nonce + aes_gcm_encrypt(bytes.fromhex(pairing.key), nonce, photo, _bound_to(pairing, id))
+    return nonce + aes_gcm_encrypt(photo_key(pairing, id), nonce, photo, _bound_to(pairing, id))
 
 
 def open_photo(pairing: Pairing, id: str, data: bytes) -> bytes:
     try:
-        return aes_gcm_decrypt(bytes.fromhex(pairing.key), data[:12], data[12:], _bound_to(pairing, id))
+        return aes_gcm_decrypt(photo_key(pairing, id), data[:12], data[12:], _bound_to(pairing, id))
     except ValueError:
         raise ValueError("A photo from a phone could not be opened. Scan the phone code again and send the photo again.") from None
 
 
+def photo_key(pairing: Pairing, id: str) -> bytes:
+    """Each photo has a key of its own, so that a training copy (relay/training.mjs) gives away no other photo."""
+    return hmac.digest(bytes.fromhex(pairing.key), _bound_to(pairing, id), "sha256")
+
+
 def _bound_to(pairing: Pairing, id: str) -> bytes:
-    return f"1/{pairing.channel}/{id}".encode("ascii")
+    return f"2/{pairing.channel}/{id}".encode("ascii")
 
 
 def _suffix(photo: bytes) -> str:

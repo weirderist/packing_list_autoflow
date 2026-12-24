@@ -67,6 +67,7 @@ progress::-moz-progress-bar { background: var(--accent); }
       <h2>Add photos</h2>
       <p class="soft">One sheet in each photo. Lay the sheet flat, in good light, and go close.</p>
       <p class="soft">Photos that you choose together become one batch on the office PC.</p>
+      <p id="copies" class="soft" hidden>Test version: a copy of each photo also goes to the maker of this program, to teach it to read better.</p>
     </div>
     <div id="state" class="state" role="status" hidden><h2 id="state-title"></h2><p id="state-text"></p></div>
     <ul id="photos" class="photos" hidden></ul>
@@ -90,6 +91,7 @@ let photos = [];          // {number, state, text, blob, thumb, id, body, part, 
 let sending = false;
 let replaces = null;      // the photo that is being taken again
 let wake = () => {};      // ends the wait before the next try
+let training = null;      // the public key for training copies, when this relay makes them; the page says so then
 
 // --- The link from the QR code. It stays in the address too, so that a bookmark or Home Screen icon keeps it. ---
 
@@ -182,12 +184,30 @@ function judge(canvas) {
 
 // --- Encrypting and sending ---
 
-async function encrypt(blob, id) {
-  const key = await crypto.subtle.importKey("raw", link.key, "AES-GCM", false, ["encrypt"]);
+const plain = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+
+async function askTraining() {
+  if (training || !link) return;
+  try {
+    const answer = await fetch("/v1/training");
+    if (answer.ok) training = await crypto.subtle.importKey("spki", plain((await answer.json()).key), { name: "RSA-OAEP", hash: "SHA-256" }, false, ["encrypt"]);
+  } catch { }                                      // no copies then; the photos themselves are sent all the same
+  $("copies").hidden = !training;
+}
+
+/** Each photo has a key of its own, made from the key of the link. A training copy carries only that one. */
+async function encrypt(photo) {
+  const about = new TextEncoder().encode(`2/${link.channel}/${photo.id}`);
+  const main = await crypto.subtle.importKey("raw", link.key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const own = new Uint8Array(await crypto.subtle.sign("HMAC", main, about));
+  const key = await crypto.subtle.importKey("raw", own, "AES-GCM", false, ["encrypt"]);
   const nonce = crypto.getRandomValues(new Uint8Array(12));
-  const additionalData = new TextEncoder().encode(`1/${link.channel}/${id}`);
-  const secret = await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData }, key, await new Response(blob).arrayBuffer());
-  return new Blob([nonce, secret], { type: "application/octet-stream" });
+  const secret = await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: about }, key, await new Response(photo.blob).arrayBuffer());
+  if (training) {
+    const sealed = await crypto.subtle.encrypt("RSA-OAEP", training, new Uint8Array([...own, ...new TextEncoder().encode(link.channel)]));
+    photo.copy = btoa(String.fromCharCode(...new Uint8Array(sealed))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
+  }
+  photo.body = new Blob([nonce, secret], { type: "application/octet-stream" });
 }
 
 /** The answer of the relay as a number, or 0 when the signal was lost. */
@@ -197,6 +217,7 @@ function put(photo, onPart) {
     let timer;
     const alive = () => { clearTimeout(timer); timer = setTimeout(() => request.abort(), STALLED); };
     request.open("PUT", `/v1/${link.channel}/${photo.id}`);
+    if (photo.copy) request.setRequestHeader("X-Copy-Key", photo.copy);
     request.upload.onprogress = (e) => { alive(); if (e.lengthComputable) onPart(e.loaded / e.total); };
     request.onloadend = () => { clearTimeout(timer); done(request.status); };
     alive();
@@ -220,7 +241,7 @@ async function send(photo) {
   photo.text = "Sending";
   photo.part = 0;
   show();
-  photo.body ||= await encrypt(photo.blob, photo.id);
+  if (!photo.body) await encrypt(photo);
   for (let tries = 0; link; tries++) {
     const status = navigator.onLine === false ? 0 : await put(photo, (part) => { photo.part = part; paint(photo); });
     if (status === 200 || status === 201) {
@@ -383,12 +404,13 @@ for (const id of ["camera", "gallery"]) {
     if (files.length) add(files, instead);
   };
 }
-addEventListener("online", () => wake());
+addEventListener("online", () => { askTraining(); wake(); });
 addEventListener("hashchange", () => location.reload());
 addEventListener("beforeunload", (e) => { if (photos.some((p) => !["sent", "failed"].includes(p.state))) e.preventDefault(); });
 
 link = readLink();
 show();
+askTraining();
 </script>
 </body>
 </html>

@@ -4,6 +4,7 @@ Set RELAY_WORKER=1 to run the contract tests against the real Worker too (needs 
 """
 import hashlib
 import io
+import json
 import os
 import re
 import secrets
@@ -61,6 +62,8 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         if self.path == "/":
             return self.reply(200, (RELAY / "src/phone.html").read_bytes(), "text/html; charset=utf-8")
+        if self.path == "/v1/training":
+            return self.reply(404)      # like a relay that makes no training copies
         relay.log.append((self.command, self.path))
         fault = next((f for f in relay.fail if f[0] == self.command), None)
         if fault:
@@ -83,7 +86,6 @@ class Handler(BaseHTTPRequestHandler):
     do_GET = do_PUT = do_DELETE = do
 
     def work(self, body):
-        import json
         relay = self.server
         if up := re.fullmatch(r"/v1/([\w-]{43})/([0-9a-f]{32})", self.path):
             channel, id = up.groups()
@@ -406,6 +408,13 @@ def title(phone, text):
     phone.wait_for_function("t => document.getElementById('state-title').textContent === t", arg=text)
 
 
+def test_phone_says_nothing_of_copies_when_there_are_none(fake, pc, phone):
+    phone.goto(pc.pairing.link)
+    phone.set_input_files("#gallery", [file(paper((1200, 900)))])
+    title(phone, "1 photo sent")
+    assert phone.locator("#copies").get_attribute("hidden") is not None and len(pc.poll().saved) == 1
+
+
 def test_phone_to_pc(fake, pc, phone):
     phone.goto(pc.pairing.relay)
     assert phone.get_by_text("This phone is not linked to an office PC").is_visible()
@@ -464,6 +473,20 @@ def test_phone_says_so_when_the_file_or_the_code_is_no_good(fake, pc, phone):
 
 # --- The real Worker ---------------------------------------------------------------------------------------------------
 
+class Relay(str):
+    """The address, and the folder with the private key for the training copies."""
+    def __new__(cls, url, folder):
+        relay = super().__new__(cls, url)
+        relay.folder = folder
+        return relay
+
+
+def training(folder, *command) -> str:
+    done = subprocess.run(["node", str(RELAY / "training.mjs"), *command], env=os.environ | {"TRAINING_DATA": str(folder)}, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
 @pytest.fixture(scope="module")
 def worker(tmp_path_factory):
     if not os.environ.get("RELAY_WORKER"):
@@ -472,11 +495,15 @@ def worker(tmp_path_factory):
         free.bind(("127.0.0.1", 0))
         port = free.getsockname()[1]
     folder = tmp_path_factory.mktemp("worker")
+    url = f"http://127.0.0.1:{port}"
+    training(folder, "new", url)
+    box = json.loads((folder / "training_box.json").read_text("utf-8"))
+    channel = rc._url64(hashlib.sha256(bytes.fromhex(box["secret"])).digest())
     with open(folder / "log.txt", "wb") as log:
         process = subprocess.Popen(["node", str(RELAY / "node_modules/wrangler/bin/wrangler.js"), "dev", "--port", str(port), "--ip", "127.0.0.1",
-                                    "--persist-to", str(folder / "state"), "--show-interactive-dev-session=false"], cwd=RELAY, stdout=log,
+                                    "--persist-to", str(folder / "state"), "--show-interactive-dev-session=false",
+                                    "--var", f"TRAINING_KEY:{box['public']}", "--var", f"TRAINING_BOX:{channel}"], cwd=RELAY, stdout=log,
                                    stderr=log, stdin=subprocess.DEVNULL, env=os.environ | {"WRANGLER_SEND_METRICS": "false", "CI": "1"})
-    url = f"http://127.0.0.1:{port}"
     try:
         for _ in range(100):
             try:
@@ -487,7 +514,7 @@ def worker(tmp_path_factory):
                 time.sleep(0.4)
         else:
             pytest.fail((folder / "log.txt").read_text("utf-8", "replace"))
-        yield url
+        yield Relay(url, folder)
     finally:
         subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True)
 
@@ -533,3 +560,19 @@ def test_worker_page_headers_and_phone(worker, tmp_path, phone):
     title(phone, "All 2 photos sent")
     assert phone.evaluate("getComputedStyle(document.getElementById('take')).backgroundColor") == "rgb(31, 78, 121)"
     assert len(pc.poll().saved) == 2
+
+
+def test_worker_keeps_a_training_copy_that_only_its_owner_opens(worker, tmp_path, phone):
+    training(worker.folder, "collect")
+    pc, folder = Pc(worker, tmp_path), worker.folder / "from_phones"
+    before = set(folder.glob("*"))
+    assert pc.send(picture(seed=5))[1] == 201                      # a phone that does not know of copies: none is made
+    phone.goto(pc.pairing.link)
+    phone.locator("#copies").wait_for(state="visible")
+    phone.set_input_files("#gallery", [file(paper()), file(paper((1200, 900)))])
+    title(phone, "All 2 photos sent")
+    office = [p.read_bytes() for p in pc.poll().saved][1:]
+    assert "2 photos saved" in training(worker.folder, "collect")
+    copies = {p.read_bytes() for p in set(folder.glob("*")) - before}
+    assert len(office) == 2 and copies == set(office)
+    assert "0 photos saved" in training(worker.folder, "collect")
