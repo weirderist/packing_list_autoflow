@@ -64,7 +64,7 @@ def test_the_list_of_orders_is_only_looked_at(erp, settings, login, mode):
 
 
 def test_references_become_orders():
-    assert orders_of(["--Select Ref No--", "123456789-T10-ABC", "123456789 - T20-XYZ(155)", "123456-OLD-11", "1234567890-TEN", ""]) == {"123456789": ["T10-ABC", "T20-XYZ(155)"]}
+    assert orders_of(["--Select Ref No--", "123456789-T10-ABC", "123456789 - T20-XYZ(155)", "123456-OLD-11", "1234567890-TEN", ""]) == {"123456": ["OLD-11"], "123456789": ["T10-ABC", "T20-XYZ(155)"]}
 
 
 def test_practice_never_saves_and_the_same_order_is_not_entered_twice(erp, settings):
