@@ -5,6 +5,7 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
+from .checks import ORDER
 from .sheet import Sheet, same_style
 
 PIECES = ("pieces", "number of cartons", "carton numbers", "line total", "line")       # doubts about a line that make its pieces unsure
@@ -28,7 +29,7 @@ class Known:
 
 
 def sure_number(sheet: Sheet) -> bool:
-    return bool(re.fullmatch(r"\d{9}", sheet.order, re.ASCII)) and "order number" not in sheet.doubts
+    return bool(ORDER.fullmatch(sheet.order)) and "order number" not in sheet.doubts
 
 
 def sure_pieces(sheet: Sheet) -> set[int]:
@@ -57,6 +58,17 @@ def compare(sheet: Sheet, entries: Iterable[Entry]) -> tuple[bool, str]:
 
 def _all(numbers: set[int]) -> str:
     return " or ".join(map(str, sorted(numbers)))
+
+
+def twins(sheet: Sheet, orders: Mapping[str, list[str]]) -> str:
+    """Orders with 6 digits come in rows of the same style, like 100010, 100020 and 100030: a wrong digit is another real order and the style does not tell. So a
+    person is asked, with the others named. "": nothing to ask."""
+    if len(sheet.order) != 6 or sheet.order not in orders:
+        return ""
+    near = sorted((no for no, styles in orders.items() if no != sheet.order and len(no) == 6 and any(same_style(a, b, True) for a in orders[sheet.order] for b in styles)),
+                  key=lambda no: (sum(a != b for a, b in zip(no, sheet.order)), no))
+    more = f" and {len(near) - 4} more" if len(near) > 4 else ""
+    return f"Order {sheet.order}: the ERP has the same style in {', '.join(near[:4])}{more} too. Does the paper say {sheet.order}?" if near else ""
 
 
 def not_found(sheet: Sheet, orders: Mapping[str, list[str]]) -> str:

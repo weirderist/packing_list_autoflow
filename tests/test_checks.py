@@ -126,6 +126,11 @@ def test_a_mistake_beside_a_line_that_was_not_read_is_still_told():
     assert {p.code for p in check(sheet)} == {"unclear", "product"}
 
 
+@pytest.mark.parametrize("order, fits", [("123456789", True), ("100010", True), ("10001", False), ("1000100", False), ("1234567890", False), ("10O010", False), ("", False)])
+def test_an_order_number_has_9_digits_or_6(order, fits):
+    assert ("order" not in codes(replace(good(), order=order))) == fits
+
+
 def test_only_what_the_erp_settles_itself_may_be_unclear():
     unclear = good(); unclear.doubts = ["style", "colour", "article number"]
     assert check(unclear) == []

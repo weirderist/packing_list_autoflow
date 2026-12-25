@@ -151,6 +151,29 @@ def test_after_practice_the_page_says_that_nothing_was_saved_and_one_button_chan
     assert page.world.saved == [A, B] and not settings.load().practice
 
 
+def test_an_order_with_6_digits_is_compared_and_its_look_alikes_are_named(page):
+    """25 Dec: a real order had 6 digits and was refused. Three other orders had the same style, one of them differed by one digit."""
+    page.world.known = lists("100010 100020 100030")
+    login(page, practice=False)
+    page.set_input_files("#files", [photo(page, "a.jpg", "100010 short")])
+    page.get_by_role("button", name="Start", exact=True).click()
+    page.get_by_role("button", name="Open sheet 1").click()
+    asked = page.locator(".ask h3")
+    expect(asked).to_have_text("Top of the page. Not clear: the order number")
+    page.wait_for_timeout(420)
+    page.keyboard.press("Enter")
+    expect(asked).to_have_text("Order 100010: the ERP has the same style in 100020, 100030 too. Does the paper say 100010?")
+    page.wait_for_timeout(420)
+    page.keyboard.press("Enter")                                                     # Enter alone never answers this
+    page.wait_for_timeout(420)
+    expect(asked).to_have_text("Order 100010: the ERP has the same style in 100020, 100030 too. Does the paper say 100010?")
+    page.get_by_role("button", name="Yes. This number is on the paper.").click()
+    expect(page.locator(".reasons")).to_contain_text("Everything fits.")
+    page.get_by_role("button", name="Check and enter").click()
+    until(lambda: page.world.saved == ["100010"])
+    assert page.world.typed[-1][1] == ["Order 100010: the ERP has the same style in 100020, 100030 too. Does the paper say 100010?"]
+
+
 def test_a_held_or_hasty_enter_never_turns_practice_mode_off(page):
     login(page)
     page.set_input_files("#files", [photo(page, "a.jpg", A)])

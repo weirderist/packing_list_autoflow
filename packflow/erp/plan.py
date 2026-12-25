@@ -15,10 +15,10 @@ def size_key(text: str) -> tuple[int, ...]:
 
 
 def orders_of(references: list[str]) -> dict[str, list[str]]:
-    """The ERP's drop-down of references ("123456789-T10-ABC-...") as order number -> styles. Older orders have 6 digits and are never on our sheets."""
+    """The ERP's drop-down of references ("123456789-T10-ABC-...") as order number -> styles. Some buyers have orders with 6 digits."""
     out: dict[str, list[str]] = {}
     for text in references:
-        if m := re.match(r"(\d{9})(?!\d)\W*(.*)", text.strip()):
+        if m := re.match(r"(\d{9}|\d{6})(?!\d)\W*(.*)", text.strip()):
             out.setdefault(m[1], []).append(m[2])
     return out
 

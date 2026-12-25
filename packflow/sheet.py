@@ -53,10 +53,13 @@ def colour_key(text: str) -> str:
 _LOOKALIKE = str.maketrans("SOIZBG", "501286")
 
 
-def same_style(sheet_style: str, erp_style: str) -> bool:
-    """Handwriting mixes up S and 5, O and 0. The order number has already matched, so this only confirms it."""
-    def plain(s: str) -> str:
-        s = re.sub(r"(\s*\([^)]*\))+\s*$", "", s.upper().strip())      # "(155)(CMIA)" at the end is the ERP's own note
-        return re.sub(r"[^A-Z0-9]", "", s).translate(_LOOKALIKE)
-    a, b = plain(sheet_style), plain(erp_style)
-    return bool(a and b) and SequenceMatcher(None, a, b, autojunk=False).ratio() >= 0.7
+def _plain(style: str) -> str:
+    style = re.sub(r"(\s*\([^)]*\))+\s*$", "", style.upper().strip())      # "(155)(CMIA)" at the end is the ERP's own note
+    return re.sub(r"[^A-Z0-9]", "", style).translate(_LOOKALIKE)
+
+
+def same_style(sheet_style: str, erp_style: str, exact: bool = False) -> bool:
+    """Handwriting mixes up S and 5, O and 0. The order number has already matched, so this only confirms it. `exact`: for orders with 6 digits. Their neighbours are
+    real orders too, and their styles are often numbers like 13500100 and 13500200, so every sign counts."""
+    a, b = _plain(sheet_style), _plain(erp_style)
+    return bool(a and b) and (a == b if exact else SequenceMatcher(None, a, b, autojunk=False).ratio() >= 0.7)

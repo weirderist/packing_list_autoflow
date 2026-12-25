@@ -356,6 +356,23 @@ def test_a_colour_spelled_nearly_alike_is_asked_and_never_chosen(erp, settings):
     assert {r["colour"] for r in erp.saved[0]["rows"]} == {"GREEN"}
 
 
+def test_an_order_with_6_digits_is_entered_after_the_question_about_its_look_alikes(erp, settings):
+    first = next(o for o in erp.orders.values() if o["ref"].startswith("123456700"))
+    for n, no in enumerate(("100010", "100020", "100030")):
+        erp.orders[f"DEMO-JOB-9{n}"] = {**copy.deepcopy(first), "job": f"DEMO-JOB-9{n}", "ref": f"{no}-DEMO-T10S54-ABC-ROSE-551"}
+    with Session(settings, practice=True, headless=True, patience=6) as s:
+        assert {"100010", "100020", "100030", "123456700"} <= {*s.known().orders}
+    mine = replace(sheet(), order="100020")
+    near = run(settings, replace(mine, style="T10S54-ABC-ROSE-557"))                    # good enough for 9 digits, not for 6
+    assert near.state == "skipped" and "Compare the order number and the style with the paper" in near.reason and not near.questions
+    asked = run(settings, mine)
+    assert asked.questions == ("Order 100020: the ERP has the same style in 100010, 100030 too. Does the paper say 100020?",) and erp.save_requests == 0
+    got = run(settings, mine, confirmed=asked.questions)
+    assert got.state == "entered" and erp.save_requests == 1 and erp.saved[0]["ref"].startswith("100020-")
+    with Session(settings, practice=True, headless=True, patience=6) as s:
+        assert [e.no for e in s.known().entries["100020"]] == [got.erp_no]
+
+
 @pytest.mark.parametrize("sheet_says, colours, found", [("LAVENDER", ["LIGHT GREY", "NAVY", "LAVANDER"], "LAVANDER"), ("LAVERDER", ["NAVY", "LAVANDER"], "LAVANDER"), ("NAVY 3", ["NAVY-1", "NAVY-2"], ""),
                                                         ("NAVY", ["NAVY-1", "NAVY-2", "RED"], ""), ("BLUE", ["GREY", "NAVY"], ""), ("", ["GREY", "NAVY"], "")])
 def test_the_nearest_colour(sheet_says, colours, found):

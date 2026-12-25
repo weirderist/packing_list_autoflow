@@ -19,7 +19,7 @@ from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import sync_playwright
 
 from ..checks import cartons_of, check, impossible, same_colour, too_heavy, unanswered
-from ..known import Entry, Known, compare, not_found
+from ..known import Entry, Known, compare, not_found, twins
 from ..older import no_old_windows_bar, own_browser, together
 from ..sheet import Sheet, colour_key
 from .plan import NOT_ORDERED, TYPED, colour_questions, lines_for, nearest_colour, orders_of, our_colour, quantity_problems, same_style, size_key, totals_for, wrong_in_request
@@ -131,6 +131,7 @@ class Session:
         self.messages: list[str] = []
         self.logins = 0
         self._confirmed: set[str] = set()        # what a person has answered for in this sheet
+        self._twin = ""                          # the question about other orders of the same style
         self._before: list[Entry] = []           # entries of this order that were in the ERP before
         self._unknown: list[str] = []            # those of them whose colour we do not know
         self._ids: dict[tuple[int, ...], list[str]] = {}       # size -> the ERP's own numbers of our colour and that size
@@ -455,7 +456,7 @@ class Session:
         self._open_list()
         entries: dict[str, list[Entry]] = {}
         for row in self._settled_rows():
-            if m := re.match(r"(\d{9})(?!\d)", row["refno"]):
+            if m := re.match(r"(\d{9}|\d{6})(?!\d)", row["refno"]):
                 entries.setdefault(m[1], []).append(_entry(row))
         self._open_add()
         seen, since = None, time.monotonic()
@@ -476,6 +477,7 @@ class Session:
     def _open_order(self, sheet: Sheet) -> None:
         self._open_add()
         self._choose("RefNo", sheet.order, lambda t: bool(re.match(rf"{sheet.order}(?!\d)", t)), SkipSheet(not_found(sheet, {}), state="no_order"))
+        self._twin = twins(sheet, orders_of(self._js("choices", "RefNo") or []))
         self._press("LIST")
         try:
             table = self._wait(lambda: (t := self._js("read", FOUND)) and t["rows"] and t, "the order after LIST")
@@ -486,8 +488,9 @@ class Session:
         rows = [dict(zip(table["head"], r)) for r in table["rows"]]
         if len(rows) != 1 or not re.match(rf"{sheet.order}(?!\d)", rows[0]["refno"]):
             raise SkipSheet(f"The ERP shows {len(rows)} lines for order {sheet.order}, one was expected")
-        if not same_style(sheet.style, rows[0]["style"]):
-            raise SkipSheet(f"The style on the sheet ({sheet.style}) is not the style of this order in the ERP ({rows[0]['style']})")
+        if not same_style(sheet.style, rows[0]["style"], exact=len(sheet.order) == 6):
+            raise SkipSheet(f"The style on the sheet ({sheet.style}) is not the style of this order in the ERP ({rows[0]['style']})"
+                            + (". Compare the order number and the style with the paper" if len(sheet.order) == 6 else ""))
         self._sheet, self._job = sheet, rows[0]["jobno"]
         self._may_save = self._sent = False
         self._stopped, self._reply = "", None
@@ -518,6 +521,7 @@ class Session:
     def _fill(self, sheet: Sheet) -> None:
         grid = self._grid()
         colours, asks = list(dict.fromkeys(r["color"] for r in grid)), []
+        twin = [self._twin] if self._twin and self._twin not in self._confirmed else []
         if len(colours) == 1:
             if self._before:
                 raise _already(sheet, self._before)
@@ -538,7 +542,7 @@ class Session:
                 raise SkipSheet(f"The ERP lists size {r['size']} twice. Enter it by hand")
             ordered[size_key(r["size"])] = int(_number(r["qty"]) or 0)
         wrong = quantity_problems(sheet, ordered, self.s.difference_percent)
-        if left := asks + [w for w in wrong if w not in self._confirmed or w.endswith(NOT_ORDERED)]:
+        if left := twin + asks + [w for w in wrong if w not in self._confirmed or w.endswith(NOT_ORDERED)]:
             raise SkipSheet("; ".join(left), () if any(w.endswith(NOT_ORDERED) for w in left) else left)
         if len(colours) > 1:
             self._only_colour(mine)

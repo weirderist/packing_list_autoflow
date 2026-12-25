@@ -250,7 +250,7 @@ class Engine:
                 raise Refused("Only a skipped sheet can be corrected")
             if self.mode == "closed":
                 raise Refused(STARTING)
-            fixed, answer = correct.judge(record, form)
+            fixed, answer = correct.judge(record, form, self.known.orders)
             if fixed is None:
                 return answer
             if self.mode == "idle":
@@ -668,7 +668,7 @@ class Engine:
                 state, text = ("waiting", "") if self.store.batch_state(record["batch"]) == "cancelled" else ("skipped", "Skipped by you")
             problems = [reason(chosen.scrub(text))] if text and state in ("skipped", "unsure", "already", "no_order") else []
             if asks and state == "skipped" and not self.cancelled:
-                problems = [{"code": "quantity" if t.startswith("Size ") else "same_colour" if checks.SAME_COLOUR.fullmatch(t) else "colour", "text": t, "row": None} for t in asks]
+                problems = [{"code": "quantity" if t.startswith("Size ") else "same_colour" if checks.SAME_COLOUR.fullmatch(t) else "order_twin" if checks.TWIN.fullmatch(t) else "colour", "text": t, "row": None} for t in asks]
             self.store.move(sheet, ["entering", "saving"], state or "waiting", problems=problems, erp_no=erp_no or "", supplier=supplier)
             if state == "entered":
                 self._drop_repeats(self.store.sheet(sheet))
@@ -741,7 +741,8 @@ class Engine:
         if twin := self.store.same_photo(record, fingerprint, chosen.practice):
             return "already", {"problems": [reason(f"The same photo {_where(twin)}")]}
         try:
-            reading = self._parts.read_photo(photo, orders=self.known.orders) if self.known.orders else self._parts.read_photo(photo)
+            orders = {no: styles for no, styles in self.known.orders.items() if len(no) == 9}         # the ERP's list settles no order with 6 digits: a person does
+            reading = self._parts.read_photo(photo, orders=orders) if orders else self._parts.read_photo(photo)
             values = {"page": str(reading.page or ""), "boxes": [[int(n) for n in box] for box in reading.row_boxes or []]}
             sheet = reading.sheet
             if sheet is not None:

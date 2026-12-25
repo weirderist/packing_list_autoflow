@@ -4,8 +4,11 @@ only "Enter anyway": after comparing the whole sheet, with every broken rule in 
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
+from types import MappingProxyType
 
 from . import checks
+from .known import twins
 from .sheet import BLANK, PRINTED, Problem, Row, Sheet
 from .store import to_sheet
 
@@ -37,8 +40,8 @@ def as_form(record: dict) -> dict:
                                                   "confirmed": record["confirmed"]}
 
 
-def judge(record: dict, form: dict) -> tuple[Sheet | None, dict]:
-    """The sheet, or None while something is wrong, and what the page shows: problems, line totals and sums."""
+def judge(record: dict, form: dict, orders: Mapping[str, list[str]] = MappingProxyType({})) -> tuple[Sheet | None, dict]:
+    """The sheet, or None while something is wrong, and what the page shows: problems, line totals and sums. `orders`: what the ERP knows."""
     sheet, problems = _read(form)
     said = {str(t) for t in form.get("confirmed", [])}
     if record["sheet"]:
@@ -54,7 +57,7 @@ def judge(record: dict, form: dict) -> tuple[Sheet | None, dict]:
         problems = same + checks.check(sheet)
         if not sheet.ship:
             problems.insert(0, Problem("ship", "The sheet does not say Sea or Air. Choose one"))
-        problems += checks.too_heavy(sheet) + _against_paper(record, form, sheet) + _asked_by_erp(record, sheet)
+        problems += checks.too_heavy(sheet) + _twins(record, sheet, orders) + _against_paper(record, form, sheet) + _asked_by_erp(record, sheet)
     if form.get("unclear") and not form.get("seen"):
         problems.insert(0, Problem("look", "Compare the top of the page with the paper, then tick it"))
     for i, row in enumerate(form["rows"]):
@@ -77,7 +80,7 @@ def judge(record: dict, form: dict) -> tuple[Sheet | None, dict]:
 def _anyway(sheet: Sheet, left: list[Problem]) -> dict:
     """For "Enter anyway", which is there when a rule is broken: what a person must settle first, what they overrule, and the answers that say so. A question about the ERP (is that entry another
     colour?) and the unclear top of the page keep ticks of their own: "I compared every line" does not answer them."""
-    own = lambda p: p.code in ("colour", "same_colour") or p.code == "look" and p.row is None
+    own = lambda p: p.code in ("colour", "same_colour", "order_twin") or p.code == "look" and p.row is None
     over = [p for p in left if checks.answer_to(p, sheet) and not own(p)]
     if not any(p.code in checks.ANYWAY for p in over):                                      # no rule is broken: what is still open has a tick of its own
         over = []
@@ -118,6 +121,12 @@ def _same_colour(record: dict, sheet: Sheet) -> list[Problem]:
         if (m := checks.SAME_COLOUR.fullmatch(text)) and (m[1], m[3]) == (sheet.colour, sheet.order):
             return [Problem("same_colour", text)]
     return []
+
+
+def _twins(record: dict, sheet: Sheet, orders: Mapping[str, list[str]]) -> list[Problem]:
+    """Other orders of the same style. What the ERP part asked comes first: its list is the newest, and only an answer to exactly that text lets the sheet pass."""
+    asked = [t for t in [*(p["text"] for p in record["problems"]), twins(sheet, orders), *record["confirmed"]] if (m := checks.TWIN.fullmatch(t)) and m[1] == sheet.order]
+    return [Problem("order_twin", asked[0])] if asked else []
 
 
 def _asked_by_erp(record: dict, sheet: Sheet) -> list[Problem]:

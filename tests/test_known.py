@@ -5,7 +5,8 @@ from __future__ import annotations
 import pytest
 from dataclasses import replace
 
-from packflow.known import Entry, compare, not_found, sure_number, sure_pieces
+from packflow.checks import TWIN
+from packflow.known import Entry, compare, not_found, sure_number, sure_pieces, twins
 from packflow.sheet import Row, Sheet
 
 STYLE = "T10S54-ABC-ROSE-551"
@@ -49,3 +50,15 @@ def test_an_unknown_order_gets_a_hint_but_is_never_put_right():
 @pytest.mark.parametrize("order", ["", "12345", "1234567890"])
 def test_a_strange_number_never_breaks_it(order):
     assert not_found(sheet(order=order), {"123456790": [STYLE]})
+
+
+def test_look_alikes_of_an_order_with_6_digits():
+    """The buyers with short numbers have many orders of one style, so a wrong digit is another real order and the style does not tell."""
+    orders = {"100010": ["13500100"], "100020": ["13500100(155)"], "103020": ["13500100"], "100030": ["13500200"], "100011": ["T10-ABC-ROSE-551"], "200000010": ["13500100"]}
+    one = Sheet("", "100010")
+    asked = twins(one, orders)
+    assert asked == "Order 100010: the ERP has the same style in 100020, 103020 too. Does the paper say 100010?" and TWIN.fullmatch(asked)[1] == "100010"
+    assert twins(Sheet("", "100011"), orders) == twins(Sheet("", "200000010"), orders) == twins(Sheet("", "100012"), orders) == ""        # no other; 9 digits; not in the ERP
+    many = {f"100{n}0": ["13500100"] for n in range(10, 20)}
+    assert "100110, 100120, 100130, 100140 and 5 more too" in twins(Sheet("", "100100"), many)
+    assert sure_number(Sheet("", "100010")) and not sure_number(Sheet("", "10001")) and not sure_number(Sheet("", "100010", doubts=["order number"]))

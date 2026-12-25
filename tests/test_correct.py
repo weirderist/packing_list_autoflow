@@ -170,6 +170,23 @@ def test_a_person_enters_a_sheet_anyway_with_every_broken_rule_and_every_box_in_
     assert "do not fit a known box" in " ".join(texts(correct.judge(rec, done)[1]))
 
 
+def test_the_question_about_look_alikes_has_a_click_of_its_own():
+    orders = {"100010": ["T10-ABC-DEMO-100"], "100020": ["T10-ABC-DEMO-100"]}
+    rec = record(replace(good("100010"), doubts=["order number"]))
+    form = correct.as_form(rec); form["seen"] = True
+    text = "Order 100010: the ERP has the same style in 100020 too. Does the paper say 100010?"
+    fixed, answer = correct.judge(rec, form, orders)
+    assert fixed is None and texts(answer) == [text] and answer["problems"][0]["confirm"]
+    form["rows"][0]["net"] = "9.999"                                          # a broken rule too: "Enter anyway" does not answer the question
+    assert text in correct.judge(rec, form, orders)[1]["anyway"]["first"]
+    form = correct.as_form(rec); form["seen"] = True; form["confirmed"] = [text]
+    fixed, answer = correct.judge(rec, form, orders)
+    assert fixed.order == "100010" and answer["ok"] and answer["confirmed"] == [text]
+    newer = "Order 100010: the ERP has the same style in 100020, 100030 too. Does the paper say 100010?"          # what the ERP part asked counts, its list is the newest
+    asked = {**rec, "problems": [{"code": "order_twin", "text": newer, "row": None}], "confirmed": [text]}
+    assert texts(correct.judge(asked, form, orders)[1]) == [newer] and correct.judge(asked, {**form, "confirmed": [newer]}, orders)[0]
+
+
 @pytest.mark.parametrize("change, words", [({"order": "12345"}, "9 digits"), ({"ship": ""}, "Sea or Air"), ({"box": "40x30"}, "Box size"), ({"gross": "13.500"}, "at most 12.000"),
                                            ({"gross": "9.000"}, "gross must be more than net"), ({"pieces": "x"}, "whole number"), ({"first": "5"}, "in another line too")])
 def test_enter_anyway_never_skips_what_the_erp_needs(change, words):

@@ -20,7 +20,7 @@ WHOLE = {BLANK: "The paper has no ruled lines. Compare every line with the photo
 HEAVIEST = 12000       # grams per carton; the ERP refuses more and sets the weight to 0
 # Unusual, but it can be true: a person who has looked into the carton may say so. "paper": the paper contradicts itself on this line.
 # "colour": what only a look into the ERP can tell.
-CONFIRM = ("piece_weight", "quantity", "paper", "colour", "same_colour", "new_box", "box_count")
+CONFIRM = ("piece_weight", "quantity", "paper", "colour", "same_colour", "new_box", "box_count", "order_twin")
 # Against a rule of this program, but the ERP can take it. A person may enter it anyway after comparing the whole sheet ("Enter anyway"). Everything else is
 # something without which nothing can be typed: the order number, sea or air, a box size, a number that is none, a carton that is too heavy for the ERP.
 ANYWAY = ("weights", "carton_order", "size_order", "total")
@@ -28,6 +28,8 @@ FORCED = "Entered anyway: "      # stands before the text of a problem that a pe
 BOXED = " | Boxes: "              # and behind a weight, with the box of every line
 
 
+ORDER = re.compile(r"\d{9}|\d{6}", re.ASCII)      # some buyers number their orders with 6 digits; the reader never takes those as clear, so a person compares each of them
+TWIN = re.compile(r"Order (\d{6}): the ERP has the same style in .+ too\. Does the paper say \1\?")
 SAME_COLOUR = re.compile(r"The sheet says (.+)\. The ERP has (.+) for order (\d+)\. Is this the same colour\?")
 
 
@@ -166,8 +168,8 @@ def check(sheet: Sheet) -> list[Problem]:
             continue
         lost = what.startswith(MISSED) and f"There may be another line below carton {what[len(MISSED):]}. Compare the end of the page with the photo"
         add("unclear", WHOLE.get(what) or lost or f"The {what} could not be read clearly")
-    if not (sheet.order.isdigit() and len(sheet.order) == 9):
-        add("order", "The order number must have 9 digits")
+    if not ORDER.fullmatch(sheet.order):
+        add("order", "The order number must have 9 digits, or 6 digits for some buyers")
     if not sheet.rows:
         add("empty", "No carton lines were found")
         return out

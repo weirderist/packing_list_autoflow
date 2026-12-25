@@ -126,7 +126,7 @@ class App:
 
     def judge(self, number: int, form: dict) -> dict:
         """What is still wrong with a table that the person is correcting. Nothing is kept."""
-        return correct.judge(self._record(number), form)[1]
+        return correct.judge(self._record(number), form, self.engine.known.orders)[1]
 
     def picture(self, number: int, page: bool) -> Path:
         record = self._record(number)

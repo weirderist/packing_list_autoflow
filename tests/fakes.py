@@ -72,6 +72,8 @@ class World:
             sheet.doubts = [BLANK] if what == "blank" else ["order number", "style"]
         if what == "lost":                          # writing below the table that is no line the reader found
             sheet.doubts = ["page total", f"{MISSED}{sheet.rows[-1].last}"]
+        if what == "short":                         # an order number with 6 digits: the reader never takes it as clear
+            sheet.doubts = ["order number"]
         if what == "noship":
             sheet.ship = ""
         return SimpleNamespace(sheet=sheet, retake=None, page=path, row_boxes=[(10, 20, 300, 40), (10, 70, 300, 40)])
