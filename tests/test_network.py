@@ -9,10 +9,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from packflow import engine, inbox, paths, settings
+from packflow import correct, engine, inbox, paths, settings
 from packflow.erp import ErpSettings, Session, StopBatch
 from packflow.sheet import Row
 from packflow.store import Store
+from practice_erp import server
 from practice_erp.server import PracticeErp
 from tests.fakes import HEAD, until
 from tests.test_erp import sheet
@@ -115,6 +116,22 @@ def test_a_line_that_breaks_while_signing_in_is_no_wrong_password(erp, session, 
     assert session.enter(sheet()).state == "entered" and erp.save_requests == 1
 
 
+@pytest.mark.parametrize("status", [404, 500, 503])
+def test_an_error_instead_of_the_list_is_no_empty_list(erp, session, monkeypatch, status):
+    plain, left = server.Handler.do_GET, [1]
+
+    def get(self):
+        if self.path == "/api/saved" and left:
+            left.clear()
+            return self.send("{}", "application/json", status=server.HTTPStatus(status))
+        return plain(self)
+    monkeypatch.setattr(server.Handler, "do_GET", get)
+    erp.saved.append(dict(BY_HAND))
+    with pytest.raises(StopBatch, match="internet connection"):
+        session.enter(sheet())
+    assert "already" in session.enter(sheet()).reason and erp.save_requests == 0
+
+
 # --- quick, but never too quick ------------------------------------------------------------------------------------------------
 
 def test_the_list_read_after_a_save_serves_the_next_sheet_and_hides_nothing(erp, session):
@@ -128,6 +145,15 @@ def test_the_list_read_after_a_save_serves_the_next_sheet_and_hides_nothing(erp,
     got = session.enter(SHEETS[C])
     assert "already" in got.reason and len(loads) == before and erp.save_requests == 1
     assert session.enter(SHEETS[B]).state == "entered" and erp.save_requests == 2
+
+
+def test_a_list_that_searches_late_hides_nothing(erp, session, monkeypatch):
+    """The page filters its list a second after the typing. The list that is used again still shows the last order then, and the entry of the next one is not seen yet."""
+    plain = server.Handler.send
+    monkeypatch.setattr(server.Handler, "send", lambda self, body, *a, **k: plain(self, body.replace('oninput="draw()"', 'oninput="setTimeout(draw, 1000)"') if isinstance(body, str) else body, *a, **k))
+    erp.saved.append(dict(BY_HAND, job="DEMO-JOB-00005", ref="123457100-T50S15-ABC-LOTUS-51", style="T50S15-ABC-LOTUS-51"))
+    assert session.enter(SHEETS[A]).state == "entered"
+    assert "already" in session.enter(SHEETS[C]).reason and erp.save_requests == 1
 
 
 @pytest.mark.parametrize("delay", [10, 1200])
@@ -229,3 +255,75 @@ def test_a_save_whose_answer_got_lost_is_found_later_and_not_pressed_again(erp, 
     erp.mode, erp.cut = "embed", ""
     until(lambda: batch.states() == ["entered"] * 3, 90)
     assert erp.save_requests == 3 and [s["ref"][:9] for s in erp.saved] == [A, B, C]
+
+
+D = "123456900"
+RED = replace(sheet(), order=D, style="T30S15-ABC-IRIS-553", colour="RED", total=40, rows=[Row(1, 1, "36", 1, 20, 20, 6000, 5000), Row(2, 2, "38", 1, 20, 20, 6300, 5300)])
+
+
+def test_a_lost_save_is_not_taken_for_the_entry_of_another_colour(erp, batch, monkeypatch):
+    """GREEN was entered by a colleague, with as many pieces, and a person said so. SAVE of RED never reaches the ERP: RED must not be called entered."""
+    monkeypatch.setitem(SHEETS, D, RED)
+    erp.saved.append(dict(BY_HAND, job="DEMO-JOB-00003", ref=D + "-DEMO-T30S15-ABC-IRIS-553", style="T30S15-ABC-IRIS-553", quantity=40))
+    batch.go(D)
+    until(lambda: batch.store.sheets(1) and batch.engine.mode == "idle", 60)
+    record = batch.store.sheets(1)[0]
+    form = correct.as_form(record)
+    form["confirmed"] = [p["text"] for p in record["problems"]]
+    erp.cut, erp.cuts = "SaveJobPackingList", 1
+    assert batch.engine.correct(record["id"], form)["ok"]
+    until(lambda: erp.broken and batch.engine.mode == "idle", 90)
+    assert batch.store.sheet(record["id"])["state"] == "unsure" and erp.save_requests == 0
+
+
+def test_an_order_is_not_called_unknown_while_the_line_is_down(erp, batch, monkeypatch):
+    """The order was made after the lists were copied. The second copy breaks: the sheet waits, and goes in when the line is back."""
+    monkeypatch.setitem(SHEETS, D, replace(RED, colour="GREEN"))
+    monkeypatch.setattr(engine, "RECENT", 0)
+    late, calls = erp.orders.pop("DEMO-JOB-00003"), []
+
+    def new(s):
+        plain = s.known
+
+        def known():
+            calls.append(1)
+            if len(calls) == 2:
+                erp.orders["DEMO-JOB-00003"], erp.cut, erp.cuts = late, "/api/orders", 1
+            return plain()
+        s.known = known
+    erp.new_session = new
+    batch.go(A, D)
+    until(lambda: batch.states() == ["entered"] * 2, 90)
+    assert erp.broken and erp.save_requests == 2
+
+
+@pytest.fixture
+def never(monkeypatch):
+    """Every page of the ERP asks for something that never comes."""
+    plain, send = server.Handler.do_GET, server.Handler.send
+
+    def get(self):
+        if self.path == "/never":
+            time.sleep(120)
+        return plain(self)
+    monkeypatch.setattr(server.Handler, "do_GET", get)
+    monkeypatch.setattr(server.Handler, "send", lambda self, body, kind="text/html; charset=utf-8", **k:
+                        send(self, body + '<script>fetch("/never")</script>' if isinstance(body, str) and kind.startswith("text/html") else body, kind, **k))
+
+
+def test_a_request_that_never_ends_stops_nothing(erp, batch, monkeypatch, never):
+    monkeypatch.setitem(SHEETS, "123457200", replace(sheet(), order="123457200", style="T60S15-ABC-FERN-51"))
+    batch.go(A, "123457200", C)
+    until(lambda: batch.store.sheets(1) and batch.engine.mode == "idle", 120)
+    assert batch.states() == ["entered", "skipped", "entered"] and erp.save_requests == 2
+    assert "nothing left to pack" in batch.store.sheets(1)[1]["problems"][0]["text"]                # the true reason is told
+
+
+def test_a_wrong_password_is_not_tried_for_ever(erp, batch, never):
+    erp.password = "changed"
+    batch.go(A)
+    until(lambda: "failed 3 times" in batch.engine.stopped_by, 90)
+    until(lambda: batch.engine.mode == "paused", 30)
+    tries = erp.login_tries
+    time.sleep(3)
+    assert erp.login_tries == tries <= 6 and not batch.engine.again_at and "user name and password" in batch.engine.stopped_by

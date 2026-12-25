@@ -77,10 +77,11 @@ class Outcome:
 
 class StopBatch(Exception):
     """The batch cannot go on. Only a person can put it right, unless it is `passing`: then it is worth trying again later.
-    `broke`: the line to the ERP broke in the middle of the work, so what the page shows then says nothing about the sheet."""
-    def __init__(self, text: str, passing: bool = False, broke: bool = False):
+    `broke`: the line to the ERP broke in the middle of the work, so what the page shows then says nothing about the sheet; `seen`: what it showed.
+    `at_login`: it broke while signing in, so a wrong password would look the same."""
+    def __init__(self, text: str, passing: bool = False, broke: bool = False, seen: str = "", at_login: bool = False):
         super().__init__(text)
-        self.passing, self.broke = passing, broke
+        self.passing, self.broke, self.seen, self.at_login = passing, broke, seen, at_login
 
 
 class SkipSheet(Exception):
@@ -162,6 +163,7 @@ class Session:
         self._pictures = pictures                # False: no report will be sent, so no time is spent on it
         self._asked: dict[object, float] = {}    # requests that the ERP has not answered yet -> since when
         self._list_at = -math.inf                # when a saved sheet was found in the list, while that list is still open
+        self._refused = False                    # one was answered with an error: an empty list proves nothing then
         self._lost = False                       # one was lost on the way since the page was opened
         self.leave: Callable[[], bool] = lambda: False       # the person closes the program: do not go on waiting for the ERP
         self.frame = None        # where we work: the page itself, or the frame inside it that shows one entry
@@ -239,8 +241,9 @@ class Session:
     def _on_response(self, response) -> None:
         if self._sent and CHANGES.search(response.url):
             self._reply = response
-        if response.status in (502, 503, 504) and self._brings_data(response.request):         # the ERP is starting again, or its line is down
-            self._lost = True
+        if response.status >= 400 and self._brings_data(response.request):
+            self._refused = True
+            self._lost = self._lost or response.status >= 500              # the ERP is starting again, or has a fault
 
     def _brings_data(self, request) -> bool:
         return request.resource_type in DATA and request.url.startswith(self.origin + "/")
@@ -381,7 +384,7 @@ class Session:
         self.page.unroute(CHANGES)                 # a gate switches off the browser's cache, so it is there only while an entry is open
         end = time.monotonic() + 3 * self.patience
         while True:
-            self._lost = False
+            self._lost = self._refused = False
             self._asked.clear()
             try:
                 self.page.goto(url, wait_until="domcontentloaded", timeout=2000 * self.patience)
@@ -417,13 +420,13 @@ class Session:
             self._press("Login")
         except (BrowserError, SkipSheet) as e:
             if self._broke() and not self.page.is_closed():
-                raise StopBatch(BROKE, passing=True) from e
+                raise StopBatch(BROKE, passing=True, at_login=True) from e
             raise StopBatch("The ERP login page looks different from what the program knows") from e
         try:
             self._wait(lambda: self._in_use or "/login" not in self.page.url.lower() and not self._password_box().count(), "the start page")
         except SkipSheet:
             if self._broke():
-                raise StopBatch(BROKE, passing=True) from None
+                raise StopBatch(BROKE, passing=True, at_login=True) from None
             raise StopBatch("The ERP did not accept the user name or password. Check them in Settings") from None
         self._inside = not self._in_use
         if self._in_use:
@@ -454,7 +457,12 @@ class Session:
         if search := self._find("control", "Search"):           # the list may have several pages
             search.fill(order)
             self.page.wait_for_timeout(150)
-        return [r for r in self._settled_rows(empty_is_fine=bool(search), only=order if search else "") if re.match(rf"{order}(?!\d)", r["refno"])]
+        rows, end = self._settled_rows(empty_is_fine=bool(search), only=order if search else ""), time.monotonic() + 3
+        while search and time.monotonic() < end and any(order not in " ".join(r.values()) for r in rows):       # the page has not searched yet
+            rows = self._settled_rows(empty_is_fine=True, only=order)
+        if search and self._list_at > -math.inf and any(order not in " ".join(r.values()) for r in rows):       # it still shows what was searched for before: see _begin
+            raise SkipSheet("The ERP did not show the list of packing lists")
+        return [r for r in rows if re.match(rf"{order}(?!\d)", r["refno"])]
 
     def _settled_rows(self, empty_is_fine: bool = False, only: str = "") -> list[dict[str, str]]:
         self._wait(lambda: self._js("read", LIST), "the list of packing lists")
@@ -466,7 +474,7 @@ class Session:
             # Quick only when no answer of the ERP is awaited and, after a search, when the list shows nothing but what was searched for.
             done = not self._asked and seen and all(only in " ".join(r) for r in seen)
             if time.monotonic() - since > (0.3 if done else 0.7 if seen or empty_is_fine else self.patience):
-                if not seen and not empty_is_fine and self._broke():        # its lines did not come: an order that is entered already would be overlooked
+                if not seen and not empty_is_fine and (self._broke() or self._refused):        # its lines did not come: an order that is entered already would be overlooked
                     raise StopBatch(BROKE, passing=True, broke=True)
                 return [dict(zip(table["head"], r)) for r in seen]
             self.page.wait_for_timeout(60)
@@ -493,7 +501,7 @@ class Session:
                 return Outcome("practised", "Everything fitted. Practice mode is on, so nothing was saved")
         except SkipSheet as e:
             if (e.state == "no_order" or FAILED.search(str(e)) or CAME_NOT.search(str(e))) and self._broke():      # the page did not get what it asked for: no fault of the sheet
-                raise StopBatch(BROKE, passing=True, broke=True) from e
+                raise StopBatch(BROKE, passing=True, broke=True, seen=str(e)) from e
             said = self._said()
             if FAILED.search(str(e)):
                 self._photograph()

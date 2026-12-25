@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Iterable
+from dataclasses import replace
 from statistics import median
 
 from .sheet import BLANK, MISSED, PRINTED, Problem, Row, Sheet
@@ -156,10 +157,12 @@ def unanswered(problems: list[Problem], confirmed: Iterable[str], sheet: Sheet |
 
 
 def only_sizes(sheet: Sheet, problems: Iterable) -> bool:
-    """Nothing is open but the size of some lines, each read the same by both readers but not clearly: the order in the ERP may prove them (plan.sizes_proven)."""
+    """Nothing is open but the size of some lines: the order in the ERP may prove them (plan.sizes_proven). check() stops at the first doubt, before the
+    page total, the weights and the boxes, so all rules are asked once more as if every size were clear: nobody looks at this sheet afterwards."""
     rows = [p["row"] if isinstance(p, dict) else p.row for p in problems]
     codes = {p["code"] if isinstance(p, dict) else p.code for p in problems}
-    return bool(rows) and codes == {"unclear"} and all(i is not None and sheet.rows[i].doubts == ["size"] and size_numbers(sheet.rows[i].size) for i in rows)
+    return bool(rows) and codes == {"unclear"} and all(i is not None and sheet.rows[i].doubts == ["size"] and size_numbers(sheet.rows[i].size) for i in rows) and not (
+        check(replace(sheet, rows=[replace(r, doubts=[]) for r in sheet.rows])))
 
 
 def size_numbers(size: str) -> list[int]:

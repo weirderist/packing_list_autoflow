@@ -44,7 +44,8 @@ def quantity_problems(sheet: Sheet, ordered: dict[tuple[int, ...], int], percent
 
 def sizes_proven(sheet: Sheet, ordered: dict[tuple[int, ...], int], percent: int) -> bool:
     """The size of a line could not be read clearly. The order proves it when every size is packed as it was ordered, and when that is no longer so with
-    the line under any other size of the order. A line with few pieces proves nothing: then a person is asked."""
+    the line under any other size of the order, not even with twice the difference allowed: the true packing may lie just outside. A line with few pieces
+    proves nothing: then a person is asked."""
     unclear = [i for i, r in enumerate(sheet.rows) if "size" in r.doubts]
     if quantity_problems(sheet, ordered, percent) or len(ordered) ** len(unclear) > 5000:
         return False
@@ -53,7 +54,7 @@ def sizes_proven(sheet: Sheet, ordered: dict[tuple[int, ...], int], percent: int
         rows = list(sheet.rows)
         for i, size in zip(unclear, sizes):
             rows[i] = replace(rows[i], size="/".join(map(str, size)))
-        if sizes != own and not quantity_problems(replace(sheet, rows=rows), ordered, percent):
+        if sizes != own and not quantity_problems(replace(sheet, rows=rows), ordered, 2 * percent):
             return False
     return True
 

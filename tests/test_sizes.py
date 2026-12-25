@@ -8,7 +8,7 @@ from packflow.erp.plan import sizes_proven
 from packflow.sheet import Row
 from tests.fakes import until
 from tests.test_erp import sheet
-from tests.test_network import A, B, SHEETS, batch, erp  # noqa: F401
+from tests.test_network import A, B, SHEETS, batch, erp, session  # noqa: F401
 
 ORDERED = {(36,): 75, (38,): 145, (40,): 190}
 
@@ -40,6 +40,35 @@ def test_only_sizes_go_to_the_erp_with_a_doubt():
     both.rows[3].doubts = ["size", "pieces"]
     assert not only_sizes(both, check(both))
     assert not only_sizes(replace(one, doubts=["page total"]), check(replace(one, doubts=["page total"])))
+
+
+@pytest.mark.parametrize("what", ["page total", "weight", "box", "carton numbers"])
+def test_every_other_rule_still_holds(what):
+    """check() stops at the first doubt. A sheet with an unclear size went to SAVE with a wrong page total, because nobody asked for the rest."""
+    bad = unclear(3)
+    if what == "page total":
+        bad.total = 999
+    if what == "weight":
+        bad.rows[2].gross += 300
+    if what == "box":
+        bad.box, bad.by_box = "40x30x40, 40x30x20", {"40x30x40": 40}
+    if what == "carton numbers":
+        bad.rows[3].first += 1
+    assert check(replace(bad, rows=[replace(r, doubts=[]) for r in bad.rows])) and not only_sizes(bad, check(bad))
+
+
+def test_the_erp_part_refuses_it_too(erp, session):  # noqa: F811
+    bad = unclear(3)
+    bad.total = 999
+    got = session.enter(bad)
+    assert got.state == "skipped" and "size" in got.reason and erp.save_requests == 0
+    assert session.enter(unclear(3)).state == "entered" and erp.save_requests == 1
+
+
+def test_a_misread_size_is_not_proven_by_the_allowed_difference():
+    """The line may truly be a 40 of which 12 % too many were packed. That is just more than allowed, so it proves nothing for 42."""
+    rows = [Row(1, 5, "40", 5, 30, 150, 6000, 5000), Row(6, 6, "42", 1, 18, 18, 6000, 5000, ["size"]), Row(7, 11, "42", 5, 30, 150, 6000, 5000)]
+    assert not sizes_proven(replace(sheet(), rows=rows, total=318), {(40,): 150, (42,): 168}, 10)          # under 40 it would be 168 of 150: 12 % more
 
 
 def test_a_batch_with_unclear_sizes(erp, batch, monkeypatch):  # noqa: F811

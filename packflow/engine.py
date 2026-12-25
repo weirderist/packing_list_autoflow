@@ -87,6 +87,8 @@ class Engine:
         self.batch: int | None = None
         self.wanted: set[int] | None = None      # the batches that are entered; None: the whole queue
         self.stopped_by = ""             # why the batch paused by itself
+        self._at_login = 0                       # how often the line broke while signing in, one time after the other
+        self._there: dict[int, set[str]] = {}    # sheet with an unclear save -> the entries of its order that were there before
         self._looked_for: set[int] = set()       # sheets with an unclear save that were looked for in the ERP's list
         self._breaks: dict[int, int] = {}        # sheet (0: the lists) -> how often the line broke at it, one time after the other
         self.again_at = 0.0              # when it goes on by itself, because the reason may be over by then; 0: a person must act
@@ -466,6 +468,14 @@ class Engine:
                 self._set("pausing")
         reports.add("halt", text, erp=self._picture())
 
+    def _halt_for(self, stop: Exception, chosen: settings.Settings) -> None:
+        text, passing = str(stop), getattr(stop, "passing", False)
+        self._at_login = self._at_login + 1 if getattr(stop, "at_login", False) else 0
+        if self._at_login >= BREAKS:                                    # never again and again with a password that may be wrong: the ERP could lock the login
+            self._at_login, passing = 0, False
+            text = f"Signing in to the ERP failed {BREAKS} times. Check the internet connection, and the user name and password in Settings. Then press Resume"
+        self._halt(chosen.scrub(text), passing)
+
     def _too_often(self, stop: Exception, sheet: int) -> bool:
         """The line to the ERP broke at this sheet again, now for the last time: a sheet must not hold up the batch for ever."""
         if not getattr(stop, "broke", False):
@@ -522,16 +532,17 @@ class Engine:
         address, at = self._known_from
         return address != self._load_settings().erp_url or time.monotonic() - at > (RECENT if self.store.in_state("no_order", "unsure") else FRESH)
 
-    def _look_up_orders(self, session, chosen: settings.Settings) -> None:
-        """Without the lists every sheet is read and typed as before, so nothing stops when they cannot be had."""
+    def _look_up_orders(self, session, chosen: settings.Settings) -> bool:
+        """False: the batch was halted. Without the lists every sheet is read and typed as before, so nothing stops when they cannot be had."""
         found = Known()
         try:
             found = session.known()
             self._breaks.pop(0, None)
+            self._at_login = 0
         except self._parts.stop_batch as stop:
             if not self._too_often(stop, 0):
-                self._halt(chosen.scrub(str(stop)), getattr(stop, "passing", False))
-                return
+                self._halt_for(stop, chosen)
+                return False
             log.info("the lists did not come: going on with those of before")
             found = self.known
         except Exception:
@@ -542,6 +553,7 @@ class Engine:
             log.info("the ERP knows %d orders and has entries for %d", len(found.orders), len(found.entries))
             self._settle_by_lists()
             self.changed.notify_all()
+        return True
 
     def _settle_by_lists(self) -> None:
         """Sheets that waited for the ERP: their order is there now, or a save that was not clear turns out to be there."""
@@ -551,7 +563,8 @@ class Engine:
                 self._enter_again([s["id"]], start=False)
         for s in self.store.in_state("unsure"):
             there, exact = self.known.entries.get(s["order_no"], []), by_style(s["order_no"], self.known.orders)
-            if len(there) == 1 and there[0].pieces == sum(r.total for r in to_sheet(s).rows) and there[0].no not in self.store.entries(s["order_no"]) and (
+            before = self._there.get(s["id"], set())                    # another colour of the order, perhaps, that a person has told us about: not this sheet
+            if len(there) == 1 and there[0].no not in before and not any(f": {there[0]}. Is that" in t for t in s["confirmed"]) and there[0].pieces == sum(r.total for r in to_sheet(s).rows) and there[0].no not in self.store.entries(s["order_no"]) and (
                     not exact or same_style(to_sheet(s).style, there[0].style, True)):
                 self.store.move(s["id"], ["unsure"], "entered", problems=[], erp_no=there[0].no)
 
@@ -564,16 +577,16 @@ class Engine:
                 return True
         mine, left, good, state, text = to_sheet(record), record["problems"], True, "", ""
         try:
-            if mine.order not in self.known.orders and time.monotonic() - self._known_from[1] > RECENT:
-                self._look_up_orders(session, chosen)
-            if self.known.orders and mine.order not in self.known.orders:
+            if mine.order not in self.known.orders and time.monotonic() - self._known_from[1] > RECENT and not self._look_up_orders(session, chosen):
+                good, state = False, "waiting"
+            elif self.known.orders and mine.order not in self.known.orders:
                 state, text = "no_order", not_found(mine, self.known.orders)
             elif left and mine.order in self.known.entries and (found := session.look_up(mine, self.store.entries(mine.order))):
                 state, text = found.state, found.reason
         except self._parts.stop_batch as stop:
             good = False
             if not self._too_often(stop, sheet):
-                self._halt(chosen.scrub(str(stop)), getattr(stop, "passing", False))
+                self._halt_for(stop, chosen)
                 state = "waiting"
         except Exception:
             log.exception("looking up an order")
@@ -641,7 +654,7 @@ class Engine:
             session.leave = self._ended.is_set
             return session.__enter__()
         except self._parts.stop_batch as stop:
-            self._halt(chosen.scrub(str(stop)), getattr(stop, "passing", False))
+            self._halt_for(stop, chosen)
         except Exception:
             log.exception("opening the ERP")
             self._halt("The ERP could not be opened. Check the internet and the ERP address, then press Resume.")
@@ -680,6 +693,7 @@ class Engine:
         good, state, text, erp_no, asks, supplier = True, "", "", "", (), ""
         try:
             outcome = session.enter(to_sheet(record), saving, record["confirmed"], self.store.entries(record["order_no"]))
+            self._at_login = 0
             if outcome.state not in RESULTS:
                 raise ValueError("unknown outcome")
             state, text, erp_no, asks = outcome.state, outcome.reason, outcome.erp_no, outcome.questions
@@ -692,8 +706,9 @@ class Engine:
             good, text, state = False, str(stop), "ready"
             if self._too_often(stop, sheet):
                 state, text = "skipped", f"The connection to the ERP broke off {BREAKS} times at this sheet. Nothing was saved. Try it again later"
+                text += f". The last time: {stop.seen}" if getattr(stop, "seen", "") else ""
             else:
-                self._halt(chosen.scrub(text), getattr(stop, "passing", False))
+                self._halt_for(stop, chosen)
         except Exception:
             log.exception("typing a sheet")
             good, state, text = False, "skipped", "The ERP stopped answering. Nothing was saved. Try again later."
@@ -711,6 +726,8 @@ class Engine:
             self.store.move(sheet, ["entering", "saving"], state or "waiting", problems=problems, erp_no=erp_no or "", supplier=supplier)
             if state != "ready":
                 self._breaks.pop(sheet, None)
+            if state == "unsure":
+                self._there[sheet] = {e.no for e in getattr(session, "_before", ())}
             if state == "entered":
                 self._drop_repeats(self.store.sheet(sheet))
             self.typing = None
