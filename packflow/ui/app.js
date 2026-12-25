@@ -494,12 +494,15 @@ const enterSheet = (s, form, key, from, refused) => act("correct?id=" + s.id, JS
   say((mode === "paused" || mode === "pausing" ? `Sheet ${s.pos} is in the queue. It is typed into the ERP when you press Resume all.` : `Sheet ${s.pos} is in the queue and is typed into the ERP next.`)
     + (next ? ` This is the next one to correct: sheet ${next.pos} of batch ${next.batch}.` : ""));
 });
+// What the ERP refused has no rule of its own in the table. The entry that it is about is marked until somebody changes it.
+const REFUSED = [[/^The style on the sheet|but with the style/, ["order", "style"]], [/the style of the sheet/, ["style"]], [/ is not in the ERP/, ["order"]], [/^This order has the colours|colour on the sheet/, ["colour"]]];
+const refusedOf = s => [...new Set(s.problems.filter(p => !p.code).flatMap(p => REFUSED.filter(([text]) => text.test(p.text)).flatMap(([, fields]) => fields)))];
 const SHOWN = 3;                // messages above the table, so that the table itself stays in view
 function correctScreen(s, title, from) {
   const key = s.id + " " + s.changed;
   if (!drafts.has(key)) drafts.set(key, structuredClone(s.form));
   if (asks(s) && !tables.has(key)) return askScreen(s, title, from, key);
-  const form = drafts.get(key), photo = photoOf(s);
+  const form = drafts.get(key), photo = photoOf(s), refused = refusedOf(s), same = name => form[name] === s.form[name];
   const list = el("ul", { class: "reasons" }), body = el("tbody", {}), sums = el("p", { class: "sums" });
   const send = button("Check and enter", async () => {
     clearTimeout(timer);
@@ -563,9 +566,11 @@ function correctScreen(s, title, from) {
         look();
       } }), "Entered anyway"))));
     if (short) list.append(el("li", {}, button(`Show ${rest.length - SHOWN} more`, () => { all = true; judge(answer); }, "small")));
-    if (!open.length) list.append(el("li", { class: "good" }, tables.get(key) ? "Everything fits. Compare the whole sheet with the photo once: is every line there, also the last one? Then send it." : "Everything fits."));
+    const stays = !open.length && refused.length > 0 && refused.every(same);         // nothing was changed since the ERP refused it
+    if (!open.length && !stays) list.append(el("li", { class: "good" }, tables.get(key) ? "Everything fits. Compare the whole sheet with the photo once: is every line there, also the last one? Then send it." : "Everything fits."));
     anyway.hidden = !answer.anyway.over.length;
-    list.classList.toggle("fits", !open.length);
+    list.classList.toggle("fits", !open.length && !stays);
+    for (const name of refused) document.querySelector(`.facts .${name} input`)?.classList.toggle("unclear", same(name));
     list.classList.toggle("calm", open.length > 0 && open.every(p => p.code === "compare") && !told.length);
     topNote?.classList.toggle("done", form.seen);
     [...body.rows].forEach((row, i) => {
@@ -665,7 +670,7 @@ function questions(form, open, key) {
   const names = list => list.join(" and the "), entries = list => [...new Set(list.flatMap(d => ENTRY[d] || ["order", "style", "colour", "ship", "box"]))];
   if (above.length && !answered.has(key + "top")) out.push({ at: "top", text: `Top of the page. Not clear: the ${names(above)}`, fields: entries(above), red: entries(above), problems: [], yes: () => seen("top") });
   const single = open.filter(p => p.row === null && p.code !== "look");
-  const about = p => / has several styles in the ERP: |the style of the sheet|^The style on the sheet/.test(p.text) ? "style" : ["order", "order_twin"].includes(p.code) ? "order" : p.code === "ship" ? "ship" : ["colour", "same_colour"].includes(p.code) ? "colour" : ["box", "new_box"].includes(p.code) || p.text.startsWith("Box size") ? "box" : "";
+  const about = p => p.text.includes(" has several styles in the ERP: ") ? "style" : ["order", "order_twin"].includes(p.code) ? "order" : p.code === "ship" ? "ship" : ["colour", "same_colour"].includes(p.code) ? "colour" : ["box", "new_box"].includes(p.code) || p.text.startsWith("Box size") ? "box" : "";
   const one = (p, at, name) => out.push({ at, text: p.text, fields: name ? [name] : [], red: name ? [name] : [], problems: [p] });
   for (const p of single) if (about(p) && !out[0]?.fields.includes(about(p))) one(p, "top", about(p));
   for (const i of [...new Set(open.map(p => p.row).filter(r => r !== null))].sort((a, b) => a - b)) {

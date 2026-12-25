@@ -1,6 +1,6 @@
 """Problem reports for the maker of the program. When something goes wrong, what is needed to understand it (the sheet, its photo, the page, the log) is packed into
-one small file and sent through the relay for phone photos, sealed so that only the maker can open it (relay/training.mjs). Only where phones are set up and the relay
-belongs to the maker: any other relay has no key for it, and then nothing is kept and nothing is sent.
+one small file and sent through the relay for phone photos, sealed so that only the maker can open it (relay/training.mjs). Only where the address of that relay is
+in Settings and the relay belongs to the maker: any other relay has no key for it, and then nothing is kept and nothing is sent.
 
 The person is never held up: add() only puts something into a queue, one thread with a low priority does the rest. A fault in here never reaches anybody.
 Once a day a small count goes the same way: how many sheets were entered, how many needed a person.
@@ -184,8 +184,7 @@ class Reports:
 
     def _keep(self, item: dict) -> None:
         chosen = settings.load()
-        pairing = _pairing(chosen)
-        if not pairing or self._no_key(chosen.phone_address):
+        if not chosen.phone_address or self._no_key(chosen.phone_address):
             return
         folder = paths.home() / "Reports"
         folder.mkdir(exist_ok=True)
@@ -200,7 +199,7 @@ class Reports:
                 return                               # a person only confirmed it
         # Once for a sheet and its state, and once more after a person has corrected it.
         once = f"{item['sheet']} {item['state']}{' by hand' if record and record['by_hand'] else ''}" if item["kind"] in ("sheet", "corrected") else ""
-        clean = Cleaner(chosen, pairing)
+        clean = Cleaner(chosen, notes["secret"])
         if not clean.sure:                           # what may stand in a text cannot be known then
             item.update(text="The saved password cannot be opened on this PC", detail="", page="", erp=b"")
         alike = re.sub(r"\d+", "#", item["text"]) if item["kind"] in ("error", "page", "halt") else item["text"]
@@ -227,8 +226,7 @@ class Reports:
     def _usage(self) -> None:
         """How much was done. Once a day, and some time after a batch when the numbers are new."""
         chosen = settings.load()
-        pairing = _pairing(chosen)
-        if not pairing or self._no_key(chosen.phone_address):
+        if not chosen.phone_address or self._no_key(chosen.phone_address):
             return
         folder = paths.home() / "Reports"
         folder.mkdir(exist_ok=True)
@@ -240,7 +238,7 @@ class Reports:
             counts = usage(self._store, notes["asked"])
             print_ = hashlib.sha256(json.dumps(counts, sort_keys=True).encode()).hexdigest()[:16]
             if age >= DAILY or print_ != notes["usage"]:
-                clean = Cleaner(chosen, pairing)
+                clean = Cleaner(chosen, notes["secret"])
                 report = {"kind": "usage", "pc": notes["pc"], "version": __version__, "windows": platform.version(), "python": platform.python_version(),
                           "at": datetime.now().isoformat(" ", "seconds"), "practice": chosen.practice, "problems": notes["kinds"], **counts}
                 self._put(folder, _zip({"report.json": json.dumps(clean.all(report), ensure_ascii=False).encode("utf-8", "replace")}))
@@ -307,9 +305,8 @@ class Reports:
         """The oldest report. Without internet it is tried again later."""
         files = self._waiting()
         chosen = settings.load()
-        pairing = _pairing(chosen)
-        if not files or not pairing:
-            for file in files:                       # phones were switched off: nothing is kept
+        if not files or not chosen.phone_address:
+            for file in files:                       # the address was taken out: nothing is kept
                 file.unlink()
             return
         try:
@@ -321,7 +318,7 @@ class Reports:
             for file in files:
                 file.unlink()
             return
-        file, secret = files[0], hashlib.sha256(b"reports" + pairing.secret.encode("ascii")).hexdigest()
+        file, secret = files[0], _secret(chosen, files[0].parent)
         id = FILE.fullmatch(file.name)[1]
         status = _request(f"{chosen.phone_address}/v1/{channel_of(secret)}/{id}", "PUT", *seal(key, channel_of(secret), id, file.read_bytes()))
         if status in (200, 201):
@@ -359,10 +356,13 @@ class Reports:
 
 class Cleaner:
     """Takes the password and the phone code out of every text, however it is written there."""
-    def __init__(self, chosen: settings.Settings, pairing):
-        self.sure, words = True, [chosen.sealed, chosen.phone_pairing, pairing.secret, pairing.key, pairing.link, pairing.channel, pairing.link.rpartition(".")[2]]
+    def __init__(self, chosen: settings.Settings, own: str):
+        """`own`: the secret of the reports themselves."""
+        self.sure, words = True, [chosen.sealed, chosen.phone_pairing, own]
         try:
             words.append(chosen.password)
+            if pairing := _pairing(chosen):
+                words += [pairing.secret, pairing.key, pairing.link, pairing.channel, pairing.link.rpartition(".")[2]]
         except Exception:                            # Windows does not open it
             self.sure = False
         ways = (str, lambda w: html.escape(w), lambda w: json.dumps(w)[1:-1], lambda w: json.dumps(w, ensure_ascii=False)[1:-1], lambda w: repr(w)[1:-1], urllib.parse.quote, urllib.parse.quote_plus)
@@ -470,7 +470,7 @@ def _zip(files: dict[str, bytes]) -> bytes:
 
 def _notes(folder: Path) -> dict:
     """What was reported already. `pc`: a random name, so that reports of one PC can be put together."""
-    fresh = {"pc": secrets.token_hex(3), "day": "", "sent": 0, "texts": {}, "once": [], "photos": [], "asked": {}, "kinds": {}, "usage": "", "usage_at": 0.0}
+    fresh = {"pc": secrets.token_hex(3), "secret": secrets.token_hex(32), "day": "", "sent": 0, "texts": {}, "once": [], "photos": [], "asked": {}, "kinds": {}, "usage": "", "usage_at": 0.0}
     try:
         kept = json.loads((folder / "notes.json").read_text("utf-8"))
         return {k: kept[k] if type(kept.get(k)) is type(v) else v for k, v in fresh.items()} if isinstance(kept, dict) else fresh
@@ -484,8 +484,20 @@ def _write_notes(folder: Path, notes: dict) -> None:
     os.replace(str(part), str(folder / "notes.json"))
 
 
+def _secret(chosen: settings.Settings, folder: Path) -> str:
+    """The reports have a channel of their own on the relay, so the phones and their code are never touched. It comes from the phone code, or is made up when there is none."""
+    try:
+        if pairing := _pairing(chosen):
+            return hashlib.sha256(b"reports" + pairing.secret.encode("ascii")).hexdigest()
+    except Exception:                                # Windows does not open the code any more
+        pass
+    notes = _notes(folder)
+    _write_notes(folder, notes)
+    return notes["secret"]
+
+
 def _pairing(chosen: settings.Settings):
-    if not chosen.phone_address or not chosen.phone_pairing:
+    if not chosen.phone_pairing:
         return None
     from .relay_client import Pairing
     return Pairing.from_text(settings.unseal(chosen.phone_pairing))

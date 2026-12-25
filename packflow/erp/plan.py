@@ -56,6 +56,11 @@ def nearest_colour(sheet: Sheet, colours: list[str]) -> str:
     return near[0][1] if near and near[0][0] >= 0.7 and (len(near) == 1 or near[1][0] <= near[0][0] - 0.1) else ""
 
 
+def other_colour(sheet: Sheet, name: str) -> bool:
+    """The sheet clearly says another colour than the only one that the ERP has for the order. Another spelling of the same one is not meant."""
+    return bool(sheet.colour) and "colour" not in sheet.doubts and SequenceMatcher(None, colour_key(name), colour_key(sheet.colour), autojunk=False).ratio() < 0.5
+
+
 def colour_questions(sheet: Sheet, colours: list[str], entries: list[str]) -> list[str]:
     """What only a person can answer when an order has several colours. `entries`: packing lists in the ERP whose colour we do not know."""
     mine = colour_key(sheet.colour)

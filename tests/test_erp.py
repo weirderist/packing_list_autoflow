@@ -395,6 +395,25 @@ def test_an_entry_of_unknown_colour_is_asked_about_also_beside_a_known_one(erp, 
     assert got.state == "skipped" and any("OLD-2" in q for q in got.questions) and erp.save_requests == 0, got
 
 
+def test_when_something_is_odd_a_look_alike_number_is_asked_first(erp, settings):
+    """A misread digit is often another real order of a like style with like quantities. So an odd quantity or another colour asks for the number too, but only where there is such a neighbour."""
+    first = next(o for o in erp.orders.values() if o["ref"].startswith("123456700"))
+    fits = sheet()
+    near = "Order 123456700: the ERP has the same style in 123456701 too. Does the paper say 123456700?"
+    less = copy.deepcopy(fits); less.rows[3] = Row(11, 18, "40", 8, 20, 160, 7300, 6300); less.total = 394
+    other = replace(copy.deepcopy(fits), colour="RED")
+    unclear = replace(copy.deepcopy(other), doubts=["colour"])
+    assert run(settings, less).questions == ("Size 40: 166 packed, 190 ordered",)          # no neighbour with this style: only the quantity
+    erp.orders["NEAR"] = {**first, "job": "NEAR", "ref": first["ref"].replace("123456700", "123456701")}
+    odd, red, spelled = run(settings, less, other, replace(copy.deepcopy(fits), colour="BLU"), practice=True)
+    assert odd.questions == (near, "Size 40: 166 packed, 190 ordered") and spelled.state == "practised"
+    assert red.questions == (near, "The sheet says RED. The ERP has BLUE for order 123456700. Is this the same colour?")
+    assert run(settings, less, confirmed=["Size 40: 166 packed, 190 ordered"]).questions == (near,)       # the yes to the quantity is none to the number
+    assert run(settings, unclear, practice=True).state == "practised" and erp.save_requests == 0
+    got = run(settings, less, confirmed=odd.questions)
+    assert got.state == "entered" and erp.save_requests == 1
+
+
 def test_an_order_with_6_digits_is_entered_after_the_question_about_its_look_alikes(erp, settings):
     first = next(o for o in erp.orders.values() if o["ref"].startswith("123456700"))
     for n, no in enumerate(("100010", "100020", "100030")):

@@ -170,10 +170,22 @@ def test_without_phones_or_with_another_relay_nothing_is_kept(made, store, home,
     reports.add("error", "two")
     time.sleep(0.5)
     assert not list((home / "Reports").glob("*.zip")) and not relay.waiting and relay.asked == 1
-    settings.save(settings.Settings("http://erp.example"))                # no pairing at all
+    settings.save(settings.Settings("http://erp.example"))                # no address at all
     reports.add("error", "three")
     time.sleep(0.5)
     assert not list((home / "Reports").glob("*.zip"))
+
+
+def test_a_pc_without_a_phone_code_reports_too_through_a_channel_that_stays_the_same(made, store, home, relay):
+    settings.save(settings.replace(settings.load(), phone_pairing=""))
+    for text in ("one", "two"):
+        reports.add("error", text)
+        until(lambda: copies(relay) == (1 if text == "one" else 2))
+    until(lambda: not list((home / "Reports").glob("*.zip")))
+    until(lambda: all(channel == relay.box for channel, _ in list(relay.waiting)))
+    own = json.loads((home / "Reports/notes.json").read_text("utf-8"))["secret"]
+    assert len({path.split("/")[2] for m, path in relay.log if m == "PUT"}) == 1 and re.fullmatch("[0-9a-f]{64}", own) and settings.load().phone_pairing == ""
+    assert all(own not in got["report.json"].decode() for got in opened(relay)) and len({got["report"]["pc"] for got in opened(relay)}) == 1
 
 
 def test_without_internet_it_waits_and_goes_later_also_after_a_new_start(store, home, relay, monkeypatch):
@@ -209,7 +221,7 @@ def test_limits(made, store, home, relay, monkeypatch):
     until(lambda: len(waiting()) == reports.SAME)
     for n in range(reports.A_DAY + 10):
         reports.add("error", "another text " + "x" * n)
-    until(lambda: made._queue.empty())
+    until(lambda: made._queue.empty() and len(waiting()) >= reports.A_DAY)
     time.sleep(0.5)
     assert len(waiting()) == reports.A_DAY
     monkeypatch.setattr(reports, "FILES", 5)
@@ -425,7 +437,7 @@ def test_a_step_that_fails_in_the_erp_is_photographed_but_never_a_password_box(t
     erp = PracticeErp(delay_ms=20).start()
     sheet = Sheet("T10S54-ABC-ROSE-551", "123456700", "100200", "BLUE", "SEA", 60, [Row(1, 3, "36", 3, 20, 60, 6000, 5000)])
     try:
-        with Session(ErpSettings(erp.address, "supplier", "maker", "demo", profile_dir=tmp_path / "profile"), practice=False, headless=True, patience=4) as s:
+        with Session(ErpSettings(erp.address, "supplier", "maker", "demo", profile_dir=tmp_path / "profile"), practice=False, headless=True, patience=10) as s:
             fill, s._fill = s._fill, lambda sheet: s._wait(lambda: None, "the made-up thing", 0.2)
             got = s.enter(sheet)
             assert got.state == "skipped" and "made-up thing" in got.reason and s.picture[:3] == b"\xff\xd8\xff" and erp.save_requests == 0

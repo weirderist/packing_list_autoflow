@@ -84,6 +84,14 @@ def twins(sheet: Sheet, orders: Mapping[str, list[str]]) -> str:
     return f"Order {sheet.order}: the ERP has the same style in {', '.join(near[:4])}{more} too. Does the paper say {sheet.order}?" if near else ""
 
 
+def neighbour(sheet: Sheet, orders: Mapping[str, list[str]]) -> str:
+    """The question about the number of a usual order when something else does not fit. One order in three has a neighbour that differs by one digit and whose style passes
+    too, and orders of one style often have like quantities: so when a quantity or the colour is odd, the number may be misread. "": there is no such neighbour."""
+    near = sorted(no for no, styles in orders.items() if len(no) == len(sheet.order) and sum(a != b for a, b in zip(no, sheet.order)) == 1 and any(same_style(sheet.style, style_of(s)) for s in styles))
+    more = f" and {len(near) - 4} more" if len(near) > 4 else ""
+    return f"Order {sheet.order}: the ERP has the same style in {', '.join(near[:4])}{more} too. Does the paper say {sheet.order}?" if near else ""
+
+
 def not_found(sheet: Sheet, orders: Mapping[str, list[str]]) -> str:
     """The number is never put right by itself, but an order that differs by one or two digits and has the same style is worth a hint."""
     lost = lambda long, short: len(long) == len(short) + 1 and any(long[:i] + long[i + 1:] == short for i in range(len(long)))          # one digit left out

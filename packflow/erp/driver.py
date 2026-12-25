@@ -19,10 +19,10 @@ from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import sync_playwright
 
 from ..checks import cartons_of, check, impossible, same_colour, too_heavy, unanswered
-from ..known import Entry, Known, by_style, compare, not_found, style_of, twins
+from ..known import Entry, Known, by_style, compare, neighbour, not_found, style_of, twins
 from ..older import no_old_windows_bar, own_browser, together
 from ..sheet import Sheet, colour_key
-from .plan import NOT_ORDERED, TYPED, colour_questions, lines_for, nearest_colour, orders_of, our_colour, quantity_problems, same_style, size_key, totals_for, wrong_in_request
+from .plan import NOT_ORDERED, TYPED, colour_questions, lines_for, nearest_colour, orders_of, other_colour, our_colour, quantity_problems, same_style, size_key, totals_for, wrong_in_request
 
 TOOLS = (Path(__file__).with_name("page_tools.js")).read_text(encoding="utf-8")
 LIST_PATH = "/JobPackingListMain/JobPackingListMainIndex"
@@ -133,6 +133,7 @@ class Session:
         self.logins = 0
         self._confirmed: set[str] = set()        # what a person has answered for in this sheet
         self._twin = ""                          # the question about other orders of the same style
+        self._near = ""                          # the same for a usual order, asked only when something else is odd
         self._before: list[Entry] = []           # entries of this order that were in the ERP before
         self._own: list[Entry] = []              # those of them that are not of another style of this number
         self._same: list[Entry] = []             # and those of them that this program entered in the colour of the sheet
@@ -514,6 +515,7 @@ class Session:
             raise (_already(sheet, self._same) if self._same and e.state == "no_order" else e) from None
         orders = orders_of(self._js("choices", "RefNo") or [])
         self._twin, self._exact = twins(sheet, orders), by_style(sheet.order, orders)
+        self._near = "" if self._twin else neighbour(sheet, orders)
         if sheet.order not in orders:
             raise SkipSheet(f"The ERP writes the reference of order {sheet.order} in a way that the program does not know. Enter this one by hand")
         styles = [style_of(s) for s in orders[sheet.order]]
@@ -569,6 +571,8 @@ class Session:
         if len(colours) == 1:
             if self._own:
                 raise _already(sheet, self._own, self._exact)
+            if self._near and other_colour(sheet, colours[0]):                  # the number may be misread
+                asks = [same_colour(sheet, colours[0])]
         else:
             mine, wrong = our_colour(sheet, colours)
             if wrong and (near := nearest_colour(sheet, colours)):              # always a question, also when it was answered: the answer changes the sheet itself
@@ -586,6 +590,8 @@ class Session:
                 raise SkipSheet(f"The ERP lists size {r['size']} twice. Enter it by hand")
             ordered[size_key(r["size"])] = int(_number(r["qty"]) or 0)
         wrong = quantity_problems(sheet, ordered, self.s.difference_percent)
+        if self._near and self._near not in self._confirmed and (wrong or len(colours) == 1 and asks):
+            twin = [self._near]
         if left := twin + asks + [w for w in wrong if w not in self._confirmed or w.endswith(NOT_ORDERED)]:
             raise SkipSheet("; ".join(left), () if any(w.endswith(NOT_ORDERED) for w in left) else left)
         if len(colours) > 1:

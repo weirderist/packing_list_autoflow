@@ -6,7 +6,7 @@ import pytest
 from dataclasses import replace
 
 from packflow.checks import TWIN
-from packflow.known import Entry, compare, not_found, sure_number, style_of, sure_pieces, twins
+from packflow.known import Entry, compare, neighbour, not_found, sure_number, style_of, sure_pieces, twins
 from packflow.sheet import Row, Sheet
 
 STYLE = "T10S54-ABC-ROSE-551"
@@ -75,3 +75,10 @@ def test_a_number_that_stands_for_several_styles():
 def test_a_lost_digit_is_no_shorter_order():
     """12345679 is not in the ERP: the program says which order it may be, and never takes it by itself."""
     assert "Order 123456789 has this style" in not_found(Sheet("T10-ABC-DEMO-100", "12345679"), {"123456789": ["T10-ABC-DEMO-100"]})
+
+
+def test_the_neighbour_of_a_usual_order():
+    orders = {"123456789": ["DEMO-T10-ABC-ROSE-551"], "123456780": ["DEMO-T10-ABC-ROSE-552"], "123456799": ["DEMO-W99-XYZ-IRIS-1"], "123456712": ["DEMO-T10-ABC-ROSE-551"]}
+    text = neighbour(Sheet("T10-ABC-R0SE-551", "123456789"), orders)
+    assert text == "Order 123456789: the ERP has the same style in 123456780 too. Does the paper say 123456789?" and TWIN.fullmatch(text)        # another style, and two digits away: no neighbour
+    assert neighbour(Sheet("W99-XYZ-IRIS-1", "123456799"), orders) == neighbour(Sheet("", "123456789"), orders) == neighbour(Sheet("T10-ABC-ROSE-551", "123456789"), {}) == ""
