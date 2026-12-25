@@ -276,7 +276,7 @@ def test_the_page_from_the_format_sheet():
 FREE = {"style": "STYLE NO : T10S54-ABC-ROSE-551", "order": "ORDER NO : 123456700", "article": "AR NO : 100200", "ship": "SHIP : SEA"}
 
 
-@pytest.mark.parametrize("colour", ["COLOUR : BLUE", "COLOR : BLUE", "COLOURS : BLUE", "COL : BLUE", "CLR : BLUE", "COLUR : BLUE", "GOLOUR : BLUE", "C0L0UR : BLUE", "COLOUR BLUE", "COLOUR - BLUE", "BLUE"])
+@pytest.mark.parametrize("colour", ["COLOUR : BLUE", "COLOR : BLUE", "COLOURS : BLUE", "COL : BLUE", "CLR : BLUE", "COLUR : BLUE", "GOLOUR : BLUE", "C0L0UR : BLUE", "COLOUR BLUE", "COLOUR - BLUE", "COLOWR BLUE", "BLUE"])
 @pytest.mark.parametrize("place", [0, 1, 4])
 def test_the_colour_may_stand_anywhere_and_be_spelled_freely(colour, place):
     header = list(FREE.values())
@@ -392,3 +392,9 @@ def test_a_buyer_with_short_order_numbers_and_styles_of_digits():
     sheet = parse([Written("header", t, (0.95,) * len(t)) for t in head]).sheet
     assert (sheet.style, sheet.order, sheet.article, sheet.colour) == ("13500100", "100010", "100200", "BLUE")
     assert {"style", "order number"} <= {*sheet.doubts}                   # a person compares both
+
+
+@pytest.mark.parametrize("text, word", [("TOTAL ->", True), ("7079L", True), ("707A0", True), ("70790", True), ("TOTAL", True), ("7070", False), ("1058", False), ("TOTAL 258", False), ("258", False)])
+def test_the_word_total_far_from_its_number_is_no_number(text, word):
+    from packflow.reader.parse import is_total_word
+    assert is_total_word(text) == word

@@ -126,6 +126,20 @@ def test_a_number_struck_out_into_the_row_above_joins_no_rows():
         assert line.box[3] < 0.95 * PITCH, line.box                     # each part of the stroke stays with its own row
 
 
+def test_the_lines_drawn_around_a_page_total_do_not_tear_it_apart():
+    """The line above 2145 touched its 5 and the line below touched its 4: 25 and 14 became two rows, and the total was wrong."""
+    img, y = page(), 120 + 78 * (len(HEAD) + len(ROWS)) + 40
+    for x, sign in zip((560, 592, 624, 656), "2145"):
+        cv2.putText(img, sign, (x, y), cv2.FONT_HERSHEY_SIMPLEX, 1.15, (140, 70, 50), 3, cv2.LINE_AA)
+    cv2.line(img, (586, y - 33), (690, y - 28), (140, 70, 50), 3)
+    cv2.line(img, (674, y - 32), (674, y - 22), (140, 70, 50), 3)       # the line above hangs together with the 5
+    cv2.line(img, (636, y + 8), (690, y + 8), (140, 70, 50), 3)
+    cv2.line(img, (643, y - 4), (643, y + 8), (140, 70, 50), 3)         # and the line below with the 4
+    level = straighten_blank(img)
+    assert len(level.places) == len(HEAD) + len(ROWS) + 1
+    assert [line.kind for line in find_all(level)].count("total") == 1
+
+
 def test_tall_signs_are_no_brackets():
     """A 9 with a long tail was taken for a bracket, and the weight behind it was gone."""
     img = page()

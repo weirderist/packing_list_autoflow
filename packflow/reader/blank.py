@@ -223,6 +223,11 @@ def _is_bracket(on: np.ndarray) -> bool:
     return float(np.median(thick)) < 0.45 * h and float((thick <= np.median(thick) + 2).mean()) > 0.6 and max(ends[:k]) <= max(ends) and np.median(ends[k:-k] or ends) >= 0.45 * w
 
 
+def _ruled(g: Word, x: float, y: float, w: float, h: float, stats: np.ndarray) -> bool:
+    """Does the sign touch the height of a line that somebody drew along the page total, and that hangs together with another digit of it?"""
+    return any(c > 2 * d and a <= x and x + w <= a + c and y < b + d and b < y + h for a, b, c, d in (stats[i, :4] for i in g.strokes))
+
+
 def _words(strokes: list[int], stats: np.ndarray, pitch: float) -> list[Word]:
     out: list[Word] = []
     last: dict[int, float] = {}
@@ -230,7 +235,7 @@ def _words(strokes: list[int], stats: np.ndarray, pitch: float) -> list[Word]:
         x, y, w, h = (float(v) for v in stats[i, :4])
         middle, best = y + h / 2, None
         for g in out:
-            if not (x - g.x1 < 0.42 * pitch and x + w > g.x1 - 0.2 * pitch):
+            if not (x - g.x1 < 0.42 * pitch and (x + w > g.x1 - 0.2 * pitch or _ruled(g, x, y, w, h, stats))):
                 continue
             if min(y + h, g.y1) - max(y, g.y0) > 0.45 * min(h, g.y1 - g.y0) and (best is None or abs(middle - last[id(g)]) < abs(middle - last[id(best)])):
                 best = g

@@ -513,8 +513,8 @@ def _label(text: str) -> tuple[str, int]:
                 d = distance(key, word)
                 if d > (2 if len(word) > 5 else 1 if len(word) > 3 else 0):
                     continue
-                # A label that stops in the middle of a word is the worst fit: "COLUR: RED" is COLOUR with a slip, not COL and "UR: RED".
-                rank = d + (0 if after == ":" else 0.4 if t[end:end + 1] in " .-=" else 1.2 if t[end].isalpha() else 0.8) - len(word) / 100
+                # A label that stops in the middle of a word is the worst fit: "COLUR: RED" is COLOUR with a slip, not COL and "UR: RED". So is "COLUR RED".
+                rank = d + (0 if after == ":" else 0.4 if t[end:end + 1] in " .-=" else 1.5 if t[end].isalpha() else 0.8) - len(word) / 100
                 best = min(best, (rank, name, end))
     return best[1], best[2]
 
@@ -674,6 +674,12 @@ def _header(lines: list[tuple[int, Written]], sheet: Sheet, head: dict[str, floa
 def _total(text: str) -> int | None:
     kind, n = _counted(text)
     return n if kind == "pieces" else None
+
+
+def is_total_word(text: str) -> bool:
+    """The word TOTAL, standing far away from its number: it is often read as 70790. No page has that many pieces."""
+    word = re.sub(r"[^A-Z0-9]", "", text.upper()).translate(str.maketrans("709", "TOA"))
+    return len(word) in (5, 6) and distance(word, "TOTAL") <= 1
 
 
 def _is_corrections(text: str) -> bool:

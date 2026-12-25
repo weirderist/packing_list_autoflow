@@ -195,3 +195,12 @@ def test_when_time_is_up_only_the_heading_is_still_looked_at():
     asked = []
     sheet, _ = in_stages(KINDS, see(everywhere(line, weak, weak), asked), 2, longest=0)
     assert asked[1:] == [(2, 0, [0, 1, 2]), (1, 0, [0, 1, 2])] and sheet.rows[5].doubts
+
+
+def test_the_word_total_far_from_its_number_does_not_spoil_the_total(monkeypatch):
+    """"TOTAL ->" stood so far to the left of the number that it was read as a second total, 70790."""
+    monkeypatch.setitem(globals(), "TEXTS", [*TEXTS, "70790"])
+    sheet, _ = in_stages([*KINDS, "total"], see(), 2)
+    assert check(sheet) == [] and sheet.total == TOTAL
+    monkeypatch.setitem(globals(), "TEXTS", [*HEADER, *ROWS, "70790"])
+    assert check(in_stages(KINDS, see(), 2)[0]) != []                  # alone it stays, and a person is asked
