@@ -135,6 +135,25 @@ td.act button + button { margin-left: 8px; }
 .finish button.big { font-size: 18px; padding: 6px 26px; }
 .sums { font-weight: 600; }
 
+/* One question after the other */
+.ask { background: #fff; border: 1px solid var(--line); border-left: 6px solid var(--accent); padding: 16px 22px 14px; align-self: start; }
+.ask .left { margin: 0; color: var(--soft); }
+.ask h3 { margin: 2px 0 12px; font-size: 22px; }
+.ask .told { margin: 0 0 10px; color: var(--soft); }
+.ask .misfit { margin: 12px 0 0; font-weight: 600; color: var(--bad); }
+.cut { position: relative; overflow: hidden; border: 1px solid #7d8791; background: var(--back); min-height: 40px; max-height: 42vh; }
+.cut img { position: absolute; max-width: none; }
+.ask .values { display: flex; flex-wrap: wrap; gap: 10px 12px; margin-top: 14px; align-items: end; }
+.ask .values label:not(.choice) { display: grid; gap: 2px; flex: 1 1 84px; min-width: 0; }
+.ask .values label > span { font-size: 15px; color: var(--soft); }
+.ask .values .style, .ask .values .colour, .ask .values .box { flex-basis: 260px; }
+.ask .values .order { flex-basis: 170px; }
+.ask .values .total { flex: 0 0 150px; }
+.ask .values input[type=text] { font-size: 24px; font-weight: 600; min-height: 46px; padding: 4px 9px; }
+.ask .by .choice { font-size: 22px; }
+.ask .buttons { margin-top: 18px; }
+.ask .hint { margin: 12px 0 0; color: var(--soft); }
+
 .status { background: #fff; border: 1px solid var(--line); padding: 14px 24px 18px; margin-top: 14px; }
 .status h3 { margin: 0; }
 .status .head { display: flex; justify-content: space-between; align-items: center; gap: 20px; }

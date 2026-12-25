@@ -10,7 +10,16 @@ from .store import to_sheet
 
 TOP = ("order", "style", "article", "colour", "ship", "box")
 ABOUT_LINES = ("carton lines", "second reading", "corrections", BLANK, PRINTED)  # doubts that concern every line
+ERP_KNOWS = {"style": "style", "colour": "colour", "article number": "article"}   # doubts of the heading that the ERP answers -> the value they are about
+UNREAD_COLOUR = "The colour on the sheet could not be read clearly"     # what the ERP part says when the order has several colours
 ROWS = 300
+
+
+def _to_ask(record: dict, sheet: Sheet) -> list[str]:
+    """The unclear entries of the heading that only a person can settle. The order number leads to the style in the ERP, and to the colour when there is one:
+    checks.check() does not ask about them either."""
+    needed = {"style": not sheet.style, "colour": any(UNREAD_COLOUR in p["text"] for p in record.get("problems") or ()), "article number": False}
+    return [d for d in sheet.doubts if d not in ABOUT_LINES and needed.get(d, True)]
 
 
 def as_form(record: dict) -> dict:
@@ -23,7 +32,7 @@ def as_form(record: dict) -> dict:
     rows = [{"first": str(r.first), "last": str(r.last), "size": r.size, "pieces": str(r.pieces or ""), "net": kg(r.net), "gross": kg(r.gross),
              "doubts": r.doubts, "unclear": bool(every or r.doubts), "seen": False, "line": i} for i, r in enumerate(sheet.rows)]
     return {**({k: getattr(sheet, k) for k in TOP}), "total": "" if sheet.total is None else str(sheet.total), "rows": rows,
-                                                  "unclear": [d for d in sheet.doubts if d not in ABOUT_LINES and d != "article number"], "seen": False, "every": every,
+                                                  "unclear": _to_ask(record, sheet), "seen": False, "every": every,
                                                   "confirmed": record["confirmed"]}
 
 
@@ -32,7 +41,11 @@ def judge(record: dict, form: dict) -> tuple[Sheet | None, dict]:
     sheet, problems = _read(form)
     said = {str(t) for t in form.get("confirmed", [])}
     if record["sheet"]:
-        sheet.by_box = to_sheet(record).by_box
+        old = to_sheet(record)
+        sheet.by_box = old.by_box
+        # Nobody was asked about these. They stay unclear for the ERP part, which asks when the order has several colours.
+        asked = {str(d) for d in form.get("unclear") or []} if form.get("seen") else set()
+        sheet.doubts = [d for d in old.doubts if d in ERP_KNOWS and d not in asked and getattr(sheet, ERP_KNOWS[d]) == _text(vars(old), ERP_KNOWS[d])]
     if not problems:
         problems = checks.check(sheet)
         if not sheet.ship:

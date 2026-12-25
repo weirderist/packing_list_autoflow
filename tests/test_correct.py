@@ -289,3 +289,26 @@ def test_the_cartons_counted_by_box_stay_a_question_until_the_weight_is_right():
     form["rows"][1]["gross"] = "7.200"
     sheet, answer = correct.judge(rec, form)
     assert answer["ok"] and sheet.by_box == {"40x30x40": 6}
+
+
+def test_an_unclear_colour_is_asked_only_when_the_order_has_several():
+    sheet = good(A)
+    sheet.doubts = ["style", "colour", "article number"]
+    rec = record(sheet)
+    form = correct.as_form(rec)
+    fixed, answer = correct.judge(rec, form)
+    assert form["unclear"] == [] and answer["ok"] and fixed.doubts == ["style", "colour", "article number"]           # the ERP part still knows
+    said = f"This order has the colours BLUE, NAVY in the ERP. {correct.UNREAD_COLOUR}. Write it as the ERP has it"
+    back = record(sheet, [{"code": "", "text": said, "row": None}])
+    form = correct.as_form(back)
+    assert form["unclear"] == ["colour"] and correct.judge(back, form)[0] is None
+    assert "colour" not in correct.judge(back, {**form, "seen": True})[0].doubts                                    # compared: it is that colour
+    assert "colour" not in correct.judge(rec, {**correct.as_form(rec), "colour": "NAVY"})[0].doubts                  # typed by a person
+    sheet.style = ""
+    assert correct.as_form(record(sheet))["unclear"] == ["style"]
+
+
+def test_the_erp_part_says_it_in_the_words_that_are_looked_for():
+    from pathlib import Path
+    from packflow.erp import driver
+    assert correct.UNREAD_COLOUR in Path(driver.__file__).read_text("utf-8")

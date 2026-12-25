@@ -48,6 +48,10 @@ def login(page, practice=True, look_first=False):
     page.get_by_role("button", name="Batch", exact=True).click()
 
 
+def as_table(page):
+    page.get_by_role("button", name="Show the whole sheet").click()
+
+
 def photo(page, name, text):
     file = page.folder / name
     file.write_bytes(HEAD + text.encode())
@@ -165,6 +169,7 @@ def test_a_skipped_sheet_is_corrected_in_its_table(page):
     expect(page.get_by_text("New photo needed")).to_be_visible()
     until(lambda: page.evaluate("fetch('/api/state').then(r => r.json())")["mode"] == "idle")
     page.get_by_role("button", name="Open sheet 1").click()
+    as_table(page)
     problems, send = page.locator(".reasons"), page.get_by_role("button", name="Check and enter")
     expect(problems).to_contain_text("Carton 4: gross 9.000 and net 7.400 do not fit a known box")
     expect(page.locator(".values tr.wrong")).to_have_count(1)
@@ -305,6 +310,7 @@ def test_the_status_shows_what_is_done_and_what_needs_a_person(page):
     page.get_by_role("button", name="Open sheet 1 of batch 1").click()                   # nothing to correct there, unless the person says so
     expect(page.get_by_role("button", name="Check and enter")).to_have_count(0)
     page.get_by_role("button", name="This is wrong").click()
+    as_table(page)
     expect(page.get_by_role("button", name="Check and enter")).to_be_visible()
 
 
@@ -339,6 +345,7 @@ def test_one_sheet_after_the_other_is_corrected_and_sent_to_the_queue(page):
     page.get_by_role("button", name="Start", exact=True).click()
     expect(page.get_by_text("2 need a person")).to_be_visible()
     page.get_by_role("button", name="Open sheet 1").click()
+    as_table(page)
     send = page.get_by_role("button", name="Check and enter")
     send.click()
     expect(page.locator("#message")).to_contain_text("Not entered yet. Carton 4: compare this line with the paper, then tick it")
@@ -346,6 +353,7 @@ def test_one_sheet_after_the_other_is_corrected_and_sent_to_the_queue(page):
     send.click()
     expect(page.locator("#message")).to_contain_text("Sheet 1 is in the queue and is typed into the ERP next. This is the next one to correct: sheet 2 of batch 1.")
     expect(page.get_by_role("heading", name="Sheet 2: to correct")).to_be_visible()
+    as_table(page)
     page.get_by_label("Line 2 net").fill("8")
     send.click()
     expect(page.get_by_role("button", name="2 Entered today")).to_be_visible()
@@ -434,6 +442,56 @@ def test_enter_ticks_a_line_and_goes_to_the_next(page):
     expect(page.locator(".reasons")).to_have_text("Everything fits.")
 
 
+def test_only_what_is_not_clear_is_asked_and_then_the_whole_sheet_is_shown(page):
+    login(page, practice=False)
+    page.set_input_files("#files", [photo(page, "a.jpg", A + " fourteen")])
+    page.get_by_role("button", name="Start", exact=True).click()
+    page.get_by_role("button", name="Open sheet 1").click()
+    asked = page.locator(".ask h3")
+    expect(asked).to_have_text("Top of the page. Not clear: the order number")       # the style is not asked: the ERP knows it
+    expect(page.get_by_text("2 questions left")).to_be_visible()
+    expect(page.get_by_label("Order", exact=True)).to_be_focused()
+    assert page.locator(".ask input").count() == 1
+    page.wait_for_timeout(420)
+    page.keyboard.press("Enter")
+    expect(asked).to_have_text("Carton 4. Not clear: the net weight")
+    page.keyboard.press("Enter")                                                     # hit twice: this line was not compared yet
+    page.wait_for_timeout(420)
+    expect(asked).to_have_text("Carton 4. Not clear: the net weight")
+    expect(page.get_by_text("Last question")).to_be_visible()
+    expect(page.get_by_label("Net kg")).to_be_focused()
+    page.get_by_label("Net kg").fill("4.500")                                        # does not fit: it stays, with the reason
+    page.keyboard.press("Enter")
+    expect(page.locator(".ask .misfit")).to_contain_text("gross 6.000 and net 4.500 do not fit a known box")
+    page.wait_for_timeout(420)
+    page.get_by_label("Net kg").fill("5.000")
+    page.keyboard.press("Enter")
+    expect(page.locator(".reasons")).to_have_text("Everything fits. Compare the whole sheet with the photo once, then send it.")
+    page.wait_for_timeout(420)
+    page.keyboard.press("Enter")
+    assert page.world.saved == []                                                    # Enter alone never sends a sheet
+    page.get_by_role("button", name="Check and enter").click()
+    until(lambda: page.world.saved == [A])
+    assert "style" in page.world.typed[-1][0].doubts
+
+
+def test_what_a_person_must_look_up_is_never_answered_by_enter(page):
+    page.world.asks = ("Size 44/46: 60 packed, 80 ordered",)
+    login(page, practice=False)
+    page.set_input_files("#files", [photo(page, "a.jpg", A)])
+    page.get_by_role("button", name="Start", exact=True).click()
+    page.get_by_role("button", name="Open sheet 1").click()
+    expect(page.locator(".ask h3")).to_have_text("Size 44/46: 60 packed, 80 ordered")
+    page.wait_for_timeout(420)
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(420)
+    expect(page.locator(".ask h3")).to_have_text("Size 44/46: 60 packed, 80 ordered")
+    page.get_by_role("button", name="This is right. We counted again.").click()
+    expect(page.locator(".reasons")).to_contain_text("Everything fits.")
+    page.get_by_role("button", name="Check and enter").click()
+    until(lambda: page.world.saved == [A])
+
+
 @pytest.mark.parametrize("size", [(960, 640), (1000, 700), (1280, 720)])
 @pytest.mark.parametrize("kind", ["blank", "fourteen"])
 def test_nothing_is_cut_off_in_a_small_window(page, size, kind):
@@ -442,6 +500,11 @@ def test_nothing_is_cut_off_in_a_small_window(page, size, kind):
     page.get_by_role("button", name="Start", exact=True).click()
     page.set_viewport_size({"width": size[0], "height": size[1]})
     page.get_by_role("button", name="Open sheet 1").click()
+    if kind == "fourteen":                                              # first as a question, then as a table
+        expect(page.get_by_role("button", name="This is right")).to_be_in_viewport()
+        seen = page.evaluate("[document.documentElement.scrollWidth, Math.max(...[...document.querySelectorAll('.ask *')].filter(e => !e.closest('.cut')).map(e => e.getBoundingClientRect().right))]")
+        assert seen[0] <= size[0] and seen[1] <= size[0] - 15, seen
+        as_table(page)
     expect(page.locator(".reasons li").first).to_be_visible()
     found = page.evaluate("""() => {
       const box = e => e.getBoundingClientRect(), all = q => [...document.querySelectorAll(q)], bar = box(document.querySelector(".finish"));

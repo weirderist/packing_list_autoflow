@@ -429,6 +429,7 @@ const SHOWN = 3;                // messages above the table, so that the table i
 function correctScreen(s, title, from) {
   const key = s.id + " " + s.changed;
   if (!drafts.has(key)) drafts.set(key, structuredClone(s.form));
+  if (asks(s) && !tables.has(key)) return askScreen(s, title, from, key);
   const form = drafts.get(key), photo = photoOf(s);
   const list = el("ul", { class: "reasons" }), body = el("tbody", {}), sums = el("p", { class: "sums" });
   const send = button("Check and enter", async () => {
@@ -477,7 +478,7 @@ function correctScreen(s, title, from) {
         look();
       } }), p.code === "colour" ? "Yes. I looked in the ERP." : p.code === "new_box" ? "Yes. This is the size of the box." : "This is right. We counted again."))));
     if (short) list.append(el("li", {}, button(`Show ${rest.length - SHOWN} more`, () => { all = true; judge(answer); }, "small")));
-    if (!open.length) list.append(el("li", { class: "good" }, "Everything fits."));
+    if (!open.length) list.append(el("li", { class: "good" }, tables.get(key) ? "Everything fits. Compare the whole sheet with the photo once, then send it." : "Everything fits."));
     list.classList.toggle("fits", !open.length);
     list.classList.toggle("calm", open.length > 0 && open.every(p => p.code === "compare") && !told.length);
     topNote?.classList.toggle("done", form.seen);
@@ -552,6 +553,113 @@ function correctScreen(s, title, from) {
     el("table", { class: "values edit" }, el("thead", {}, el("tr", {}, ["Carton", "to", "Size", "Pieces", "#Cartons x pieces", "Net kg", "Gross kg", ...(ticks ? ["Compared"] : []), ""].map(h =>
       el("th", { class: h.startsWith("#") ? "number" : h === "Compared" ? "ticked" : "", scope: "col" }, h.replace("#", ""))))), body),
     el("div", { class: "finish" }, sums, el("div", { class: "buttons" }, more, send)))));
+  look();
+}
+
+// --- one question after the other: only what is not clear or does not fit, each with its piece of the photo. Then the whole sheet is shown once as a table.
+
+const tables = new Map();       // sheets shown as a table: true after the last question, false when the person wanted the table
+const answered = new Set();     // the part of the heading that was compared, while the page total is still open
+const open_ = (s, i) => s.form.rows[i].unclear || s.problems.some(p => p.row === i);
+const asks = s => s.form.rows.length > 0 && !s.form.every && !(s.form.rows.length > 2 && s.form.rows.every((r, i) => open_(s, i)))     // else the table is quicker
+  && (s.form.unclear.length > 0 || s.form.rows.some(r => r.unclear) || s.problems.some(p => p.code));
+const ENTRY = { "order number": "order", style: "style", "article number": "article", colour: "colour", "ship mode": "ship", "box size": "box", "page total": "total", "number of cartons": "total" };
+const TOP_NAMES = { ...Object.fromEntries(TOP), ship: "Ship", total: "Page total" };
+const LINE = [["first", "Carton"], ["last", "to"], ["size", "Size"], ["pieces", "Pieces"], ["net", "Net kg"], ["gross", "Gross kg"]];
+const BELOW = ["page total", "number of cartons"];
+const YES = { colour: "Yes. I looked in the ERP.", new_box: "Yes. This is the size of the box." };
+
+// What to ask now, from the top of the page to its end, and how many questions are left.
+function questions(form, open, key) {
+  const unclear = form.seen ? [] : form.unclear, above = unclear.filter(d => !BELOW.includes(d)), below = unclear.filter(d => BELOW.includes(d)), out = [];
+  const seen = part => { answered.add(key + part); form.seen = [above, below].every((some, i) => !some.length || answered.has(key + ["top", "end"][i])); };
+  const names = list => list.join(" and the "), entries = list => [...new Set(list.flatMap(d => ENTRY[d] || ["order", "style", "colour", "ship", "box"]))];
+  if (above.length && !answered.has(key + "top")) out.push({ at: "top", text: `Top of the page. Not clear: the ${names(above)}`, fields: entries(above), red: entries(above), problems: [], yes: () => seen("top") });
+  const single = open.filter(p => p.row === null && p.code !== "look");
+  const about = p => p.code === "order" ? "order" : p.code === "ship" ? "ship" : p.code === "colour" ? "colour" : ["box", "new_box"].includes(p.code) || p.text.startsWith("Box size") ? "box" : "";
+  const one = (p, at, name) => out.push({ at, text: p.text, fields: name ? [name] : [], red: name ? [name] : [], problems: [p] });
+  for (const p of single) if (about(p) && !out[0]?.fields.includes(about(p))) one(p, "top", about(p));
+  for (const i of [...new Set(open.map(p => p.row).filter(r => r !== null))].sort((a, b) => a - b)) {
+    const row = form.rows[i], found = open.filter(p => p.row === i), look = found.find(p => p.code === "look"), name = found[0].text.split(":")[0];
+    out.push({ at: i, row, text: look ? `${name}. Not clear: the ${names(row.doubts || ["line"])}` : `${name}. Something does not fit`, problems: found.filter(p => p !== look),
+      red: look ? (row.doubts || []).flatMap(d => UNCLEAR[d] || []) : [], yes: look && (() => { row.seen = true; }) });
+  }
+  if (below.length && !answered.has(key + "end")) out.push({ at: "end", text: `End of the page. Not clear: the ${names(below)}`, fields: ["total"], red: ["total"], problems: [], yes: () => seen("end") });
+  for (const p of single) if (!about(p)) one(p, "end", ["total", "typed"].includes(p.code) ? "total" : "");
+  return out;
+}
+
+// A piece of the photo, as wide as the screen allows: one line, what stands above the lines, or what stands below them.
+function cutOf(s, at) {
+  const boxes = s.boxes.filter(Boolean), line = typeof at === "number" ? s.boxes[at] : null;
+  if (typeof at === "number" ? !line : !boxes.length) return null;
+  const cut = el("div", { class: "cut" });
+  cut.append(el("img", { alt: "This part of the photo", src: `/api/page?id=${s.id}&v=${encodeURIComponent(s.name + s.straight)}`, onload(e) {
+    const { naturalWidth: wide, naturalHeight: high } = e.target, first = Math.min(...boxes.map(b => b[1])), end = Math.max(...boxes.map(b => b[1] + b[3]));
+    const clip = (y, h) => { const from = Math.max(0, Math.min(y, high - 1)); return [from, Math.max(1, Math.min(y + h, high) - from)]; };
+    const [y, h] = line ? clip(line[1] - 0.1 * line[3], 1.3 * line[3]) : at === "top" ? clip(first - Math.min(first, 0.5 * wide), Math.min(first, 0.5 * wide)) : clip(end, 0.22 * wide);
+    const [x, w] = line ? [Math.max(0, line[0]), Math.max(1, Math.min(line[2], wide - Math.max(0, line[0])))] : [0, wide];
+    cut.style.aspectRatio = `${w} / ${h}`;
+    Object.assign(e.target.style, { width: 100 * wide / w + "%", left: -100 * x / w + "%", top: -100 * y / h + "%" });
+  } }));
+  return cut;
+}
+
+function askScreen(s, title, from, key) {
+  const form = drafts.get(key), photo = photoOf(s), card = el("div", { class: "ask edit" });
+  const table = finished => { tables.set(key, finished); correctScreen(s, title, from); };
+  let busy = false, shown = 0, now = null, told = true;
+  async function look(before = null) {
+    busy = true;
+    try {
+      const answer = await api("check?id=" + s.id, JSON.stringify(form));
+      if (!card.isConnected) return;
+      form.confirmed = answer.confirmed;
+      const open = questions(form, answer.problems.filter(p => !p.confirmed), key);
+      if (!open.length) return table(true);
+      show(open);
+      if (before && before.text === now.text && now.problems.length) say(now.problems[0].text, true);
+    } catch (error) { say(error.message, true); } finally { busy = false; }
+  }
+  // A key that is held down or hit twice, or a double click, must not answer the next question too.
+  const ready = () => !busy && Date.now() - shown > 400;
+  function yes() {
+    if (!ready()) return;
+    now.yes?.();
+    told = false;                                                       // what the ERP said is read once
+    look(now);
+  }
+  function show(open) {
+    now = open[0];
+    const q = now, counted = q.problems.filter(p => p.confirm), only = !q.yes && counted.length > 0 && counted.length === q.problems.length;
+    const input = (from, name, label) => el("label", { class: name }, el("span", {}, label), el("input", { type: "text", value: from[name] ?? "", autocomplete: "off", spellcheck: false,
+      class: q.red.includes(name) ? "unclear" : "", oninput(e) { from[name] = e.target.value; } }));
+    const ship = () => el("div", { class: "by", role: "radiogroup", "aria-label": "Ship" }, [["SEA", "Sea"], ["AIR", "Air"]].map(([value, text]) => el("label", { class: "choice" },
+      el("input", { type: "radio", name: "by", checked: form.ship === value, onchange() { form.ship = value; } }), text)));
+    card.replaceChildren(...[el("p", { class: "left" }, open.length === 1 ? "Last question" : `${open.length} questions left`), el("h3", {}, q.text),
+      ...s.problems.filter(p => told && !p.code && p.text).map(p => el("p", { class: "told" }, p.text)), cutOf(s, q.row ? q.row.line ?? -1 : q.at),
+      el("div", { class: "values" }, q.row ? LINE.map(([name, label]) => input(q.row, name, label)) : q.fields.map(name => name === "ship" ? ship() : input(form, name, TOP_NAMES[name]))),
+      ...q.problems.filter(p => p.text !== q.text).map(p => el("p", { class: "misfit" }, p.text)),
+      el("div", { class: "buttons" }, only ? button(YES[counted[0].code] || "This is right. We counted again.", () => {
+        if (!ready()) return;
+        form.confirmed = [...form.confirmed, counted[0].text];
+        look(q);
+      }, "main big") : button(q.yes ? "This is right" : "Check again", yes, "main big"), only && button("I changed a number", yes), button("Show the whole sheet", () => table(false))),
+      el("p", { class: "hint" }, q.yes ? "Compare the numbers with the photo. Put wrong ones right, then press Enter." : only ? "Look into the carton or at the paper. Click the button only when it is true." : "Put it right, then press Enter.")].filter(Boolean));
+    card.onkeydown = event => {
+      if (event.key !== "Enter" || event.target.type === "button") return;
+      event.preventDefault();
+      if (!event.repeat) yes();
+    };
+    photo.mark([]);
+    photo.follow(q.row?.line ?? undefined);
+    const start = card.querySelector("input.unclear, input:checked") || card.querySelector("input");
+    start?.focus({ preventScroll: true });
+    if (start?.type === "text") start.select();
+    shown = Date.now();
+  }
+  title.classList.add("tight");
+  draw(title, el("div", { class: "sheet correct" }, photo.node, card));
   look();
 }
 
