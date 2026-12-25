@@ -325,6 +325,21 @@ def test_one_lucky_look_does_not_hide_a_slip_of_the_writer():
     assert join([slip(), slip("8"), lucky, lucky]).rows[0].doubts == []                         # two misreadings that differ
 
 
+def test_another_carton_number_on_the_paper_is_asked():
+    """14 to 22 = 11 cartons: the count and the lines around it prove 12 to 22, but both readers saw what is written there. One look in four is enough."""
+    first, rest = ROWS[1].split("-", 1)
+    slip = lambda digit: read([ROWS[0], f"{first[:-1]}{digit}-{rest}", *ROWS[2:]])
+    other = [d for d in "123456789" if d != first.strip()[-1]][-2:]
+    lucky, true = read(), int(first)
+    assert lucky.sheet.rows[1].first == true
+    asked = lambda *pages: "carton numbers" in join(list(pages)).rows[1].doubts
+    assert asked(slip(other[0]), slip(other[0]), lucky, lucky)
+    assert not asked(slip(other[0]), lucky, lucky, lucky)                                       # only one of the two readers saw it
+    assert not asked(lucky, lucky, lucky, lucky)
+    stroke = read([ROWS[0], "1" + ROWS[1], *ROWS[2:]])                                          # 15 for 5: a stroke in front of the number
+    assert stroke.sheet.rows[1].first in (true, 10 + true) and not asked(stroke, stroke, lucky, lucky)
+
+
 WEIGHTS = [(30, 8400), (10, 2800), (29, 8600), (15, 4400), (28, 8800), (27, 9000)]
 
 

@@ -232,6 +232,8 @@ def _clearest(seen: dict[tuple, list], value: tuple) -> tuple[Ink, dict[str, flo
 
 
 OFTEN = 0.5                     # share of the looks of each reader. Costs 3 of 455 clear lines on 40 real sheets, and 1 of 90 made-up sheets that were right
+NUMBERS = 0.25                  # the same for the carton numbers: 3 of 11 wrong sheets among 10,528 made-up ones had 14 to 22 = 11 on the paper. Costs 5 of 527 right ones,
+                                # and 3 of 522 real lines
 
 
 def _written(seen: dict[tuple, list], value: tuple) -> set[tuple]:
@@ -241,8 +243,10 @@ def _written(seen: dict[tuple, list], value: tuple) -> set[tuple]:
     said = Counter(pair for ink, _ in seen[value] for pair in ink.said)
     for other, looks in seen.items():
         if not any(ink.margins for ink, _ in looks):                    # breaks a rule of the page
-            said.update({(f, v): len(looks) for f, v, w in zip(FIELDS[2:], other[2:], value[2:]) if v and v != w})
-    return {pair for pair, n in said.items() if n >= OFTEN * sum(map(len, seen.values()))}
+            said.update({(f, v): len(looks) for f, v, w in zip(FIELDS, other, value) if v and v != w})
+    looks = sum(map(len, seen.values()))
+    stroke = lambda v, w: v > w and str(v).endswith(str(w))              # 17 for 7: a stroke in front of the number, no other number
+    return {(f, v) for (f, v), n in said.items() if (n >= OFTEN * looks if f not in ("first", "last") else n >= NUMBERS * looks and not stroke(v, value[FIELDS.index(f)]))}
 
 
 def _elsewhere(one: dict[tuple, list], two: dict[tuple, list], value: tuple) -> set[str]:

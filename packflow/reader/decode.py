@@ -819,16 +819,18 @@ MENDED = 0.3                    # a line that costs more was changed to fit
 
 def _mended(row: Row, cost: float, old: Row | None, line: Written) -> tuple[set[str], set[tuple]]:
     """The fields of a row where the page's rules won over the most probable text, and what that text said there. When that happens to both readers, the paper itself is probably
-    wrong there (12 of 81 real sheets have a slip in a weight), and join() asks. Not for the carton numbers: the count and the lines around it leave
-    only one value, whatever is written."""
+    wrong there (12 of 81 real sheets have a slip in a weight), and join() asks. The carton numbers are never called changed: the count and the lines
+    around them leave only one value. But what the text said there is kept too."""
     if cost <= MENDED:
         return set(), set()
+    numbers = 0
     if old is None or LINE in old.doubts:                               # a sign too many before the carton number is no repair of the rest
+        numbers = 2                                                     # and the number itself is not known then
         old = parse_line(re.sub(r"^\W*\w[ .\-]*", "", line.text), row.size)[0]
     if LINE in old.doubts:
         return {*FIELDS[2:]}, set()
-    said = {(f, getattr(old, f)) for f in FIELDS[2:] if getattr(old, f) != getattr(row, f)}
-    return {f for f, _ in said}, {(f, v) for f, v in said if v}
+    said = {(f, getattr(old, f)) for f in FIELDS[numbers:] if getattr(old, f) != getattr(row, f)}
+    return {f for f, _ in said} - {"first", "last"}, {(f, v) for f, v in said if v}
 
 
 def _size_changed(rows: list[Row], table: Table, meanings: dict, ink: list[Ink]) -> None:
