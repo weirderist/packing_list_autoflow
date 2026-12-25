@@ -6,7 +6,7 @@ from collections import Counter
 from collections.abc import Iterable
 from statistics import median
 
-from .sheet import BLANK, PRINTED, Problem, Row, Sheet
+from .sheet import BLANK, MISSED, PRINTED, Problem, Row, Sheet
 
 # Gross minus net tells which box was used (seen in the ERP recording and on the sample sheets).
 BOXES = {1000: (40, 30, 40), 700: (40, 30, 20)}
@@ -163,7 +163,8 @@ def check(sheet: Sheet) -> list[Problem]:
     for what in sheet.doubts:
         if what in ERP_DECIDES and (what != "style" or sheet.style):
             continue
-        add("unclear", WHOLE.get(what) or f"The {what} could not be read clearly")
+        lost = what.startswith(MISSED) and f"There may be another line below carton {what[len(MISSED):]}. Compare the end of the page with the photo"
+        add("unclear", WHOLE.get(what) or lost or f"The {what} could not be read clearly")
     if not (sheet.order.isdigit() and len(sheet.order) == 9):
         add("order", "The order number must have 9 digits")
     if not sheet.rows:

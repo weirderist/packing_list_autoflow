@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import paths
-from ..sheet import BLANK, Sheet
+from ..sheet import BLANK, MISSED, Sheet
 
 
 class ReaderError(Exception):
@@ -123,6 +123,7 @@ def read_page(page, models: list, development: bool = False, orders: dict[str, l
     of each other, or two such pairs, the smaller ones first."""
     from .lines import LOOKS, find_all, same_lines, shown
     from .over import doubt, spots
+    from .parse import TOTAL, _doubt
     from .prepare import PITCH
     from .stages import in_stages
 
@@ -150,9 +151,23 @@ def read_page(page, models: list, development: bool = False, orders: dict[str, l
     doubt(sheet, sources, first, dict(zip(table, spots([lines[i].crop for i in table]))))
     if not page.lined:
         sheet.doubts.append(BLANK)
+    elif sheet.rows and _missed_line(shared["missed"], lines, first):
+        _doubt(sheet.doubts, TOTAL)                                     # a person compares it: with the true total check() shows that pieces are missing
+        _doubt(sheet.doubts, f"{MISSED}{sheet.rows[-1].last}")
     if page.places:                                                     # each row was put on a line of its own: show where it really is
         return sheet, [page.places[min(max(0, int((lines[i].box[1] + lines[i].box[3] / 2) / PITCH) - 1), len(page.places) - 1)] for i in sources]
     return sheet, [tuple(int(n) for n in lines[i].box) for i in sources]
+
+
+def _missed_line(places: list[tuple[float, float]], lines: list, first: dict) -> bool:
+    """Is one of these rows below the table a carton line that was not found? Not when it was read as one thing that belongs there, like "TOTAL CARTONS 15" or
+    "SHIP MODE SEA": carton lines have more numbers than one."""
+    from .parse import Written, settle
+
+    def known(top: float, bottom: float) -> bool:
+        here = [i for i, line in enumerate(lines) if line.kind in ("total", "note") and top <= line.box[1] + line.box[3] / 2 < bottom and i in first]
+        return len(here) == 1 and all(settle([Written("note", text.text)])[0].kind in ("total", "count", "ship", "word", "header") for _, text in first[here[0]])
+    return any(not known(*place) for place in places)
 
 
 def _keep(image, photo: str | Path) -> Path | None:

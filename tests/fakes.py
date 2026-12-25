@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from packflow import engine
 from packflow.known import Entry, Known, compare
 from packflow.reader import ReaderError
-from packflow.sheet import BLANK, Row, Sheet
+from packflow.sheet import BLANK, MISSED, Row, Sheet
 
 HEAD = b"\xff\xd8\xff "
 
@@ -69,6 +69,8 @@ class World:
             sheet.rows = [Row(i, i, "44/46", 1, 20, 20, 6000, 5000) for i in range(1, 15)]
             sheet.rows[3].doubts, sheet.total, sheet.box = ["net weight"], 280, "40x30x40, 40x30x20"
             sheet.doubts = [BLANK] if what == "blank" else ["order number", "style"]
+        if what == "lost":                          # writing below the table that is no line the reader found
+            sheet.doubts = ["page total", f"{MISSED}{sheet.rows[-1].last}"]
         if what == "noship":
             sheet.ship = ""
         return SimpleNamespace(sheet=sheet, retake=None, page=path, row_boxes=[(10, 20, 300, 40), (10, 70, 300, 40)])

@@ -211,6 +211,18 @@ def test_read_photo(photo, monkeypatch):
     assert tops == sorted(tops) and all(x >= 0 and x + w <= picture.shape[1] and y + h <= picture.shape[0] for x, y, w, h in got.row_boxes)
 
 
+def test_a_line_that_was_not_found_is_asked(photo, monkeypatch):
+    """The last line fades on its right half: it is no carton line then, and the page total is read as what the other lines add up to."""
+    img = drawn()
+    cv2.putText(img, "11 - 48 - 1x10 = 10", (110, 414 + 70 * len(DRAWN)), cv2.FONT_HERSHEY_SIMPLEX, 1.35, (120, 50, 35), 4, cv2.LINE_AA)
+    photo.write_bytes(cv2.imencode(".png", img)[1].tobytes())
+    texts = ["STYLE: AB12-TEST", "ORDER: 990000001", "COLOUR: GREEN", *(r.upper() for r in DRAWN), "11-48-1X10-10", "300"]
+    monkeypatch.setattr(reader, "_models", [Fake(texts), Fake(texts)])
+    sheet = reader.read_photo(photo).sheet
+    assert sheet.doubts[-1] == "lines below carton 10" and "page total" in sheet.doubts and len(sheet.rows) == len(DRAWN)
+    assert [p.code for p in check(sheet)][:2] == ["unclear", "unclear"]
+
+
 def test_not_a_photo(photo, monkeypatch):
     monkeypatch.setattr(reader, "_models", [Fake([""])])
     photo.write_bytes(b"no picture")
@@ -271,3 +283,47 @@ def test_cartons_counted_by_box_need_both_readers():
     for one, two in ((said, none), (said, other), (none, none)):        # a number that only one of them saw proves nothing, and is no question either
         sheet = join([read(one), read(two)])
         assert sheet.by_box == {} and sheet.box == "40x30x40" and "box size" not in sheet.doubts
+
+
+def ship_looks(*pairs):
+    """Readings of several looks; each is what the first and what the second reader see on the line of the ship mode: a text, and how sure its last three letters are."""
+    out = []
+    for n, pair in enumerate(pairs):
+        for text, sure in pair:
+            page = [Written(kind, t, (0.95,) * len(t)) for kind, t in TEXTS]
+            page[4] = Written("header", text, tuple(0.5 + n / 1000 for _ in text[:-3]) + (sure,) * 3)
+            out.append(parse(page))
+    return out
+
+
+SLIPS, CLEAR = ("SHION NT:SEA", 0.9), ("SHIPMENT:- SEA", 0.9)
+
+
+def test_the_ship_mode_counts_when_only_its_label_is_hard_to_read():
+    """A maker wrote "SHIPMENT:- SEA": one reader never saw the label right, the other was not sure of the colon, and both saw SEA in every look."""
+    sheet = join(ship_looks((SLIPS, CLEAR), (("SHIANE NT SEA", 0.9), ("SHIPMENT : SEA", 0.9))))
+    assert sheet.ship == "SEA" and not sheet.doubts
+    air = join(ship_looks((("SHIPMENT BY:AIR", 0.9), ("SHION NT:AIR", 0.9)), (("SHIP:AIR", 0.9), ("SHIP: AIR", 0.9))))
+    assert air.ship == "AIR" and not air.doubts
+
+
+@pytest.mark.parametrize("second", [
+    None,                                                       # only one look
+    ("same", "same"),                                           # the same look given again
+    (("SHION NT:SEA", 0.7), CLEAR),                             # one reader is not sure of the letters a second time
+    (("SHION NT:AIR", 0.3), CLEAR), (SLIPS, ("SHIPMENT : AIR", 0.3)),           # somebody saw the other word, however faintly
+    (("SHION NT:AEA", 0.4), CLEAR), (("SHION NT", 0.4), CLEAR), (("SHION NT:SIR", 0.4), CLEAR),       # as near to the other word
+    (("SHIRT NO:SEA", 0.9), CLEAR)])                            # not the label of the ship mode
+def test_the_ship_mode_is_asked_when_anything_speaks_against_it(second):
+    if second == ("same", "same"):
+        readings = ship_looks((SLIPS, CLEAR)) * 2
+    else:
+        readings = ship_looks((SLIPS, CLEAR), *([second] if second else []))
+    assert "ship mode" in join(readings).doubts
+
+
+def test_another_air_on_the_page_keeps_the_question():
+    readings = ship_looks((SLIPS, CLEAR), (("SHIANE NT SEA", 0.9), CLEAR))
+    air = parse([*(Written(kind, t, (0.95,) * len(t)) for kind, t in TEXTS[:4]), Written("header", "BY AIR", (0.4,) * 6), Written("header", *[CLEAR[0], (0.9,) * 14]),
+                 *(Written(kind, t, (0.95,) * len(t)) for kind, t in TEXTS[5:])])
+    assert "ship mode" in join([*readings, air, air]).doubts

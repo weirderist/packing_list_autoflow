@@ -241,3 +241,60 @@ def test_a_first_ruled_line_that_was_not_found_does_not_join_two_lines(monkeypat
     monkeypatch.setattr(prepare, "_fill_gaps", lambda rows, pitch: real(rows, pitch)[2:])         # without the red line and the first ruled line
     found = [line for line in find_lines(straighten(img)) if line.kind == "carton"]
     assert len(found) == len(ROWS) and max(line.box[3] for line in found) < 1.1 * PITCH
+
+
+def below_the_table(*texts: str, first: int = 0) -> np.ndarray:
+    """A page whose row between the last carton line and the total is written on too."""
+    img = page()
+    for i, text in enumerate(texts):
+        cv2.putText(img, text, (110, 414 + 70 * (len(ROWS) + first + i)), cv2.FONT_HERSHEY_SIMPLEX, 1.35, PEN, 4, cv2.LINE_AA)
+    return img
+
+
+def missed(img: np.ndarray) -> int:
+    shared: dict = {}
+    find_all(straighten(img), lines.LOOKS[0], shared)
+    return len(shared["missed"])
+
+
+def test_a_last_line_that_was_not_found_leaves_its_ink(monkeypatch):
+    """No carton number follows the last line: 496 was read as 406, and just these 90 pieces stood in the line that was missing."""
+    assert missed(page()) == 0
+    assert missed(below_the_table("11 - 48 - 1x10 = 10 = 3.100 - 2.400")) == 0           # found: it is a line of the table
+    faded = below_the_table("11 - 48 - 1x10 = 10")                                       # its right half cannot be seen
+    assert kinds(faded).count("carton") == len(ROWS) and missed(faded) == 1
+    real = lines._longest_run
+
+    def without_the_last(full, empty):
+        found = real(full, empty)
+        full[found[-1]] = False
+        return found[:-1]
+    monkeypatch.setattr(lines, "_longest_run", without_the_last)
+    img = page()
+    assert kinds(img).count("carton") == len(ROWS) - 1 and missed(img) == 1
+
+
+def test_what_belongs_below_the_table_is_no_missed_line():
+    assert missed(below_the_table("SEA")) == 0                                           # too short for a carton line
+    assert missed(below_the_table("CORRECTIONS", "4 - 38 - 1x12 = 12 = 3.300 - 2.600", first=2)) == 0
+
+
+@pytest.mark.parametrize("texts, one", [(("TOTAL CARTONS 10",), False), (("SHIP MODE : SEA",), False), (("11 - 48 - 1x10",), True), (("11 - 48", "1x10"), True),
+                                        (("3.100",), True)])
+def test_a_missed_line_is_told_from_words_below_the_table(texts, one):
+    from packflow.reader import _missed_line
+    from packflow.reader.recognise import Text
+    found = [lines.Line("note", (100 + 300 * i, 710, 280, 40), np.zeros((1, 1))) for i in range(len(texts))]
+    assert _missed_line([(700.0, 770.0)], found, {i: ((None, Text(t, ())), (None, Text(t, ()))) for i, t in enumerate(texts)}) == one
+    assert not _missed_line([], found, {})
+
+
+@pytest.mark.parametrize("x, h, taken", [(790, 44, True), (724, 44, False)])
+def test_a_tick_beside_the_total_is_no_digit(x, h, taken):
+    """Whoever checked the page ticked the total: 419 / was read as 4191. A stroke as near as a digit stays."""
+    img = page()
+    y = 414 + 70 * len(ROWS) + 60
+    cv2.line(img, (x, y), (x + 22, y - h), PEN, 4, cv2.LINE_AA)
+    cv2.line(img, (x + 22, y - h), (x + 25, y - h + 8), PEN, 4, cv2.LINE_AA)                 # with a small hook
+    widths = [[line.box[2] for line in find_all(straighten(i)) if line.kind == "total"] for i in (page(), img)]
+    assert len(widths[0]) == len(widths[1]) == 1 and (abs(widths[0][0] - widths[1][0]) < 4) == taken

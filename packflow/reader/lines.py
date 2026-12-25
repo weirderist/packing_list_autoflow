@@ -279,7 +279,7 @@ def find_lines(page: Page) -> list[Line]:
 
 def find_all(page: Page, look: Look = LOOKS[0], shared: dict | None = None) -> list[Line]:
     """The same with the notes: words below the table on the left, such as a ship mode or CORRECTIONS. All below the table is in reading order.
-    `shared`: an empty dict, given again with every look at the same page, saves work."""
+    `shared`: an empty dict, given again with every look at the same page, saves work. The first look leaves there where a carton line may be "missed"."""
     ink = clean_ink(page, look, shared)
     labels, stats, centre, good = _strokes(ink)
     good[_margin_scraps(page, labels, stats, good, shared)] = False
@@ -334,7 +334,19 @@ def find_all(page: Page, look: Look = LOOKS[0], shared: dict | None = None) -> l
         if got:
             (out if k <= last else below).append(Line("carton", *got))
     below += _totals(ink, labels, stats, ids, row, bar, last, later, look)
+    if shared is not None and look == LOOKS[0]:
+        shared["missed"] = _missed(texts, stats, usual, last, later, below, upper, lower)
     return out + sorted(below, key=lambda line: line.box[1] + line.box[3] / 2)
+
+
+def _missed(texts: list[list[int]], stats: np.ndarray, usual: float, last: int, later: list[int], below: list[Line], upper: np.ndarray,
+            lower: np.ndarray) -> list[tuple[float, float]]:
+    """Top and bottom of the rows between the table and the page total, or the page's end without one, that hold as much writing as half a carton line: the last
+    line of the table may be there and was not found. No carton number follows it, so only the page total shows that it is missing. On 40 real sheets no
+    row is like that, and always the last line is when it is hidden from _longest_run()."""
+    end = max((int(np.searchsorted(lower, line.box[1] + line.box[3] / 2)) for line in below if line.kind == "total"), default=len(texts))
+    return [(float(upper[k]), float(lower[k])) for k in range(last + 1, min(end, len(texts))) if k not in later
+            and sum(int(stats[i, 3] > 0.25 * PITCH) for i in texts[k]) >= 5 and _written(texts[k], stats)[0] >= 0.5 * usual]
 
 
 def _settle_borderline(row: np.ndarray, ids: np.ndarray, stats: np.ndarray, centre: np.ndarray, lower: np.ndarray) -> None:
@@ -534,10 +546,28 @@ def _totals(ink: np.ndarray, labels: np.ndarray, stats: np.ndarray, ids: np.ndar
         if box[k, 0] + box[k, 2] >= ink.shape[1] - 2:
             continue                        # the fold of the notebook, or writing of the next page: a total that is cut off could not be read either
         angle = _slope(stats[parts], angles) if look.level else float(np.median(angles)) if angles else 0.0
-        got = _crop(ink, mask & (group == k), 0, 0, angle, look.grow)
+        kind = "note" if box[k, 0] + box[k, 2] / 2 < 0.3 * ink.shape[1] else "total"
+        here = mask & (group == k)
+        if kind == "total" and (tick := _tick_beside(parts, labels, stats)):
+            here &= labels != tick
+        got = _crop(ink, here, 0, 0, angle, look.grow)
         if got:
-            out.append(Line("note" if box[k, 0] + box[k, 2] / 2 < 0.3 * ink.shape[1] else "total", *got))
+            out.append(Line(kind, *got))
     return out
+
+
+def _tick_beside(parts: list[int], labels: np.ndarray, stats: np.ndarray) -> int:
+    """The one thin stroke that stands well apart to the right of the digits of a total: whoever checked it ticked it, and 419 / was read as 4191. 0: none.
+    A real 1 that is taken away here does no harm: the total then differs from what the lines add up to, and is asked."""
+    tall = sorted((i for i in parts if stats[i, 3] > 0.3 * PITCH), key=lambda i: stats[i, 0])
+    if len(tall) < 3:
+        return 0
+    ends = np.maximum.accumulate([stats[i, 0] + stats[i, 2] for i in tall])
+    gaps = [int(stats[b, 0] - end) for end, b in zip(ends, tall[1:])]
+    apart = gaps[-1] > 0.6 * PITCH and gaps[-1] > 2.5 * max(max(gaps[:-1]), 0.1 * PITCH)
+    x, y, w, h = stats[tall[-1], :4]
+    thin, long = sorted(cv2.minAreaRect(cv2.findNonZero((labels[y:y + h, x:x + w] == tall[-1]).astype(np.uint8)))[1])
+    return int(tall[-1]) if apart and thin < min(0.28 * PITCH, 0.35 * long) else 0                 # a tick may have a small hook
 
 
 def same_lines(lines: list[Line], others: list[Line]) -> list[Line | None]:

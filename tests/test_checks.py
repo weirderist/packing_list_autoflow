@@ -6,7 +6,7 @@ import pytest
 from dataclasses import replace
 
 from packflow.checks import answer_to, box_for, box_sizes, boxes_as_text, boxes_of, check, impossible, unanswered
-from packflow.sheet import Problem, Row, Sheet
+from packflow.sheet import MISSED, Problem, Row, Sheet
 
 
 def good() -> Sheet:
@@ -134,6 +134,12 @@ def test_only_what_the_erp_settles_itself_may_be_unclear():
     for doubt in ("order number", "ship mode", "box size", "page total", "heading", "carton lines", "second reading", "corrections"):
         sheet = good(); sheet.doubts = [doubt]
         assert codes(sheet) == {"unclear"}, doubt
+
+
+def test_writing_below_the_table_is_told_as_a_line_that_may_be_missing():
+    sheet = good(); sheet.doubts = ["page total", f"{MISSED}9"]
+    assert [p.text for p in check(sheet)] == ["The page total could not be read clearly",
+                                              "There may be another line below carton 9. Compare the end of the page with the photo"]
 
 
 def test_the_cartons_of_each_box_on_the_paper_prove_the_weights():

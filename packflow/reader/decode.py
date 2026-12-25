@@ -1038,7 +1038,7 @@ def _need(name: str, limits: Limits, bare: bool = False, strange: float = 0.0, b
 
 def _header(plain: Parsed, lines: Sequence[Written], tables: Sequence[np.ndarray], limits: Limits, known: dict | None = None, raw: Sequence[np.ndarray] = ()) -> Parsed:
     """The header as parse() has it, with the order and article number looked up in the tables."""
-    out = Parsed(replace(plain.sheet, rows=[], doubts=[*plain.sheet.doubts]), [], [], dict(plain.head))
+    out = Parsed(replace(plain.sheet, rows=[], doubts=[*plain.sheet.doubts]), [], [], dict(plain.head), modes=plain.modes)
     for name in ("order", "article"):
         at = [i for i, line in enumerate(lines) if line.kind == "header" for entry in entries(line) if _label(entry.text)[0] == name]
         values, end = _once(known, (name, id(raw[at[0]])) if known is not None else (), raw[at[0]] if known is not None else tables[at[0]],

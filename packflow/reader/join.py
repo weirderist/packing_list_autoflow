@@ -103,6 +103,8 @@ def _join_heading(out: Sheet, first: Sequence[Parsed], second: Sequence[Parsed],
             if name == "box" and most:                                  # some looks see only one of the two boxes of the page
                 most = max((v for v in seen_ if {*most.split(", ")} <= {*v.split(", ")} <= USUAL), key=len, default=most)
             setattr(out, name, next(iter(both)) if len(both) == 1 else most)
+            if name == "ship" and doubt and (mode := _mode_by_letters(first, second, limit)):
+                out.ship, doubt = mode, False
         if doubt:
             _doubt(out.doubts, HEAD[name])
     for size in out.box.split(", "):                                    # so many cartons of that size, when both readers saw the same number most of the time
@@ -115,6 +117,17 @@ def _join_heading(out: Sheet, first: Sequence[Parsed], second: Sequence[Parsed],
         if len(found) == 1:
             out.order = found.pop()
             out.doubts.remove(HEAD["order"])
+
+
+def _mode_by_letters(first: Sequence[Parsed], second: Sequence[Parsed], limit: float) -> str:
+    """SEA or AIR when both readers saw the three letters clearly behind the label, each in two looks, and nobody in any look saw anything that is as near
+    to the other word. The label itself and the colon may be unclear: the two words have no letter in the same place. "" when it has to be asked."""
+    seen = [m for p in (*first, *second) for m in p.modes]
+    for word, other in (("SEA", "AIR"), ("AIR", "SEA")):
+        if all(distance(m.word, word) < distance(m.word, other) for m in seen) and all(p.sheet.ship in ("", word) for p in (*first, *second)) and all(
+                len({m.ink for p in family for m in p.modes if m.word == word and m.sure >= limit}) >= 2 for family in (first, second)):
+            return word
+    return ""
 
 
 def _alike(x: str, y: str) -> bool:

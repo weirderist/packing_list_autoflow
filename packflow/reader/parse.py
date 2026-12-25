@@ -44,6 +44,15 @@ class Parsed:
     orders_end: float = 0.0                                         # what was not looked at costs at least this
     ink: list["Ink"] = field(default_factory=list)                  # for each row what decode.py knows about it: join() judges two readers together
     totals: dict[int, float] = field(default_factory=dict)          # every page total that the ink allows -> its cost in nats
+    modes: list["Mode"] = field(default_factory=list)               # what stands behind "SHIP :", and every other SEA or AIR
+
+
+@dataclass(frozen=True)
+class Mode:
+    """SEA or AIR as one reader saw it in one look."""
+    word: str                                                       # the last three signs of the entry
+    sure: float                                                     # of its three letters; 0 without the label before it
+    ink: tuple[float, ...]                                          # tells one look from the same look given again
 
 
 @dataclass
@@ -454,6 +463,23 @@ def _mode(text: str) -> str:
     return MODES.get(re.sub(r"^SHIP(?:MODE|MENT)?", "", word), "")
 
 
+def modes(lines: Iterable[Written]) -> list[Mode]:
+    """Every place that speaks of the ship mode. The label may be read badly ("SHION NT:SEA" is SHIPMENT), the word itself not."""
+    out = []
+    for line in (entry for whole in lines if whole.kind not in ("carton", "correction") for entry in (entries(whole) if whole.kind == "header" else [whole])):
+        text = line.text.upper()
+        signs = [i for i, c in enumerate(text) if c.isalnum()]
+        word = "".join(text[i] for i in signs[-3:])
+        labelled = line.kind == "header" and _label(text)[0] == "ship"
+        if labelled:
+            label = re.sub("BY$", "", "".join(text[i] for i in signs[:-3])).replace("0", "O").replace("1", "I")
+            known = word in MODES and any(distance(label, name) <= 3 * len(name) // 8 for name in LABELS["ship"])
+            out.append(Mode(word, min(line.confidence[i] for i in signs[-3:]) if known and len(line.confidence) == len(text) else 0.0, tuple(line.confidence)))
+        spoken = [_mode(text)] if line.kind == "ship" else re.findall(r"(?<![A-Z])(?:SEA|AIR)(?![A-Z])", text)
+        out += [Mode(other, 0.0, ()) for other in spoken if not (labelled and other == word)]
+    return out
+
+
 @lru_cache(1 << 14)
 def distance(a: str, b: str) -> int:
     row = list(range(len(b) + 1))
@@ -651,6 +677,7 @@ def parse(lines: list[Written]) -> Parsed:
     sheet = out.sheet
     lines = settle(lines)
     _header([(i, w) for i, w in enumerate(lines) if w.kind == "header"], sheet, out.head)
+    out.modes = modes(lines)
     gross_first: list[bool | None] = []
     alone: list[bool] = []                              # single cartons: without their total?
     without: list[Row] = []

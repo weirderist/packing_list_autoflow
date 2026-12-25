@@ -565,8 +565,7 @@ function correctScreen(s, title, from) {
     setTimeout(() => body.rows[form.rows.indexOf(moved)].querySelector(".last").focus());
   }
   const more = button("Add a line", () => {
-    const last = form.rows.at(-1), next = last ? Number(last.last || last.first) + 1 : 1;
-    form.rows.push({ first: next ? String(next) : "", last: "", size: "", pieces: "", net: "", gross: "" });
+    addLine(form);
     lines();
     look();
     body.rows[body.rows.length - 1].querySelector(".size").focus();
@@ -574,7 +573,7 @@ function correctScreen(s, title, from) {
 
   const ship = el("div", { role: "radiogroup", "aria-label": "Ship" }, [["SEA", "Sea"], ["AIR", "Air"]].map(([value, text]) => el("label", { class: "choice" },
     el("input", { type: "radio", name: "by", checked: form.ship === value, onchange() { form.ship = value; look(); } }), text)));
-  const topNote = form.unclear.length > 0 && el("p", { class: "top" }, `Not clear in the photo: ${form.unclear.join(", ")}.`, tick(form, "Top of the page compared", "Compared")) || null;
+  const topNote = form.unclear.length > 0 && el("p", { class: "top" }, `Not clear in the photo: ${form.unclear.map(d => d.replace(LOST, "maybe another line below $1")).join(", ")}.`, tick(form, "Top of the page compared", "Compared")) || null;
   const fact = (name, label, input) => el("div", { class: name }, el("dt", {}, label), el("dd", {}, input));
   const facts = TOP.map(([name, label]) => fact(name, label, field(form, name, label)));
   lines();
@@ -591,6 +590,10 @@ function correctScreen(s, title, from) {
 
 // --- one question after the other: only what is not clear or does not fit, each with its piece of the photo. Then the whole sheet is shown once as a table.
 
+function addLine(form) {
+  const last = form.rows.at(-1), next = last ? Number(last.last || last.first) + 1 : 1;
+  form.rows.push({ first: next ? String(next) : "", last: "", size: "", pieces: "", net: "", gross: "" });
+}
 const tables = new Map();       // sheets shown as a table: true after the last question, false when the person wanted the table
 const answered = new Set();     // the part of the heading that was compared, while the page total is still open
 const open_ = (s, i) => s.form.rows[i].unclear || s.problems.some(p => p.row === i);
@@ -599,7 +602,8 @@ const asks = s => s.form.rows.length > 0 && !s.form.every && !(s.form.rows.lengt
 const ENTRY = { "order number": "order", style: "style", "article number": "article", colour: "colour", "ship mode": "ship", "box size": "box", "page total": "total", "number of cartons": "total" };
 const TOP_NAMES = { ...Object.fromEntries(TOP), ship: "Ship", total: "Page total" };
 const LINE = [["first", "Carton"], ["last", "to"], ["size", "Size"], ["pieces", "Pieces"], ["net", "Net kg"], ["gross", "Gross kg"]];
-const BELOW = ["page total", "number of cartons"];
+const LOST = /^lines below (carton \d+)$/;                         // sheet.py, MISSED: writing below the table that may be a line
+const BELOW = { includes: d => ["page total", "number of cartons"].includes(d) || LOST.test(d) };
 
 // What to ask now, from the top of the page to its end, and how many questions are left.
 function questions(form, open, key) {
@@ -616,7 +620,11 @@ function questions(form, open, key) {
     out.push({ at: i, row, text: look ? `${name}. Not clear: the ${names(row.doubts || ["line"])}` : `${name}. Something does not fit`, problems: found.filter(p => p !== look),
       red: look ? (row.doubts || []).flatMap(d => UNCLEAR[d] || []) : [], yes: look && (() => { row.seen = true; }) });
   }
-  if (below.length && !answered.has(key + "end")) out.push({ at: "end", text: `End of the page. Not clear: the ${names(below)}`, fields: ["total"], red: ["total"], problems: [], yes: () => seen("end") });
+  if (below.length && !answered.has(key + "end")) {
+    const lost = below.find(d => LOST.test(d)), rest = below.filter(d => d !== lost);
+    out.push({ at: "end", text: "End of the page" + (rest.length ? `. Not clear: the ${names(rest)}` : ""), fields: ["total"], red: ["total"], problems: [], yes: () => seen("end"),
+      lost: lost && `There may be another line below ${lost.match(LOST)[1]}. Is there one in the photo?` });
+  }
   for (const p of single) if (!about(p)) one(p, "end", ["total", "typed"].includes(p.code) ? "total" : "");
   return out;
 }
@@ -674,12 +682,13 @@ function askScreen(s, title, from, key) {
     card.replaceChildren(...[el("p", { class: "left" }, open.length === 1 ? "Last question" : `${open.length} questions left`), el("h3", {}, q.text),
       ...s.problems.filter(p => told && !p.code && p.text).map(p => el("p", { class: "told" }, p.text)), cutOf(s, q.row ? q.row.line ?? -1 : q.at),
       el("div", { class: "values" }, q.row ? LINE.map(([name, label]) => input(q.row, name, label)) : q.fields.map(name => name === "ship" ? ship() : input(form, name, TOP_NAMES[name]))),
-      ...q.problems.filter(p => p.text !== q.text).map(p => el("p", { class: "misfit" }, p.text)),
+      q.lost && el("p", { class: "misfit" }, q.lost), ...q.problems.filter(p => p.text !== q.text).map(p => el("p", { class: "misfit" }, p.text)),
       el("div", { class: "buttons" }, only ? button(yesTo(counted[0]), () => {
         if (!ready()) return;
         form.confirmed = [...form.confirmed, counted[0].text];
         look(q);
-      }, "main big") : button(q.yes ? "This is right" : "Check again", yes, "main big"), only && button(q.fields.includes("colour") ? "I changed the colour" : "I changed a number", yes), button("Show the whole sheet", () => table(false))),
+      }, "main big") : button(q.lost ? "No line is missing" : q.yes ? "This is right" : "Check again", yes, "main big"),
+        q.lost && button("A line is missing", () => { addLine(form); table(false); }), only && button(q.fields.includes("colour") ? "I changed the colour" : "I changed a number", yes), button("Show the whole sheet", () => table(false))),
       el("p", { class: "hint" }, q.yes ? "Compare the numbers with the photo. Put wrong ones right, then press Enter." : only ? "Look into the carton or at the paper. Click the button only when it is true." : "Put it right, then press Enter.")].filter(Boolean));
     card.onkeydown = event => {
       if (event.key !== "Enter" || event.target.type === "button") return;

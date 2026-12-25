@@ -483,6 +483,27 @@ def test_only_what_is_not_clear_is_asked_and_then_the_whole_sheet_is_shown(page)
     assert "style" in page.world.typed[-1][0].doubts
 
 
+def test_a_line_that_may_be_missing_is_asked_at_the_end_of_the_page(page):
+    login(page, practice=False)
+    page.set_input_files("#files", [photo(page, "a.jpg", A + " lost"), photo(page, "b.jpg", B + " lost")])
+    page.get_by_role("button", name="Start", exact=True).click()
+    expect(page.get_by_role("button", name="Open sheet 2")).to_be_visible()
+    page.get_by_role("button", name="Open sheet 1").click()
+    expect(page.locator(".ask h3")).to_have_text("End of the page. Not clear: the page total")
+    last = page.locator(".ask .misfit").inner_text().split("carton ")[1].split(".")[0]
+    expect(page.locator(".ask .misfit")).to_have_text(f"There may be another line below carton {last}. Is there one in the photo?")
+    page.wait_for_timeout(420)
+    page.get_by_role("button", name="No line is missing").click()
+    expect(page.locator(".reasons")).to_contain_text("Everything fits.")
+    page.get_by_role("button", name="Check and enter").click()
+    until(lambda: page.world.saved == [A])
+    page.get_by_role("button", name="A line is missing").click()                     # sheet 2 came by itself; its table opens with a new line after the last one
+    expect(page.get_by_text(f"maybe another line below carton {last}")).to_be_visible()
+    rows = page.locator("table.values tbody tr")
+    assert rows.last.locator("input").first.input_value() == str(int(last) + 1)
+    assert page.world.saved == [A]
+
+
 def test_what_a_person_must_look_up_is_never_answered_by_enter(page):
     page.world.asks = ("Size 44/46: 60 packed, 80 ordered",)
     login(page, practice=False)
