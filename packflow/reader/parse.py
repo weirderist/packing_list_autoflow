@@ -735,7 +735,8 @@ def parse(lines: list[Written]) -> Parsed:
             below.append((_mode(m[1]), _sure(line, m.span(1))))                         # "130 SEA" in one line
             line = Written(line.kind, line.text[:m.start()], line.confidence[:m.start()])
         if line.kind == "total":
-            totals.append((_total(line.text), _sure(line, (0, len(line.text)))))
+            number = COUNT.fullmatch(line.text.upper())                 # the letters of the word TOTAL may be unclear, its digits not
+            totals.append((_total(line.text), _sure(line, number.span("number") if number else (0, len(line.text)))))
             continue
         above = "" if correcting or not sheet.rows else sheet.rows[-1].size
         row, way = parse_line(line.text, above, sheet.rows[-1].last + 1 if sheet.rows else 1)

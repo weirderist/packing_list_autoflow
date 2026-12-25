@@ -49,12 +49,14 @@ def each_stage(kinds: Sequence[str], see: See, pairs: int = 1, development: bool
                 lines[k][i], tables[k][i] = Written(kinds[i], text.text, text.confidence) if kinds[i] != "names" else Written("names", ""), table
         return bool(found)
 
-    end, headings = time.monotonic() + (LONGEST if longest is None else longest), 0
+    end, headings, proven = time.monotonic() + (LONGEST if longest is None else longest), 0, False
     for look, pair in stages:
         if pair >= pairs:
             continue
         if not pages:
             which = list(range(len(kinds)))
+        elif pair == 1 and not proven:                              # the big readers see every line once, also the clear ones: what they read otherwise is a doubt
+            which, proven = [i for i, kind in enumerate(kinds) if kind != "header"], True
         else:
             which = unclear(sheet, row_sources(pages), lines[0], heading=pair == 0) if time.monotonic() < end else []
         if pages and pair == 0 and headings < HEADING:

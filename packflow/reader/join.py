@@ -10,7 +10,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 
-from ..checks import BOXES, box_text
+from ..checks import BOXES, _pair, box_text
 from ..sheet import Row, Sheet, same_style
 from . import decode as D
 from .parse import FIELDS, HEAD, HEADER, LINE, LINES, NAMES, TOTAL, Ink, Parsed, _doubt, distance
@@ -26,11 +26,15 @@ Orders = "Mapping[str, Sequence[str]]"      # what the ERP knows: order number -
 def listed_order(readings: Sequence[Parsed], orders: Orders) -> str:
     """The one order of the ERP that each reader finds on its own in the ink, and whose style is on the sheet too; or "".
     Half of the ERP's orders have a neighbour that differs by one digit, so neither the list nor the style is enough alone. On 50 real sheets this
-    settled 14 of 22 unclear numbers and none wrongly, also when the true order was taken out of the list."""
+    settled 14 of 22 unclear numbers and none wrongly, also when the true order was taken out of the list. Where the neighbour has a style like the one on the
+    sheet, nothing else tells the two apart, so the ink has to be twice as clear."""
     found = set()
     for r in readings:
         known = sorted((cost, number) for number, cost in r.orders.items() if number in orders)
-        if not known or known[0][0] > NEAR or min([r.orders_end] + [cost for cost, _ in known[1:]]) - known[0][0] < CLEARER:
+        if not known or known[0][0] > NEAR:
+            return ""
+        alike = any(len(no) == len(known[0][1]) and sum(a != b for a, b in zip(no, known[0][1])) == 1 and any(same_style(r.sheet.style, s) for s in styles) for no, styles in orders.items())
+        if min([r.orders_end] + [cost for cost, _ in known[1:]]) - known[0][0] < CLEARER * (1 + alike):
             return ""
         found.add(known[0][1])
     number = found.pop() if len(found) == 1 and len(readings) > 1 else ""
@@ -218,7 +222,7 @@ def _in_order(ways: list[list[tuple]]) -> list[list[tuple]]:
 
 
 SUMS = 5.0                      # nats: how clear the pieces have to be in each reader when the page total does not prove them
-STEADY = 5.0                    # nats: a digit that stands in both weights has to be this clear in the middle look too. A 7 that one look of many takes for a sure 9
+STEADY = 6.0                    # nats: a digit that stands in both weights has to be this clear in the middle look too. A 7 that one look of many takes for a sure 9
                                 # was wrong in both weights: this finds 257 of 282 such lines in 46,489 made-up pages, and asks about 4 of 100 right ones
 
 
@@ -244,6 +248,8 @@ def _clearest(seen: dict[tuple, list], value: tuple) -> tuple[Ink, dict[str, flo
     return Ink(margins, twin, one, any(i.bare for i in inks), min(i.cost for i in inks), set.intersection(*(i.mended for i in inks)), steady=steady), sure
 
 
+HEAVY, LIKE = 5000, (0, 1, 5)   # grams, and the tenths of the gross weight that may be a 3, 4 or 8: a small carton with so much in it is asked then. 5 of 13 weights that all
+                                # four readers took for others on made-up pages were a full carton that became a small one like this
 OFTEN = 0.5                     # share of the looks of each reader. Costs 3 of 455 clear lines on 40 real sheets, and 1 of 90 made-up sheets that were right
 NUMBERS = 0.25                  # the same for the carton numbers: 3 of 11 wrong sheets among 10,528 made-up ones had 14 to 22 = 11 on the paper. Costs 5 of 527 right ones,
                                 # and 3 of 522 real lines
@@ -311,6 +317,10 @@ def _rows(first: Sequence[Parsed], second: Sequence[Parsed], limit: float, limit
             # Both readers had to mend the same value to make it fit: then it is wrong on the paper, and no misreading.
             if not _both(x.margins[f], y.margins[f], need) or f in x.mended & y.mended:
                 _doubt(row.doubts, NAMES[f])
+    full, small = _pair(rows)
+    for row in rows:                                                    # one digit, 6.1 for 6.4, turns a full carton into a small one, and every rule still fits
+        if full - small == 300 and row.gross - row.net == small and row.net >= HEAVY and row.gross // 100 % 10 in LIKE:
+            D._weights_doubt(row)
     D._same_size_same_doubt(rows)
     # A weight that does not fit the other lines may just as well be right, and the pieces misread: 51 was read as 59 by both.
     weak = [k for i, (k, (x, y)) in enumerate(agreed.items()) if "pieces" in others[k] or strange[i] > D.ODD or not all(_both(x.margins[f], y.margins[f], SUMS) for f in ("cartons", "pieces", "total"))]

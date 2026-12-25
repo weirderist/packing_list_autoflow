@@ -154,14 +154,28 @@ def test_an_empty_page_is_refused():
         straighten_blank(np.full((1500, 1130, 3), 238, np.uint8))
 
 
-def test_every_line_of_a_sheet_without_ruled_lines_is_compared_by_a_person(monkeypatch):
+@pytest.mark.parametrize("jump, asked", [(0, False), (10, False), (33, True)])
+def test_only_rows_that_come_close_to_each_other_are_compared_on_paper_without_lines(jump, asked):
+    """A person had to compare every line of such a sheet. Rows that never come close can be joined in one way only; a second half that stands nearly as close to the
+    row above may belong there."""
+    img = np.full((1500, 1130, 3), 238, np.uint8)
+    for i, text in enumerate([*HEAD, *ROWS]):
+        y = 120 + 78 * i + (40 if i >= len(HEAD) else 0)
+        for x, part, up in ((100, text[:26], 0), (640, text[26:].strip(), jump if i == len(HEAD) + 3 else 0)) if i >= len(HEAD) else ((100, text, 0),):
+            cv2.putText(img, part, (x, y - up), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (140, 70, 50), 3, cv2.LINE_AA)
+    level = straighten_blank(img)
+    assert (len(HEAD) + 3 in level.unsure) == asked and len(level.unsure) <= 2 * asked
+
+
+def test_a_sheet_without_ruled_lines_is_compared_as_a_whole_only_when_its_rows_come_close(monkeypatch):
     clear = Sheet("T10S54-ABC-ROSE-551", "990000001", "", "BLUE", "SEA", 33, [Row(1, 1, "36", 1, 33, 33, 7500, 6500)])
     monkeypatch.setattr(stages, "in_stages", lambda *a, **k: (Sheet(**{**clear.__dict__, "doubts": []}), [0]))
     level = straighten_blank(page())
     sheet, _ = reader.read_page(level, [None, None])
-    assert not check(clear) and sheet.doubts == [BLANK] and [p.code for p in check(sheet)] == ["unclear"]
-    level.lined = True
-    assert not reader.read_page(level, [None, None])[0].doubts
+    assert not check(clear) and not level.lined and level.unsure == set() and check(sheet) == []
+    level.unsure = set(range(len(level.places)))
+    sheet, _ = reader.read_page(level, [None, None])
+    assert sheet.doubts == [BLANK] and sheet.rows[0].doubts == ["line"]
 
 
 def test_the_table_of_such_a_sheet_asks_about_every_line():

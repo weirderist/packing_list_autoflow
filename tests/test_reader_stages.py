@@ -37,17 +37,20 @@ def everywhere(line, first, second, looks=range(len(LOOKS)), pairs=(0, 1)):
     return {(look, pair, line): (first, second) for look in looks for pair in pairs}
 
 
-def test_on_a_clear_page_only_the_heading_is_looked_at_again():
+LINES = list(range(ROW, len(KINDS)))                # every carton line and the page total
+
+
+def test_on_a_clear_page_the_big_readers_see_every_line_once_and_only_the_heading_is_looked_at_again():
     asked = []
     sheet, sources = in_stages(KINDS, see(asked=asked), 2)
-    assert check(sheet) == [] and asked == [(0, 0, list(range(len(KINDS)))), (2, 0, [0, 1, 2]), (1, 0, [0, 1, 2])] and sources == list(range(ROW, ROW + len(ROWS)))
+    assert check(sheet) == [] and asked == [(0, 0, list(range(len(KINDS)))), (0, 1, LINES), (2, 0, [0, 1, 2]), (1, 0, [0, 1, 2])] and sources == list(range(ROW, ROW + len(ROWS)))
 
 
 def test_only_the_unclear_line_is_looked_at_again():
     line, asked = ROW + 5, []
     weak = (ROWS[5], {at(ROWS[5], "10.000", 3): {"7": 0.2}, at(ROWS[5], "9.000", 2): {"7": 0.2}})             # 10.000 9.000 or 10.700 9.700
     sheet, _ = in_stages(KINDS, see({(0, 0, line): (weak, weak)}, asked), 2)
-    assert check(sheet) == [] and asked[1:] == [(0, 1, [line]), (2, 0, [0, 1, 2]), (1, 0, [0, 1, 2])]          # the big readers settle it at once
+    assert check(sheet) == [] and asked[1:] == [(0, 1, LINES), (2, 0, [0, 1, 2]), (1, 0, [0, 1, 2])]          # the big readers settle it at once
 
 
 def test_the_bigger_readers_take_turns_with_the_small_ones_when_they_are_there():
@@ -173,8 +176,8 @@ def test_a_slow_pc_stops_looking_and_leaves_the_line_open(monkeypatch):
     line, asked = ROW + 5, []
     weak = (ROWS[5], {at(ROWS[5], "10.000", 3): {"7": 0.2}, at(ROWS[5], "9.000", 2): {"7": 0.2}})             # 10.000 9.000 or 10.700 9.700
     monkeypatch.setattr(stages, "LONGEST", -1.0)
-    sheet, _ = in_stages(KINDS, see({(0, 0, line): (weak, weak)}, asked), 2)
-    assert asked[1:] == [(2, 0, [0, 1, 2]), (1, 0, [0, 1, 2])] and {p.row for p in check(sheet)} == {5}
+    sheet, _ = in_stages(KINDS, see({(0, 0, line): (weak, weak), (0, 1, line): (weak, weak)}, asked), 2)
+    assert asked[1:] == [(0, 1, LINES), (2, 0, [0, 1, 2]), (1, 0, [0, 1, 2])] and {p.row for p in check(sheet)} == {5}
 
 
 def test_the_names_of_the_columns_written_above_the_table_change_nothing():
@@ -194,7 +197,15 @@ def test_when_time_is_up_only_the_heading_is_still_looked_at():
     line, weak = ROW + 5, (ROWS[5], {at(ROWS[5], "10.000", 3): {"7": 0.3}, at(ROWS[5], "9.000", 2): {"7": 0.3}})
     asked = []
     sheet, _ = in_stages(KINDS, see(everywhere(line, weak, weak), asked), 2, longest=0)
-    assert asked[1:] == [(2, 0, [0, 1, 2]), (1, 0, [0, 1, 2])] and sheet.rows[5].doubts
+    assert asked[1:] == [(0, 1, LINES), (2, 0, [0, 1, 2]), (1, 0, [0, 1, 2])] and sheet.rows[5].doubts
+
+
+def test_what_the_big_readers_see_otherwise_is_a_doubt_also_on_a_line_that_was_clear():
+    """Nobody looks at the whole sheet any more: a line that the small readers misread in the same way has to be noticed by the big ones."""
+    line = ROW + 5
+    less = (ROWS[5].replace("10.000 9.000", "9.400 8.400"), None)
+    assert in_stages(KINDS, see(), 2)[0].rows[5].doubts == []
+    assert in_stages(KINDS, see({(0, 1, line): (less, less)}), 2)[0].rows[5].doubts
 
 
 def test_the_word_total_far_from_its_number_does_not_spoil_the_total(monkeypatch):

@@ -35,6 +35,7 @@ class Page:
     lined: bool = True      # False: see blank.py. `image` then shows each row on a line of its own, and these say where it really is:
     shown: np.ndarray | None = None                                     # the page as a person sees it
     places: list[tuple[int, int, int, int]] = field(default_factory=list)       # x, y, width, height of each row there
+    unsure: set[int] = field(default_factory=set)                       # rows that another row comes so close to that a word may stand in the wrong one
 
 
 def load(path: str | Path) -> np.ndarray:

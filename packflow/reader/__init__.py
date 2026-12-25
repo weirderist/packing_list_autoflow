@@ -123,7 +123,7 @@ def read_page(page, models: list, development: bool = False, orders: dict[str, l
     of each other, or two such pairs, the smaller ones first."""
     from .lines import LOOKS, find_all, same_lines, shown
     from .over import doubt, spots
-    from .parse import TOTAL, _doubt
+    from .parse import LINE, TOTAL, _doubt
     from .prepare import PITCH
     from .stages import in_stages
 
@@ -149,13 +149,18 @@ def read_page(page, models: list, development: bool = False, orders: dict[str, l
     sheet, sources = in_stages([line.kind for line in lines], see, max(1, len(models) // 2), development, orders)
     table = [i for i, line in enumerate(lines) if line.kind == "carton"]
     doubt(sheet, sources, first, dict(zip(table, spots([lines[i].crop for i in table]))))
-    if not page.lined:
-        sheet.doubts.append(BLANK)
-    elif sheet.rows and _missed_line(shared["missed"], lines, first):
+    place = lambda i: min(max(0, int((lines[i].box[1] + lines[i].box[3] / 2) / PITCH) - 1), len(page.places) - 1)      # each row was put on a line of its own
+    if not page.lined:                                                  # nothing printed proves the rows: where two come close, a person compares them
+        near = [k for k, i in enumerate(sources) if place(i) in page.unsure]
+        for k in near:
+            _doubt(sheet.rows[k].doubts, LINE)
+        if 3 * len(near) > len(sheet.rows):
+            sheet.doubts.append(BLANK)
+    if sheet.rows and _missed_line(shared["missed"], lines, first):
         _doubt(sheet.doubts, TOTAL)                                     # a person compares it: with the true total check() shows that pieces are missing
         _doubt(sheet.doubts, f"{MISSED}{sheet.rows[-1].last}")
-    if page.places:                                                     # each row was put on a line of its own: show where it really is
-        return sheet, [page.places[min(max(0, int((lines[i].box[1] + lines[i].box[3] / 2) / PITCH) - 1), len(page.places) - 1)] for i in sources]
+    if page.places:                                                     # show where the rows really are
+        return sheet, [page.places[place(i)] for i in sources]
     return sheet, [tuple(int(n) for n in lines[i].box) for i in sources]
 
 

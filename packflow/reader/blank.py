@@ -394,6 +394,24 @@ def _divided(parts: np.ndarray, stats: np.ndarray, tall: list[int], rows: list[l
     return parts, np.array(stats), whose
 
 
+def _unsure(rows: list[list[Word]], lines: list[np.ndarray], slope: np.ndarray, shape: tuple[int, int], high: float) -> set[int]:
+    """Rows in which a word may belong to the row above or below. Every carton line has the same entries, so rows that never cross and never come close can be
+    joined in one way only. `high`: the usual height of a digit. A word that jumps off its row by half the way to the next one is no proof either."""
+    out: set[int] = set()
+    for k, (a, b) in enumerate(zip(rows, rows[1:])):
+        x0, x1 = int(max(a[0].x0, b[0].x0)), int(min(a[-1].x1, b[-1].x1, shape[1] - 1))
+        if x1 > x0 and float((lines[k + 1][x0:x1 + 1] - lines[k][x0:x1 + 1]).min()) < 0.8 * high:
+            out |= {k, k + 1}
+    for k, row in enumerate(rows):
+        for a, b in zip(row, row[1:]):
+            off = abs(b.y - a.y - float(_terms_of((a.x + b.x) / 2, (a.y + b.y) / 2, shape) @ slope) * (b.x - a.x))
+            for x in (min(int(a.x), shape[1] - 1), min(int(b.x), shape[1] - 1)):
+                near = min((abs(float(lines[j][x] - lines[k][x])) for j in (k - 1, k + 1) if 0 <= j < len(rows) and rows[j][0].x0 <= x <= rows[j][-1].x1), default=np.inf)
+                if off > 0.5 * near:
+                    out.add(k)
+    return out
+
+
 def _on_lines(img: np.ndarray, flat: np.ndarray, parts: np.ndarray, stats: np.ndarray, rows: list[list[Word]], dots: list[int], tall: list[int], slope: np.ndarray,
               pitch: float) -> Page:
     """Every row cut out along its own line and put on a page with lines PITCH apart. Only its own strokes go with it."""
@@ -441,4 +459,4 @@ def _on_lines(img: np.ndarray, flat: np.ndarray, parts: np.ndarray, stats: np.nd
     image = np.vstack([np.full((PITCH, wide, 3), 245, np.uint8), *page, np.full((PITCH, wide, 3), 245, np.uint8)])
     rules = [round((k + 0.87) * PITCH) for k in range(len(rows) + 2)]
     return Page(image, rules, round(0.25 * PITCH), 0, np.full(image.shape[:2], 255, np.uint8), 0, PITCH / scale, float(np.median(_paper(img))), (False, False), lined=False,
-                shown=flat, places=places)
+                shown=flat, places=places, unsure=_unsure(rows, lines, slope, (h, w), usual))

@@ -419,7 +419,7 @@ def in_both_weights(text, digit, other, nats):
 
 
 @pytest.mark.parametrize("whole", [True, False])
-@pytest.mark.parametrize("digit, other, nats, doubt", [("1", "4", 7.4, True), ("1", "4", 8.6, False), ("1", "7", 7.4, True), ("1", "2", 6.0, False), ("3", "8", 4.0, True), ("3", "8", 6.0, False)])
+@pytest.mark.parametrize("digit, other, nats, doubt", [("1", "4", 7.4, True), ("1", "4", 8.6, True), ("1", "4", 9.6, False), ("1", "7", 7.4, True), ("1", "2", 6.0, False), ("3", "8", 4.0, True), ("3", "8", 6.0, False)])
 def test_a_digit_repeated_in_both_weights_is_one_doubt(whole, digit, other, nats, doubt):
     """A thin 4 looks like a 1 in gross and in net: written by one hand, this is one proof and not two. The same on a page that does not fit as a whole."""
     text = f"9-44/46-1x26-26-9.{digit}00 8.{digit}00"

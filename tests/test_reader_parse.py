@@ -413,3 +413,12 @@ def test_the_label_o_no_is_always_compared_by_a_person():
 def test_the_word_total_far_from_its_number_is_no_number(text, word):
     from packflow.reader.parse import is_total_word
     assert is_total_word(text) == word
+
+
+@pytest.mark.parametrize("weak, doubt", [((0, 5), False), ((8, 9), True)])
+def test_the_letters_of_the_word_total_may_be_unclear_but_no_digit(weak, doubt):
+    text, a, b = "TOTAL - 120", *weak
+    sure = tuple(0.4 if a <= i < b else 0.95 for i in range(len(text)))
+    lines = [Written("header", t, (0.95,) * len(t)) for t in (*FREE.values(), "COLOUR : BLUE")] + [Written("carton", t := "1-4 - 36/38 - 4x30 = 120 = 9.400 - 8.400", (0.95,) * len(t))]
+    got = parse([*lines, Written("total", text, sure)])
+    assert got.sheet.total == 120 and (got.head["total"] < 0.8) == doubt

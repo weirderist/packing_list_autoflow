@@ -957,7 +957,7 @@ CLEAR = 9.0                     # as clear as ink can be here (DEPTH). A strange
 
 STEP = 7.0                      # nats: a size that breaks the even steps of the page has to be this clear. Makers do leave sizes out: 3 of 40 real sheets
 TWIN = 8.0                      # nats: the most that is asked of a digit that stands in both weights, when the weight is strange
-ONE = 8.0                       # and always of a 1 that may be a 4 or a 7: a thin 4 was read as 1 by both readers with 7.4 and 8.6 (7 of 10 errors in 10,369 made-up pages)
+ONE = 9.0                       # and always of a 1 that may be a 4 or a 7: a thin 4 was read as 1 by both readers with 7.4 and 8.6 (7 of 10 errors in 10,369 made-up pages)
 
 
 def _twins(prob: np.ndarray, row: Row, least: float) -> tuple[float, float]:

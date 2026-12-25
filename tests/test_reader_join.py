@@ -75,9 +75,9 @@ def looks(*twins):
 
 
 @pytest.mark.parametrize("one, two, doubt", [
-    ((9, 9, 9), (9, 9, 9), False), ((9, 9, 2), (9, 9, 9), False),               # one poor look of three does not matter
+    ((9, 9, 9), (9, 9, 9), False), ((9, 8, 2), (9, 9, 9), False),               # one poor look of three does not matter
     ((9, 2, 3), (9, 9, 9), True), ((9, 9, 9), (3, 9, 4), True),                 # one good look of three is not enough
-    ((9, 9, 9), (9, 2, 2), False),                                              # the same look twice counts once
+    ((9, 9, 9), (9, 4, 4), False), ((9, 9, 9), (9, 2, 2), True),                # the same look twice counts once: a sure one and one that is not
 ])
 def test_a_digit_in_both_weights_is_clear_in_most_looks(one, two, doubt):
     """9.9 - 8.9 was 9.7 - 8.7: one look was sure, the others were not, and nothing on the page speaks against it."""
@@ -343,3 +343,15 @@ def test_another_air_on_the_page_keeps_the_question():
     air = parse([*(Written(kind, t, (0.95,) * len(t)) for kind, t in TEXTS[:4]), Written("header", "BY AIR", (0.4,) * 6), Written("header", *[CLEAR[0], (0.9,) * 14]),
                  *(Written(kind, t, (0.95,) * len(t)) for kind, t in TEXTS[5:])])
     assert "ship mode" in join([*readings, air, air]).doubts
+
+
+@pytest.mark.parametrize("pieces, net, gross, asked", [(23, "6.400", "7.100", True), (17, "4.800", "5.500", False), (20, "5.600", "6.300", False), (23, "6.400", "7.400", False)])
+def test_a_heavy_small_carton_is_asked(pieces, net, gross, asked):
+    """7.4 / 6.4 read as 7.1 / 6.4 by all four readers: one digit makes the full carton a small one, and every rule still fits."""
+    line, total = f"6-38-1X{pieces}-{pieces}={net}-{gross}", 130 + pieces
+    pages = [parse([Written(k, t, (0.95,) * len(t)) for k, t in [*TEXTS[:7], ("carton", line), ("total", str(total))]]) for _ in range(2)]
+    for page in pages:
+        page.ink = [Ink({f: 9.0 for f in FIELDS}, twin=12.0, one=12.0) for _ in range(3)]
+        page.totals = {total: 0.0}
+    sheet = join(pages)
+    assert ("gross weight" in sheet.rows[2].doubts) == asked and not sheet.rows[0].doubts and not sheet.rows[1].doubts
