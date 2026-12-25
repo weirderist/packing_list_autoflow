@@ -42,7 +42,7 @@ def test_only_sizes_go_to_the_erp_with_a_doubt():
     assert not only_sizes(replace(one, doubts=["page total"]), check(replace(one, doubts=["page total"])))
 
 
-@pytest.mark.parametrize("what", ["page total", "weight", "box", "carton numbers"])
+@pytest.mark.parametrize("what", ["page total", "weight", "piece weight", "box", "carton numbers"])
 def test_every_other_rule_still_holds(what):
     """check() stops at the first doubt. A sheet with an unclear size went to SAVE with a wrong page total, because nobody asked for the rest."""
     bad = unclear(3)
@@ -50,11 +50,19 @@ def test_every_other_rule_still_holds(what):
         bad.total = 999
     if what == "weight":
         bad.rows[2].gross += 300
+    if what == "piece weight":                                            # the full carton becomes a small one: the box still fits
+        bad.rows[2].net += 300
     if what == "box":
         bad.box, bad.by_box = "40x30x40, 40x30x20", {"40x30x40": 40}
     if what == "carton numbers":
         bad.rows[3].first += 1
     assert check(replace(bad, rows=[replace(r, doubts=[]) for r in bad.rows])) and not only_sizes(bad, check(bad))
+
+
+def test_with_many_open_sizes_a_person_compares_the_whole_sheet():
+    assert only_sizes(unclear(1, 2, 3), check(unclear(1, 2, 3)))
+    many = unclear(0, 1, 2, 3)
+    assert {p.row for p in check(many)} == {0, 1, 2, 3} and not only_sizes(many, check(many))
 
 
 def test_the_erp_part_refuses_it_too(erp, session):  # noqa: F811

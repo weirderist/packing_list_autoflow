@@ -148,9 +148,9 @@ def test_the_list_read_after_a_save_serves_the_next_sheet_and_hides_nothing(erp,
 
 
 def test_a_list_that_searches_late_hides_nothing(erp, session, monkeypatch):
-    """The page filters its list a second after the typing. The list that is used again still shows the last order then, and the entry of the next one is not seen yet."""
+    """The page filters its list five seconds after the typing. The list that is used again still shows the last order then, and the entry of the next one is not seen yet."""
     plain = server.Handler.send
-    monkeypatch.setattr(server.Handler, "send", lambda self, body, *a, **k: plain(self, body.replace('oninput="draw()"', 'oninput="setTimeout(draw, 1000)"') if isinstance(body, str) else body, *a, **k))
+    monkeypatch.setattr(server.Handler, "send", lambda self, body, *a, **k: plain(self, body.replace('oninput="draw()"', 'oninput="setTimeout(draw, 5000)"') if isinstance(body, str) else body, *a, **k))
     erp.saved.append(dict(BY_HAND, job="DEMO-JOB-00005", ref="123457100-T50S15-ABC-LOTUS-51", style="T50S15-ABC-LOTUS-51"))
     assert session.enter(SHEETS[A]).state == "entered"
     assert "already" in session.enter(SHEETS[C]).reason and erp.save_requests == 1

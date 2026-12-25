@@ -17,7 +17,6 @@ ABOUT_LINES = ("carton lines", "second reading", "corrections", BLANK, PRINTED) 
 ERP_KNOWS = {"style": "style", "colour": "colour", "article number": "article"}   # doubts of the heading that the ERP answers -> the value they are about
 UNREAD_COLOUR = "The colour on the sheet could not be read clearly"     # what the ERP part says when the order has several colours
 ROWS = 300
-MANY = 3                        # open lines on a short sheet; on a long one a third of its lines
 
 
 def _to_ask(record: dict, sheet: Sheet) -> list[str]:
@@ -88,7 +87,7 @@ def whole(record: dict) -> bool:
     asked = {i for i, r in enumerate(sheet.rows) if r.doubts} | {p["row"] for p in record["problems"] if p["row"] is not None}
     if any(p["code"] == "box_count" for p in record["problems"]):       # the paper counts other boxes than the lines: a line may be missing
         return True
-    return bool({*ABOUT_LINES} & {*sheet.doubts}) or len(asked) > max(MANY, len(sheet.rows) // 3)
+    return bool({*ABOUT_LINES} & {*sheet.doubts}) or checks.too_many(len(asked), len(sheet.rows))
 
 
 def _anyway(sheet: Sheet, left: list[Problem]) -> dict:

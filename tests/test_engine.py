@@ -9,7 +9,7 @@ from packflow import correct, engine, inbox, paths, settings
 from packflow.inbox import Refused
 from packflow.known import Entry, Known
 from packflow.sheet import BLANK, MISSED, PRINTED
-from packflow.store import Store
+from packflow.store import Store, to_sheet
 from tests.fakes import HEAD, World, lists, until
 
 A, B, C, D = "100000001", "100000002", "100000003", "100000004"
@@ -757,6 +757,27 @@ def test_two_styles_of_one_number_are_two_packing_lists(run):
     r.go(f"{n} two")                                                    # the same style again
     r.wait()
     assert r.states() == ["already"]
+
+
+def test_an_unclear_save_is_no_entry_that_was_there_before_and_not_one_of_two(run):
+    r, n = run(), "100000777"
+    r.go(n)
+    r.wait()
+    [record] = r.store.sheets(1)
+    r.engine.known = Known({n: ["maker-" + record["sheet"]["style"]]}, {n: [Entry("PK-9", record["sheet"]["style"], sum(x["total"] for x in record["sheet"]["rows"]))]})
+
+    def settled():
+        with r.engine.changed:
+            r.engine._settle_by_lists()
+        return r.store.sheet(record["id"])["state"]
+    r.engine._there[record["id"]] = {"PK-9"}                            # it stood in the ERP before SAVE was pressed
+    assert settled() == "unsure"
+    r.engine._there.clear()
+    other = r.store.add_sheet(1, "other.jpg", paths.batch(1) / "other.jpg")
+    r.store.move(other, ["waiting"], "unsure", order_no=n, sheet=to_sheet(record))       # the other colour of this order was lost too
+    assert settled() == "unsure" and r.store.sheet(other)["state"] == "unsure"
+    r.store.move(other, ["unsure"], "skipped")
+    assert settled() == "entered"
 
 
 def test_an_unclear_save_is_not_found_in_the_list_of_another_style(run):

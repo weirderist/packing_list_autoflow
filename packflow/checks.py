@@ -156,12 +156,20 @@ def unanswered(problems: list[Problem], confirmed: Iterable[str], sheet: Sheet |
     return [p for p in problems if answer_to(p, sheet) not in said]
 
 
+MANY = 3                        # open lines on a short sheet; on a long one a third of its lines
+
+
+def too_many(open_lines: int, lines: int) -> bool:
+    return open_lines > max(MANY, lines // 3)
+
+
 def only_sizes(sheet: Sheet, problems: Iterable) -> bool:
     """Nothing is open but the size of some lines: the order in the ERP may prove them (plan.sizes_proven). check() stops at the first doubt, before the
-    page total, the weights and the boxes, so all rules are asked once more as if every size were clear: nobody looks at this sheet afterwards."""
+    page total, the weights and the boxes, so all rules are asked once more as if every size were clear: nobody looks at this sheet afterwards.
+    With many open lines the clear ones are worth less too: then a person compares the whole sheet, see correct.whole()."""
     rows = [p["row"] if isinstance(p, dict) else p.row for p in problems]
     codes = {p["code"] if isinstance(p, dict) else p.code for p in problems}
-    return bool(rows) and codes == {"unclear"} and all(i is not None and sheet.rows[i].doubts == ["size"] and size_numbers(sheet.rows[i].size) for i in rows) and not (
+    return bool(rows) and codes == {"unclear"} and not too_many(len({*rows}), len(sheet.rows)) and all(i is not None and sheet.rows[i].doubts == ["size"] and size_numbers(sheet.rows[i].size) for i in rows) and not (
         check(replace(sheet, rows=[replace(r, doubts=[]) for r in sheet.rows])))
 
 

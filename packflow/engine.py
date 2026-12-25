@@ -561,7 +561,10 @@ class Engine:
             if s["order_no"] in self.known.orders:
                 self.store.move(s["id"], ["no_order"], "waiting", problems=[], **({} if s["by_hand"] else READ_AGAIN))
                 self._enter_again([s["id"]], start=False)
-        for s in self.store.in_state("unsure"):
+        unsure = self.store.in_state("unsure")
+        for s in unsure:
+            if sum(o["order_no"] == s["order_no"] for o in unsure) > 1:       # two colours of one order, both lost: nobody knows whose entry it is
+                continue
             there, exact = self.known.entries.get(s["order_no"], []), by_style(s["order_no"], self.known.orders)
             before = self._there.get(s["id"], set())                    # another colour of the order, perhaps, that a person has told us about: not this sheet
             if len(there) == 1 and there[0].no not in before and not any(f": {there[0]}. Is that" in t for t in s["confirmed"]) and there[0].pieces == sum(r.total for r in to_sheet(s).rows) and there[0].no not in self.store.entries(s["order_no"]) and (
