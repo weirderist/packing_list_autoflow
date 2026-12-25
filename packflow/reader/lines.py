@@ -491,6 +491,19 @@ def _slope(digits: np.ndarray, bars: list[float]) -> float:
     return near if abs(near - own) < 10 else own
 
 
+def _slope_of_ink(mask: np.ndarray) -> float:
+    """How a page total climbs, in degrees, when its digits touch each other or a bar and _slope() has nothing to go by: it is turned until its ink takes the
+    least height. 0.0 when it is level, or when turning it changes little."""
+    ys, xs = np.nonzero(mask)
+    height = {}
+    for angle in range(-50, 51, 2):
+        y = ys * np.cos(np.radians(angle)) - xs * np.sin(np.radians(angle))
+        height[angle] = float(np.subtract(*np.percentile(y, (96, 4))))
+    least = min(height.values())
+    best = float(np.mean([a for a, h in height.items() if h <= 1.04 * least]))
+    return best if abs(best) >= 12 and height[0] > 1.2 * least else 0.0
+
+
 def _without(labels: np.ndarray, stats: np.ndarray, i: int, gone: np.ndarray) -> tuple[np.ndarray, np.ndarray, list[int]]:
     """Stroke i without some of its points: labels and stats with what is left of it as new strokes, and their numbers."""
     x, y, w, h = stats[i, :4]
@@ -548,6 +561,8 @@ def _totals(ink: np.ndarray, labels: np.ndarray, stats: np.ndarray, ids: np.ndar
         angle = _slope(stats[parts], angles) if look.level else float(np.median(angles)) if angles else 0.0
         kind = "note" if box[k, 0] + box[k, 2] / 2 < 0.3 * ink.shape[1] else "total"
         here = mask & (group == k)
+        if look.level and abs(angle) < 7:
+            angle = _slope_of_ink(here) or angle
         if kind == "total" and (tick := _tick_beside(parts, labels, stats)):
             here &= labels != tick
         got = _crop(ink, here, 0, 0, angle, look.grow)

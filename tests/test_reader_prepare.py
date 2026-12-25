@@ -298,3 +298,14 @@ def test_a_tick_beside_the_total_is_no_digit(x, h, taken):
     cv2.line(img, (x + 22, y - h), (x + 25, y - h + 8), PEN, 4, cv2.LINE_AA)                 # with a small hook
     widths = [[line.box[2] for line in find_all(straighten(i)) if line.kind == "total"] for i in (page(), img)]
     assert len(widths[0]) == len(widths[1]) == 1 and (abs(widths[0][0] - widths[1][0]) < 4) == taken
+
+
+@pytest.mark.parametrize("climb", [-38, -20, 0, 25])
+def test_a_climbing_total_whose_digits_hang_together_is_turned_level(climb):
+    """The bar under 1049 touched its digits, so there were no three digits to measure the slope by, and the number stayed as steep as it was."""
+    from packflow.reader.lines import _slope_of_ink
+    img = np.zeros((300, 300), np.uint8)
+    cv2.putText(img, "1049", (90, 160), cv2.FONT_HERSHEY_SIMPLEX, 1.4, 1, 3)
+    cv2.line(img, (85, 163), (215, 163), 1, 3)
+    img = cv2.warpAffine(img, cv2.getRotationMatrix2D((150, 150), -climb, 1), (300, 300), flags=cv2.INTER_NEAREST)
+    assert abs(_slope_of_ink(img > 0) - climb) <= 5
