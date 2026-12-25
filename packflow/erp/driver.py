@@ -35,6 +35,10 @@ IN_USE = re.compile(r"already\s+log", re.I)            # "User Already LogIn - .
 IN_USE_TEXT = ("Failed to log in: someone else is using the same credentials. If nobody is, sign in to the ERP yourself once, log out there, "
                "and try again")
 FAILED = re.compile(r"did not show|does not keep|calculates|could not be prepared|look different|lines for order|did not say|did not react")       # a step went wrong, not the sheet
+DATA = ("document", "xhr", "fetch")                    # requests that bring what the ERP shows, not its pictures and colours
+SILENT = 1.5                                           # seconds after which a request without an answer counts as lost, when a step has waited in vain
+BROKE = "The connection to the ERP broke off. Check the internet connection"
+CAME_NOT = re.compile(r"nothing left to pack|does not offer")               # reasons that an answer which got lost gives too
 CLOSED = "The ERP window was closed. No sheet is lost. Press Resume to go on"
 # Says what this window is, so that nobody closes it. It cannot be clicked, and it is hidden from everything that looks for words on the page.
 LABEL = """if (window.top === window) addEventListener("DOMContentLoaded", () => {
@@ -69,10 +73,11 @@ class Outcome:
 
 
 class StopBatch(Exception):
-    """The batch cannot go on. Only a person can put it right, unless it is `passing`: then it is worth trying again later."""
-    def __init__(self, text: str, passing: bool = False):
+    """The batch cannot go on. Only a person can put it right, unless it is `passing`: then it is worth trying again later.
+    `broke`: the line to the ERP broke in the middle of the work, so what the page shows then says nothing about the sheet."""
+    def __init__(self, text: str, passing: bool = False, broke: bool = False):
         super().__init__(text)
-        self.passing = passing
+        self.passing, self.broke = passing, broke
 
 
 class SkipSheet(Exception):
@@ -152,6 +157,8 @@ class Session:
         self.answer = "", ""                     # its status and message
         self.picture = b""                       # the ERP page at the step that failed, for reports.py
         self._pictures = pictures                # False: no report will be sent, so no time is spent on it
+        self._asked: dict[object, float] = {}    # requests that the ERP has not answered yet -> since when
+        self._lost = False                       # one was lost on the way since the page was opened
         self.leave: Callable[[], bool] = lambda: False       # the person closes the program: do not go on waiting for the ERP
         self.frame = None        # where we work: the page itself, or the frame inside it that shows one entry
 
@@ -174,6 +181,9 @@ class Session:
         self.page.set_default_timeout(self.patience * 1000)
         self.page.on("dialog", self._on_message)
         self.page.on("response", self._on_response)
+        self.page.on("request", self._on_request)
+        self.page.on("requestfinished", lambda request: self._asked.pop(request, None))
+        self.page.on("requestfailed", self._on_failed)
         return self
 
     def __exit__(self, *exc) -> None:
@@ -225,6 +235,25 @@ class Session:
     def _on_response(self, response) -> None:
         if self._sent and CHANGES.search(response.url):
             self._reply = response
+        if response.status in (502, 503, 504) and self._brings_data(response.request):         # the ERP is starting again, or its line is down
+            self._lost = True
+
+    def _brings_data(self, request) -> bool:
+        return request.resource_type in DATA and request.url.startswith(self.origin + "/")
+
+    def _on_request(self, request) -> None:
+        if self._brings_data(request):
+            self._asked[request] = time.monotonic()
+
+    def _on_failed(self, request) -> None:
+        self._asked.pop(request, None)
+        # Given up because the page went on, or held back by our own gate: not lost.
+        if self._brings_data(request) and "ERR_ABORTED" not in (request.failure or "") and not CHANGES.search(request.url):
+            self._lost = True
+
+    def _broke(self) -> bool:
+        """A request was lost, or waits for its answer for too long. Asked only when a step has failed or a list is empty: then the page says nothing about the sheet."""
+        return self._lost or any(time.monotonic() - since > SILENT for since in self._asked.values())
 
     def _said(self) -> str:
         """What the ERP told us, in its message window or in a browser message."""
@@ -338,6 +367,8 @@ class Session:
         self.page.unroute(CHANGES)                 # a gate switches off the browser's cache, so it is there only while an entry is open
         end = time.monotonic() + 3 * self.patience
         while True:
+            self._lost = False
+            self._asked.clear()
             try:
                 self.page.goto(url, wait_until="domcontentloaded", timeout=2000 * self.patience)
                 return
@@ -371,10 +402,14 @@ class Session:
             self._password_box().fill(self.s.password)
             self._press("Login")
         except (BrowserError, SkipSheet) as e:
+            if self._broke() and not self.page.is_closed():
+                raise StopBatch(BROKE, passing=True) from e
             raise StopBatch("The ERP login page looks different from what the program knows") from e
         try:
             self._wait(lambda: self._in_use or "/login" not in self.page.url.lower() and not self._password_box().count(), "the start page")
         except SkipSheet:
+            if self._broke():
+                raise StopBatch(BROKE, passing=True) from None
             raise StopBatch("The ERP did not accept the user name or password. Check them in Settings") from None
         self._inside = not self._in_use
         if self._in_use:
@@ -391,13 +426,15 @@ class Session:
             except SkipSheet:
                 pass                               # signed out in a way we do not know: sign in again
             self._login()
+        if self._broke():
+            raise StopBatch(BROKE, passing=True)
         raise StopBatch("The packing list page did not open after signing in")
 
     def _saved_rows(self, order: str) -> list[dict[str, str]]:
         """Lines of the ERP's list whose reference starts with the order number.
 
         The list fills some time after the page. Looking too early would miss an order that is already entered, so a list
-        without any entry only counts after it has stayed empty for as long as we wait for anything.
+        without any entry only counts after it has stayed empty for as long as we wait for anything, and never when a request was lost.
         """
         self._settled_rows()
         if search := self._find("control", "Search"):           # the list may have several pages
@@ -413,6 +450,8 @@ class Session:
             if table["rows"] != seen:
                 seen, since = table["rows"], time.monotonic()
             if time.monotonic() - since > (0.7 if seen or empty_is_fine else self.patience):
+                if not seen and not empty_is_fine and self._broke():        # its lines did not come: an order that is entered already would be overlooked
+                    raise StopBatch(BROKE, passing=True, broke=True)
                 return [dict(zip(table["head"], r)) for r in seen]
             self.page.wait_for_timeout(150)
 
@@ -438,6 +477,8 @@ class Session:
                 self._open(self.origin + LIST_PATH)
                 return Outcome("practised", "Everything fitted. Practice mode is on, so nothing was saved")
         except SkipSheet as e:
+            if (e.state == "no_order" or FAILED.search(str(e)) or CAME_NOT.search(str(e))) and self._broke():      # the page did not get what it asked for: no fault of the sheet
+                raise StopBatch(BROKE, passing=True, broke=True) from e
             said = self._said()
             if FAILED.search(str(e)):
                 self._photograph()
@@ -445,6 +486,8 @@ class Session:
         except BrowserError as e:
             if self.page.is_closed():
                 raise StopBatch(CLOSED) from e
+            if self._broke():
+                raise StopBatch(BROKE, passing=True, broke=True) from e
             self._photograph()
             return Outcome("skipped", "The ERP page did not react as expected. Nothing was saved")
         except StopBatch:
@@ -500,6 +543,8 @@ class Session:
             if time.monotonic() - since > (1.0 if len(now) > 1 else self.patience):
                 break
             self.page.wait_for_timeout(200)
+        if len(now) < 2 and self._broke():
+            raise StopBatch(BROKE, passing=True, broke=True)
         self._open(self.origin + LIST_PATH)
         return Known(orders_of(now), entries)
 
@@ -684,7 +729,7 @@ class Session:
             if button is None:
                 return Outcome("skipped", "The SAVE button was not found. Nothing was saved")
             button.click(no_wait_after=True)
-            self._wait(lambda: self._stopped or self._reply or self._said() or self._entry_closed(), "an answer after SAVE", 60)
+            self._wait(lambda: self._stopped or self._reply or self._said() or self._entry_closed(), "an answer after SAVE", 2 * self.patience)
         except (SkipSheet, BrowserError):
             pass
         finally:

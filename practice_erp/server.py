@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import threading
+import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -38,7 +40,8 @@ class PracticeErp(ThreadingHTTPServer):
     "late_list" (the list stays empty for a second), "embed" (an entry opens in a frame
     that covers the list, as in the real one). Several can be combined: "embed lost_save".
     "bad_line": the list page fails five times before it opens. `in_use`: somebody is signed in with
-    this login, and so does a session that was never signed out. "spoil": the page sends other numbers than it shows; "wrong_size": another size than it shows."""
+    this login, and so does a session that was never signed out. "spoil": the page sends other numbers than it shows; "wrong_size": another size than it shows.
+    `cut`: the connection breaks for every address that fits this pattern, `cuts` times; `mute`: there it takes the request and never answers."""
     daemon_threads = True
 
     def __init__(self, port: int = 0, password: str = "demo", mode: str = "", delay_ms: int = 150):
@@ -52,6 +55,7 @@ class PracticeErp(ThreadingHTTPServer):
         self.in_use = self.stubborn = False         # `stubborn`: signing in again does not help either
         self.relogins = 0
         self.logouts = 0
+        self.cut, self.cuts, self.mute, self.broken = "", 0, False, []
 
     @property
     def address(self) -> str:
@@ -84,6 +88,20 @@ class Handler(BaseHTTPRequestHandler):
     def signed_in(self) -> bool:
         return any(without_start(c.strip(), "sid=") in self.server.sessions for c in self.headers.get("Cookie", "").split(";"))
 
+    def lost(self) -> bool:
+        """The line is down."""
+        s = self.server
+        if not (s.cut and s.cuts > 0 and re.search(s.cut, self.path)):
+            return False
+        s.cuts -= 1
+        s.broken.append(self.path)
+        self.close_connection = True
+        end = time.monotonic() + 60
+        while s.mute and s.cut and time.monotonic() < end:
+            time.sleep(0.05)
+        self.connection.close()
+        return True
+
     def page(self, name: str):
         shell = (PAGES / "shell.html").read_text(encoding="utf-8")
         self.send(shell.replace("{{BODY}}", (PAGES / name).read_text(encoding="utf-8")).replace("{{PASSWORD}}", self.server.password)
@@ -93,6 +111,8 @@ class Handler(BaseHTTPRequestHandler):
                   .replace("{{LATE}}", "1000" if "late_list" in self.server.mode else "0"))
 
     def do_GET(self):
+        if self.lost():
+            return
         path = urlparse(self.path).path
         if path in ("/", "/Login/LoginIndex"):
             return self.send((PAGES / "login.html").read_text(encoding="utf-8").replace("{{KIND}}", "master"))
@@ -122,6 +142,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send("not found", status=HTTPStatus.NOT_FOUND)
 
     def do_POST(self):
+        if self.lost():
+            return
         raw = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
         path = urlparse(self.path).path
         if path == "/Login/Check":
