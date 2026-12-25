@@ -240,13 +240,17 @@ def test_from_the_source_code_an_update_is_refused(page):
     assert status == 409 and json.loads(data)["error"] == "Only an installed program can update itself"
 
 
-def test_nobody_can_switch_the_look_of_a_person_off_until_the_readers_have_proven_themselves(page, monkeypatch):
+def test_clear_sheets_go_in_by_themselves_and_a_person_may_choose_to_compare_them(page, monkeypatch):
+    """The owner decided it for 0.9.7. Older versions wrote look_first = true for everybody: nobody had chosen that."""
+    file = settings.paths.settings()
     page.post("/api/settings", json.dumps(FORM))
-    assert settings.load().look_first is False                  # possible in the tests only
+    file.write_text(json.dumps({**{k: v for k, v in json.loads(file.read_text("utf-8")).items() if k != "look_chosen"}, "look_first": True}), "utf-8")
+    assert settings.load().look_first is False
+    page.post("/api/settings", json.dumps({**FORM, "look_first": True}))
+    assert settings.load().look_first is True                   # chosen now: it stays, also when something else is saved
+    page.post("/api/settings", json.dumps({**FORM, "look_first": True, "over_percent": "12"}))
+    assert settings.load().look_first is True and settings.load().public()["look_first_may_change"] is True
+    page.post("/api/settings", json.dumps(FORM))
+    assert settings.load().look_first is False
     monkeypatch.setattr(settings, "WITHOUT_A_LOOK", False)
-    assert settings.load().look_first is True                   # also when it was switched off in an older version
-    page.post("/api/settings", json.dumps(FORM))
-    assert json.loads(settings.paths.settings().read_text("utf-8"))["look_first"] is True
-    assert settings.load().public()["look_first_may_change"] is False
-    source = (Path(settings.__file__)).read_text("utf-8")
-    assert "\nWITHOUT_A_LOOK = False\n" in source               # change it only after a passed safety test, see notes
+    assert settings.load().look_first is True and settings.load().public()["look_first_may_change"] is False

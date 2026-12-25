@@ -34,6 +34,7 @@ GRID = ["CTN From", "CTN To", "Size", "PCS/CTN", "NO CTN"]
 IN_USE = re.compile(r"already\s+log", re.I)            # "User Already LogIn - ..., Do you want to Relogin ?"
 IN_USE_TEXT = ("Failed to log in: someone else is using the same credentials. If nobody is, sign in to the ERP yourself once, log out there, "
                "and try again")
+FAILED = re.compile(r"did not show|does not keep|calculates|could not be prepared|look different|lines for order|did not say|did not react")       # a step went wrong, not the sheet
 CLOSED = "The ERP window was closed. No sheet is lost. Press Resume to go on"
 # Says what this window is, so that nobody closes it. It cannot be clicked, and it is hidden from everything that looks for words on the page.
 LABEL = """if (window.top === window) addEventListener("DOMContentLoaded", () => {
@@ -148,6 +149,7 @@ class Session:
         self._stopped = ""                       # why the gate held a save back
         self._reply = None                       # the ERP's answer to the save
         self.answer = "", ""                     # its status and message
+        self.picture = b""                       # the ERP page at the step that failed, for reports.py
         self.leave: Callable[[], bool] = lambda: False       # the person closes the program: do not go on waiting for the ERP
         self.frame = None        # where we work: the page itself, or the frame inside it that shows one entry
 
@@ -244,6 +246,17 @@ class Session:
             if time.monotonic() > end:
                 raise SkipSheet(f"The ERP did not show {what}")
             self.page.wait_for_timeout(100)
+
+    def _photograph(self) -> None:
+        """What the ERP shows now, for a problem report. Never with a password box in sight, at most a few seconds, and it changes nothing."""
+        try:
+            if self.leave() or self._may_save:
+                return
+            for frame in self.page.frames[:5]:
+                frame.locator("input[type=password]:visible").first.wait_for(state="hidden", timeout=700)
+            self.picture = self.page.screenshot(type="jpeg", quality=50, timeout=3000)
+        except Exception:
+            pass
 
     def _stop_if_closing(self) -> None:
         """Never from SAVE on: its result must be seen."""
@@ -410,6 +423,7 @@ class Session:
         if problems:
             return Outcome("skipped", problems[0])
         self.messages.clear()
+        self.picture = b""
         try:
             self._open_list()
             self._look_before(sheet, known)
@@ -423,11 +437,17 @@ class Session:
                 return Outcome("practised", "Everything fitted. Practice mode is on, so nothing was saved")
         except SkipSheet as e:
             said = self._said()
+            if FAILED.search(str(e)):
+                self._photograph()
             return Outcome(e.state, str(e) + (f'. The ERP said: "{said}"' if said and said not in str(e) else ""), questions=e.questions)
         except BrowserError as e:
             if self.page.is_closed():
                 raise StopBatch(CLOSED) from e
+            self._photograph()
             return Outcome("skipped", "The ERP page did not react as expected. Nothing was saved")
+        except StopBatch:
+            self._photograph()
+            raise
         if saving:
             saving()
         return self._save(sheet)
@@ -445,6 +465,7 @@ class Session:
     def look_up(self, sheet: Sheet, known: Mapping[str, str] | None = None) -> Outcome | None:
         """Is this packing list in the ERP already? For a sheet that is not clear enough to be typed. None: not sure. Only looks, nothing can be saved."""
         self.messages.clear()
+        self.picture = b""
         try:
             self._open_list()
             self._look_before(sheet, known)
@@ -669,6 +690,8 @@ class Session:
             self._wait(self._said, "the ERP's message", 5)      # by then the page has also written its own log of the entry
         except (SkipSheet, BrowserError):
             pass
+        if status != "SUCCESS":
+            self._photograph()
         pieces = sum(r.total for r in sheet.rows)
         try:
             self._open_list()

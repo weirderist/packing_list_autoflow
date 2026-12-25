@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from . import checks, correct, inbox, paths, settings
+from . import checks, correct, inbox, paths, reports, settings
 from .inbox import Refused
 from .known import Known, by_style, not_found, sure_number
 from .older import sha256
@@ -88,6 +88,7 @@ class Engine:
         self.again_at = 0.0              # when it goes on by itself, because the reason may be over by then; 0: a person must act
         self._arrived: dict[int, float] = {}     # when the last photo of an arriving batch came
         self._ended = threading.Event()
+        self._erp = None                 # the ERP session; it keeps a picture of the step that failed, for reports.py
         self.typing: int | None = None   # the sheet that is in the ERP now
         self.cancelled = False           # the person skipped it before SAVE
         self.known = Known()             # the ERP's orders and entries. The orders settle numbers that are not clear on the paper
@@ -459,6 +460,10 @@ class Engine:
             self.stopped_by, self.again_at = text, time.monotonic() + AGAIN if passing else 0.0
             if self.mode in ("running", "finishing"):
                 self._set("pausing")
+        reports.add("halt", text, erp=self._picture())
+
+    def _picture(self) -> bytes:
+        return getattr(self._erp, "picture", b"")
 
     # --- typing thread. The ERP session is opened, used and closed only here.
 
@@ -551,6 +556,7 @@ class Engine:
             problems = ([reason(chosen.scrub(text))] if text else []) + left
             self.store.move(sheet, ["looking"], state or ("skipped" if left else "ready"), problems=problems)
             self.changed.notify_all()
+        reports.sheet_ended(self.store.sheet(sheet), self._picture())
         return good
 
     def _next_step(self):
@@ -603,7 +609,7 @@ class Engine:
 
     def _open_session(self, chosen: settings.Settings):
         try:
-            session = self._parts.session(chosen)
+            session = self._erp = self._parts.session(chosen)
             session.leave = self._ended.is_set
             return session.__enter__()
         except self._parts.stop_batch as stop:
@@ -675,6 +681,7 @@ class Engine:
                 self._drop_repeats(self.store.sheet(sheet))
             self.typing = None
             self.changed.notify_all()
+        reports.sheet_ended(self.store.sheet(sheet), self._picture())
         return good
 
     def _drop_repeats(self, done: dict) -> None:
@@ -706,6 +713,7 @@ class Engine:
                     # does nothing when the sheet was skipped or the batch was stopped in the meantime
                     self.store.move(record["id"], ["reading"], state, **values)
                     self.changed.notify_all()
+                reports.sheet_ended(self.store.sheet(record["id"]))
             except Exception:
                 log.exception("reading")
                 self._halt("The program had an internal error. Press Stop, then Start.")

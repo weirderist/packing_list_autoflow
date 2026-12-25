@@ -23,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import __version__, checks, correct, inbox, learning, paths, settings, update
+from . import __version__, checks, correct, inbox, learning, paths, reports, settings, update
 from .engine import Engine, load_parts
 from .inbox import Refused
 from .known import sure_pieces
@@ -62,6 +62,22 @@ class App:
         self._key_lock = threading.Lock()
         self.phones = Phones(self.in_use)
         self.updater = updater(busy=self.engine.is_busy)
+        self.reports = reports.Reports(self.store, self._doing, lambda: bool(self.store.in_state("saving")))
+        for record in self.store.in_state("unsure"):          # a power cut during a save shows only now
+            reports.sheet_ended(record)
+
+    def _doing(self) -> dict:
+        """What the program is doing, for a problem report. Nothing of the ERP login."""
+        chosen, engine = settings.load(), self.engine
+        return {"mode": engine.mode, "batch": engine.batch, "batch_state": self.store.batch_state(engine.batch), "typing": engine.typing, "stopped_by": engine.stopped_by, "tally": self.store.tally(),
+                "practice": chosen.practice, "login": chosen.login, "browser": chosen.browser, "look_first": chosen.look_first, "orders_known": len(engine.known.orders)}
+
+    def report(self, form: dict) -> dict:
+        """A fault that the page noticed in itself, or a question that comes again and again."""
+        sheet = form.get("sheet")
+        reports.add("question" if form.get("kind") == "question" else "page", str(form.get("text", "")), sheet=sheet if type(sheet) is int else None,
+                    page=str(form.get("page") or ""), detail=str(form.get("detail") or ""))
+        return {}
 
     def window_is_here(self) -> None:
         self._seen = time.monotonic()
@@ -206,6 +222,7 @@ class App:
         self.updater.close()
         self.phones.close()
         self.engine.close()
+        self.reports.close()
         self.store.close()
 
 
@@ -330,6 +347,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/phone_new": app.phones.new_code(give_up="give_up" in ask)
         elif path == "/api/phone_ok": app.phones.forget_problems()
         elif path == "/api/for_training": return app.for_training()
+        elif path == "/api/report": return app.report(json.loads(body))
         elif path == "/api/shortcut": inbox.make_shortcut()
         elif path == "/api/open_inbox": os.startfile(paths.inbox())
         elif path == "/api/update_look": app.updater.check()

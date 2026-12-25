@@ -1,7 +1,8 @@
 // Training copies of phone photos, for the owner of the relay. Phones seal them so that only the private key on this PC opens them.
 //   node relay/training.mjs new ADDRESS   once: makes the keys, in data/training_box.json (private, never in git)
 //   node relay/training.mjs deploy        puts the relay online with training copies switched on
-//   node relay/training.mjs collect       brings the copies to data/from_phones and deletes them from the relay
+//   node relay/training.mjs collect       brings the copies to data/from_phones, the problem reports of the PCs (packflow/reports.py) to data/reports, and
+//                                         deletes them from the relay
 // Without the variables that "deploy" sets, a relay makes no copies: an office that uses its own Cloudflare account shares nothing.
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes, webcrypto } from "node:crypto";
@@ -10,7 +11,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url)), DATA = process.env.TRAINING_DATA || join(HERE, "../data");
-const BOX = join(DATA, "training_box.json"), PHOTOS = join(DATA, "from_phones");
+const BOX = join(DATA, "training_box.json"), PHOTOS = join(DATA, "from_phones"), REPORTS = join(DATA, "reports");
 const RSA = { name: "RSA-OAEP", hash: "SHA-256" }, { subtle } = webcrypto;
 const read = () => JSON.parse(readFileSync(BOX, "utf8"));
 const channel = (secret) => createHash("sha256").update(Buffer.from(secret, "hex")).digest("base64url");
@@ -47,7 +48,8 @@ async function collect() {
     return Buffer.from(await answer.arrayBuffer());
   };
   mkdirSync(PHOTOS, { recursive: true });
-  let saved = 0, bad = 0;
+  mkdirSync(REPORTS, { recursive: true });
+  let saved = 0, reports = 0, bad = 0;
   for (const { id, at } of JSON.parse(await ask("GET")).photos) {
     if (!/^[0-9a-f]{32}$/.test(id)) throw new Error("The relay answered with something strange");
     let copy;
@@ -56,14 +58,15 @@ async function collect() {
       bad++;                                       // rubbish or damaged; it goes away by itself after 7 days
       continue;
     }
-    const name = `${new Date(at).toISOString().slice(0, 16).replace(/[T:]/g, "-")}_${copy.office}_${id}.jpg`, part = join(PHOTOS, name + ".part");
+    const report = copy.photo.subarray(0, 2).toString("latin1") === "PK", folder = report ? REPORTS : PHOTOS;        // a zip file
+    const name = `${new Date(at).toISOString().slice(0, 16).replace(/[T:]/g, "-")}_${copy.office}_${id}.${report ? "zip" : "jpg"}`, part = join(folder, name + ".part");
     writeFileSync(part, copy.photo);
     const file = openSync(part, "r+"); fsyncSync(file); closeSync(file);
-    renameSync(part, join(PHOTOS, name));
+    renameSync(part, join(folder, name));
     await ask("DELETE", "/" + id);
-    saved++;
+    report ? reports++ : saved++;
   }
-  console.log(`${saved} photos saved in ${PHOTOS}` + (bad ? `, ${bad} could not be opened` : ""));
+  console.log(`${saved} photos saved in ${PHOTOS}, ${reports} reports in ${REPORTS}` + (bad ? `, ${bad} could not be opened` : ""));
 }
 
 const [, script, command, address] = process.argv;

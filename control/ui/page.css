@@ -1,0 +1,23 @@
+/* Only what packflow/ui/app.css does not have */
+.numbers { display: grid; grid-template-columns: 1fr 1.7fr 1fr; gap: 14px; margin-top: 14px; }
+.numbers section { background: #fff; border: 1px solid var(--line); padding: 16px 22px 18px; }
+.numbers h3 { margin: 0 0 8px; color: var(--soft); font-size: 17px; }
+.numbers .row { display: flex; gap: 34px; flex-wrap: wrap; }
+.numbers b { display: block; font-size: 42px; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.numbers .minor b { font-size: 28px; line-height: 1.65; }
+.numbers span { color: var(--soft); }
+.numbers .bad b { color: var(--bad); }
+.quiet { color: var(--soft); }
+.filter { display: flex; flex-wrap: wrap; gap: 8px; }
+.filter button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: #fff; }
+tr.new td { font-weight: 600; }
+tr.new td:first-child { box-shadow: inset 6px 0 var(--accent); }
+tr.error.new td:first-child { box-shadow: inset 6px 0 var(--bad); }
+tr.asleep td { color: var(--soft); }
+td.what { max-width: 640px; white-space: pre-line; }
+.report { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 22px; align-items: start; }
+.report img { display: block; width: 100%; border: 1px solid var(--line); background: #fff; }
+.report .wide { grid-column: 1 / -1; }
+.report h3 { margin-top: 0; }
+iframe { display: block; width: 100%; height: 640px; border: 1px solid var(--line); background: #fff; }
+pre { margin: 0; padding: 12px 16px; background: #fff; border: 1px solid var(--line); font: 14px/1.5 Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 420px; overflow: auto; }

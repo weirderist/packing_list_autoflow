@@ -393,3 +393,10 @@ def test_the_erp_part_says_it_in_the_words_that_are_looked_for():
     from pathlib import Path
     from packflow.erp import driver
     assert correct.UNREAD_COLOUR in Path(driver.__file__).read_text("utf-8")
+
+
+@pytest.mark.parametrize("lines, open_lines, doubts, whole", [(12, 0, ["order number"], False), (12, 4, [], False), (12, 5, [], True), (4, 3, [], False), (5, 4, [], True), (30, 10, [], False), (12, 0, [BLANK], True), (12, 0, [PRINTED], True)])
+def test_when_the_whole_sheet_is_compared_after_the_questions(lines, open_lines, doubts, whole):
+    rows = [vars(Row(i, i, "36", 1, 20, 20, 6000, 5000, ["size"] if i <= open_lines else [])) for i in range(1, lines + 1)]
+    record = {"sheet": {"rows": rows, "doubts": doubts, "total": 20 * lines}, "by_hand": "", "problems": [], "confirmed": []}
+    assert correct.whole(record) == whole and correct.whole({**record, "by_hand": "{}"})

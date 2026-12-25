@@ -17,6 +17,7 @@ ABOUT_LINES = ("carton lines", "second reading", "corrections", BLANK, PRINTED) 
 ERP_KNOWS = {"style": "style", "colour": "colour", "article number": "article"}   # doubts of the heading that the ERP answers -> the value they are about
 UNREAD_COLOUR = "The colour on the sheet could not be read clearly"     # what the ERP part says when the order has several colours
 ROWS = 300
+MANY = 3                        # open lines on a short sheet; on a long one a third of its lines
 
 
 def _to_ask(record: dict, sheet: Sheet) -> list[str]:
@@ -73,8 +74,18 @@ def judge(record: dict, form: dict, orders: Mapping[str, list[str]] = MappingPro
             "net": checks.kg(sum(r.net * r.cartons for r in rows)), "gross": checks.kg(sum(r.gross * r.cartons for r in rows))}
     lines = [f"{r.cartons} x {r.pieces} = {r.total}" if r.cartons > 0 and r.pieces else "" for r in rows]
     return None if left else sheet, {"ok": not left, "problems": shown, "sums": sums, "lines": lines,
-                                     "confirmed": [t for t in answer.values() if t and t in said], "anyway": _anyway(sheet, left),
+                                     "confirmed": [t for t in answer.values() if t and t in said], "anyway": _anyway(sheet, left), "whole": whole(record),
                                      "colour": sheet.colour if same and same[0].text in said else ""}
+
+
+def whole(record: dict) -> bool:
+    """Does a person compare the whole sheet once, after the questions? Only when the sheet is weak as a whole: something is unclear about every line, or so many lines
+    were open that the clear ones are worth less too. Else the sheet goes to the ERP after the last answer."""
+    if not record["sheet"] or record["by_hand"]:
+        return True                                                     # typed by a person, or corrected before: they see what they send
+    sheet = to_sheet(record)
+    asked = {i for i, r in enumerate(sheet.rows) if r.doubts} | {p["row"] for p in record["problems"] if p["row"] is not None}
+    return bool({*ABOUT_LINES} & {*sheet.doubts}) or len(asked) > max(MANY, len(sheet.rows) // 3)
 
 
 def _anyway(sheet: Sheet, left: list[Problem]) -> dict:

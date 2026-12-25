@@ -22,9 +22,9 @@ class Invalid(Exception):
     """A value the person must correct. The text is shown to them."""
 
 
-# May sheets be entered that no person has compared with the photo? Only when the large safety test says so (at most 1 wrong sheet in 3,000).
-# The test of 0.9.0 did not. Until then everybody compares, whatever was chosen before.
-WITHOUT_A_LOOK = False
+# May sheets be entered that no person has compared with the photo? The owner decided it for 0.9.7 (25 December 2026): sheets that were read without a doubt go in
+# by themselves. False takes that back for everybody, whatever was chosen in Settings.
+WITHOUT_A_LOOK = True
 
 
 @dataclass(frozen=True)
@@ -36,7 +36,8 @@ class Settings:
     browser: str = "chrome"          # "chrome" or "edge"
     practice: bool = True
     over_percent: int = 10           # allowed difference from the ordered quantity
-    look_first: bool = True          # a person compares also a sheet that was read without a doubt before it is entered
+    look_first: bool = False         # a person compares also a sheet that was read without a doubt before it is entered
+    look_chosen: bool = False        # somebody chose that in 0.9.7 or later. Older versions wrote "yes" for everybody, so that counts for nothing
     phone_address: str = ""          # the relay for phone photos, https://...
     phone_pairing: str = field(default="", repr=False)   # Pairing.text() of relay_client, sealed
 
@@ -70,7 +71,7 @@ def load() -> Settings:
     try:
         saved = json.loads(paths.settings().read_text("utf-8"))
         known = {k: v for k, v in saved.items() if k in Settings.__dataclass_fields__}
-        return Settings(**(known if WITHOUT_A_LOOK else {**known, "look_first": True}))
+        return Settings(**{**known, "look_first": not WITHOUT_A_LOOK or known.get("look_chosen", False) and known.get("look_first", False)})
     except FileNotFoundError:
         return Settings()
     except (ValueError, AttributeError, TypeError):
@@ -104,6 +105,7 @@ def changed(old: Settings, form: dict) -> Settings:
     look = form.get("look_first", old.look_first)
     if not isinstance(look, bool):
         raise Invalid("Choose what happens with clear sheets")
+    chosen = old.look_chosen or look != old.look_first
     look = look or not WITHOUT_A_LOOK
     percent = str(form.get("over_percent", "")).strip()
     if not (percent.isascii() and percent.isdigit() and int(percent) <= 100):
@@ -116,7 +118,7 @@ def changed(old: Settings, form: dict) -> Settings:
         except ValueError as error:
             raise Invalid(str(error)) from None
     password = str(form.get("password") or "")
-    return replace(old, erp_url=url, user=str(form.get("user", "")).strip(), phone_address=phone, practice=form["practice"], look_first=look, over_percent=int(percent),
+    return replace(old, erp_url=url, user=str(form.get("user", "")).strip(), phone_address=phone, practice=form["practice"], look_first=look, look_chosen=chosen, over_percent=int(percent),
                    sealed=seal(password) if password else old.sealed, **{key: form[key] for key in CHOICES})
 
 

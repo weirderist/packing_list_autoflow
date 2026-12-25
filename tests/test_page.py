@@ -175,8 +175,6 @@ def test_an_order_with_6_digits_is_compared_and_its_look_alikes_are_named(page):
     page.wait_for_timeout(1500)                                                      # it is shown again, and takes no click for 0.4 seconds
     expect(asked).to_have_text("Order 100010: the ERP has the same style in 100020, 100030 too. Does the paper say 100010?")
     page.get_by_role("button", name="Yes. This is on the paper.").click()
-    expect(page.locator(".reasons")).to_contain_text("Everything fits.")
-    page.get_by_role("button", name="Check and enter").click()
     until(lambda: page.world.saved == ["100010"])
     assert page.world.typed[-1][1] == ["Order 100010: the ERP has the same style in 100020, 100030 too. Does the paper say 100010?"]
 
@@ -550,7 +548,7 @@ def test_enter_ticks_a_line_and_goes_to_the_next(page):
     expect(page.locator(".reasons")).to_have_text("Everything fits.")
 
 
-def test_only_what_is_not_clear_is_asked_and_then_the_whole_sheet_is_shown(page):
+def test_only_what_is_not_clear_is_asked_and_then_the_sheet_goes_in(page):
     login(page, practice=False)
     page.set_input_files("#files", [photo(page, "a.jpg", A + " fourteen")])
     page.get_by_role("button", name="Start", exact=True).click()
@@ -578,13 +576,25 @@ def test_only_what_is_not_clear_is_asked_and_then_the_whole_sheet_is_shown(page)
     page.wait_for_timeout(420)
     page.get_by_label("Net kg").fill("5.000")
     page.keyboard.press("Enter")
+    until(lambda: page.world.saved == [A])                                           # after the last answer it goes in by itself
+    assert "style" in page.world.typed[-1][0].doubts
+
+
+def test_a_sheet_with_many_open_lines_is_compared_as_a_whole_after_the_questions(page):
+    login(page, practice=False)
+    page.set_input_files("#files", [photo(page, "a.jpg", A + " weak")])
+    page.get_by_role("button", name="Start", exact=True).click()
+    page.get_by_role("button", name="Open sheet 1").click()
+    for left in range(6, 0, -1):
+        expect(page.get_by_text("Last question" if left == 1 else f"{left} questions left")).to_be_visible()
+        page.wait_for_timeout(450)
+        page.get_by_role("button", name="This is right").click()
     expect(page.locator(".reasons")).to_have_text("Everything fits. Compare the whole sheet with the photo once: is every line there, also the last one? Then send it.")
     page.wait_for_timeout(420)
     page.keyboard.press("Enter")
-    assert page.world.saved == []                                                    # Enter alone never sends a sheet
+    assert page.world.saved == []                                                    # Enter alone never sends the table
     page.get_by_role("button", name="Check and enter").click()
     until(lambda: page.world.saved == [A])
-    assert "style" in page.world.typed[-1][0].doubts
 
 
 def test_a_line_that_may_be_missing_is_asked_at_the_end_of_the_page(page):
@@ -598,8 +608,6 @@ def test_a_line_that_may_be_missing_is_asked_at_the_end_of_the_page(page):
     expect(page.locator(".ask .misfit")).to_have_text(f"There may be another line below carton {last}. Is there one in the photo?")
     page.wait_for_timeout(420)
     page.get_by_role("button", name="No line is missing").click()
-    expect(page.locator(".reasons")).to_contain_text("Everything fits.")
-    page.get_by_role("button", name="Check and enter").click()
     until(lambda: page.world.saved == [A])
     page.get_by_role("button", name="A line is missing").click()                     # sheet 2 came by itself; its table opens with a new line after the last one
     expect(page.get_by_text(f"maybe another line below carton {last}")).to_be_visible()
@@ -620,8 +628,6 @@ def test_what_a_person_must_look_up_is_never_answered_by_enter(page):
     page.wait_for_timeout(1500)
     expect(page.locator(".ask h3")).to_have_text("Size 44/46: 60 packed, 80 ordered")
     page.get_by_role("button", name="This is right. We counted again.").click()
-    expect(page.locator(".reasons")).to_contain_text("Everything fits.")
-    page.get_by_role("button", name="Check and enter").click()
     until(lambda: page.world.saved == [A])
 
 
@@ -649,8 +655,6 @@ def test_an_unusual_weight_of_one_line_is_asked_and_answered(page, before):
     expect(page.get_by_role("button", name="I changed a number")).to_be_visible()
     page.wait_for_timeout(420)
     page.get_by_role("button", name="This is right. We counted again.").click()
-    expect(page.locator(".reasons")).to_contain_text("Everything fits.")
-    page.get_by_role("button", name="Check and enter").click()
     until(lambda: page.world.saved == [A])
 
 
@@ -832,10 +836,7 @@ def test_the_same_colour_in_another_spelling_takes_one_click(page):
     enter_answers_nothing(page, SAME)
     assert len(page.world.typed) == 1 and page.world.saved == []
     expect(page.locator(".ask").get_by_role("button", name="I changed the colour")).to_be_visible()
-    click_answer(page, "Yes. It is the same colour.")
-    expect(page.locator(".reasons")).to_contain_text("Everything fits.")
-    expect(page.get_by_label("Colour", exact=True)).to_have_value("LAVANDER")
-    in_table(page, "Check and enter").click()
+    click_answer(page, "Yes. It is the same colour.")                      # the last answer: it goes in, in the spelling of the ERP
     until(lambda: page.world.saved == [A])
     assert [s.colour for s, _ in page.world.typed] == ["LAVENDER", "LAVANDER"]
 
@@ -883,6 +884,5 @@ def test_a_list_of_another_colour_as_a_question(page):
     enter_answers_nothing(page, OTHER_LIST)
     assert len(page.world.typed) == 1 and page.world.saved == []
     click_answer(page, "Yes. That list is another colour.")
-    in_table(page, "Check and enter").click()
     until(lambda: page.world.saved == [A])
     assert OTHER_LIST in page.world.typed[-1][1]

@@ -19,7 +19,8 @@ After a change in this folder, run step 3 again. Linked phones stay linked.
 
 ## Training copies (off unless switched on)
 
-During the test version the maker of the program may get a copy of each photo, to teach the program to read better. The phone page says so.
+During the test version the maker of the program may get a copy of each photo, to teach the program to read better. The phone page says so. The same way
+carries the problem reports and daily counts of the PCs (packflow/reports.py); `collect` puts them into `data/reports`.
 Step 3 above switches nothing on, so an office with a Cloudflare account of its own shares nothing. For the maker:
 
 1. Once: `node relay/training.mjs new https://photo-relay.your-name.workers.dev` makes the keys in `data/training_box.json`. Keep a copy of that file.

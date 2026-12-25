@@ -25,12 +25,44 @@ function el(tag, props = {}, ...children) {
 const button = (text, work, kind = "", more = {}) => el("button", { type: "button", class: kind, onclick: work, ...more }, text);
 const count = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
+// `answered`: the error says what the program answered, or that it did not. Any other error is a fault of this page.
+const byProgram = error => Object.assign(error, { answered: true });
 async function api(path, body) {
-  const answer = await fetch("/api/" + path, body === undefined ? {} : { method: "POST", body });
+  const answer = await fetch("/api/" + path, body === undefined ? {} : { method: "POST", body }).catch(error => { throw byProgram(error); });
   const data = await answer.json().catch(() => ({}));
-  if (!answer.ok) throw new Error(data.error || "The program did not answer. Start it again from its icon.");
+  if (!answer.ok) throw byProgram(new Error(data.error || "The program did not answer. Start it again from its icon."));
   return data;
 }
+
+// A fault of this page goes to the maker of the program (reports.py), with the page as it is now. Nobody has to wait for it.
+const faults = new Map();
+function tell(kind, text, detail = "") {
+  const n = (faults.get(kind + text) || 0) + 1, here = place;
+  faults.set(kind + text, n);
+  if (n > 3) return;
+  setTimeout(() => {
+    try {
+      const page = ["settings", "phones"].includes(here.name) || here !== place ? "" : pageNow();
+      fetch("/api/report", { method: "POST", body: JSON.stringify({ kind, text, detail, sheet: here.name === "sheet" ? here.id : null, page }) }).catch(() => {});
+    } catch { }
+  }, 50);
+}
+function pageNow() {
+  const copy = document.documentElement.cloneNode(true), from = document.querySelectorAll("input"), to = copy.querySelectorAll("input");
+  from.forEach((input, i) => {
+    if (input.type === "password") to[i].remove();
+    else if (["checkbox", "radio"].includes(input.type)) to[i].toggleAttribute("checked", input.checked);
+    else if (input.type !== "file") to[i].setAttribute("value", input.value);
+  });
+  for (const script of copy.querySelectorAll("script")) script.remove();
+  return copy.outerHTML;
+}
+function fault(error) {
+  if (!error.answered) tell("page", `${error.name}: ${error.message}`, error.stack);
+  return error.message;
+}
+addEventListener("error", event => { if (event.message) tell("page", event.message, event.error?.stack || `${event.filename}:${event.lineno}`); });
+addEventListener("unhandledrejection", event => tell("page", "Not caught: " + (event.reason?.message || event.reason), event.reason?.stack));
 
 let messageTimer = 0;
 function say(text, bad = false) {
@@ -48,7 +80,7 @@ async function act(path, body = "", after = null) {
     const answer = await api(path, body);
     if (after) after(answer);
   } catch (error) {
-    say(error.message, true);
+    say(fault(error), true);
   }
   await refresh();
 }
@@ -119,8 +151,8 @@ async function refresh() {
     SCREENS[here.name](data);
   } catch (error) {
     if (here !== place) return;
-    if (here.name === "sheet" && !(error instanceof TypeError)) return go("main");
-    say(error instanceof TypeError ? "The program is closed. Start it again from its icon." : error.message, true);
+    if (here.name === "sheet" && error.answered && !(error instanceof TypeError)) return go("main");
+    say(error.answered && error instanceof TypeError ? "The program is closed. Start it again from its icon." : fault(error), true);
   }
 }
 
@@ -451,6 +483,17 @@ function nextSheet(s, from) {
 const EVERY = { form: "This is a printed form", blank: "This paper has no ruled lines", unsure: "Something on this page was not clear" };
 const YES = { colour: "Yes. I looked in the ERP.", same_colour: "Yes. It is the same colour.", order_twin: "Yes. This is on the paper.", new_box: "Yes. This is the size of the box." };
 const yesTo = p => p.text.includes(" is already in the ERP: ") ? "Yes. That list is another colour." : YES[p.code] || "This is right. We counted again.";
+// The corrected sheet goes to the ERP, and the next one to correct is opened. `refused`: what to do when something still does not fit.
+const enterSheet = (s, form, key, from, refused) => act("correct?id=" + s.id, JSON.stringify(form), answer => {
+  if (!answer.ok) return refused(answer);
+  drafts.delete(key);
+  tables.delete(key);
+  for (const part of ["top", "end"]) answered.delete(key + part);
+  const mode = state.mode, next = nextSheet(s, from);
+  next ? go("sheet", next.id, from) : go("main");
+  say((mode === "paused" || mode === "pausing" ? `Sheet ${s.pos} is in the queue. It is typed into the ERP when you press Resume all.` : `Sheet ${s.pos} is in the queue and is typed into the ERP next.`)
+    + (next ? ` This is the next one to correct: sheet ${next.pos} of batch ${next.batch}.` : ""));
+});
 const SHOWN = 3;                // messages above the table, so that the table itself stays in view
 function correctScreen(s, title, from) {
   const key = s.id + " " + s.changed;
@@ -460,28 +503,19 @@ function correctScreen(s, title, from) {
   const list = el("ul", { class: "reasons" }), body = el("tbody", {}), sums = el("p", { class: "sums" });
   const send = button("Check and enter", async () => {
     clearTimeout(timer);
-    await act("correct?id=" + s.id, JSON.stringify(form), answer => {
-      if (!answer.ok) {
-        judge(answer);
-        const first = answer.problems.find(p => !p.confirmed);
-        body.rows[first.row]?.scrollIntoView({ block: "center" });
-        if (first.row === null) scrollTo(0, 0);
-        return say(`Not entered yet. ${first.text}.${answer.anyway.over.length ? " If the table is right all the same, click Enter anyway." : ""}`.replace("..", "."), true);
-      }
-      drafts.delete(key);
-      tables.delete(key);
-      for (const part of ["top", "end"]) answered.delete(key + part);
-      const mode = state.mode, next = nextSheet(s, from);
-      next ? go("sheet", next.id, from) : go("main");
-      say((mode === "paused" || mode === "pausing" ? `Sheet ${s.pos} is in the queue. It is typed into the ERP when you press Resume all.` : `Sheet ${s.pos} is in the queue and is typed into the ERP next.`)
-        + (next ? ` This is the next one to correct: sheet ${next.pos} of batch ${next.batch}.` : ""));
+    await enterSheet(s, form, key, from, answer => {
+      judge(answer);
+      const first = answer.problems.find(p => !p.confirmed);
+      body.rows[first.row]?.scrollIntoView({ block: "center" });
+      if (first.row === null) scrollTo(0, 0);
+      say(`Not entered yet. ${first.text}.${answer.anyway.over.length ? " If the table is right all the same, click Enter anyway." : ""}`.replace("..", "."), true);
     });
   }, "main big");
   // The person overrules the rules of this program: with every broken rule in front of them, and only after comparing the whole sheet. The ERP's own checks stay.
   const anyway = button("Enter anyway", async () => {
     clearTimeout(timer);
     let answer;
-    try { answer = await api("check?id=" + s.id, JSON.stringify(form)); } catch (error) { return say(error.message, true); }
+    try { answer = await api("check?id=" + s.id, JSON.stringify(form)); } catch (error) { return say(fault(error), true); }
     if (!list.isConnected) return;
     judge(answer);
     const { first, over, answers } = answer.anyway;
@@ -502,7 +536,7 @@ function correctScreen(s, title, from) {
     try {
       const answer = await api("check?id=" + s.id, JSON.stringify(form));
       if (mine === asked && list.isConnected) judge(answer, ticked);
-    } catch (error) { say(error.message, true); }
+    } catch (error) { say(fault(error), true); }
   }
 
   function judge(answer, ticked = false) {
@@ -668,6 +702,7 @@ function askScreen(s, title, from, key) {
   const form = drafts.get(key), photo = photoOf(s), card = el("div", { class: "ask edit" });
   const table = finished => { tables.set(key, finished); correctScreen(s, title, from); };
   let busy = false, shown = 0, now = null, told = true;
+  const often = new Map();                                              // how often each question was shown
   async function look(before = null) {
     busy = true;
     const colour = form.colour;
@@ -678,10 +713,10 @@ function askScreen(s, title, from, key) {
       if (answer.colour && form.colour === colour) form.colour = answer.colour;
       const open = questions(form, answer.problems.filter(p => !p.confirmed), key);
       if (before) say("");                                               // what was said about the question before
-      if (!open.length) return table(true);
+      if (!open.length) return answer.whole || !before ? table(true) : await enterSheet(s, form, key, from, () => table(true));
       show(open);
       if (before && before.text === now.text && now.problems.length) say(now.problems[0].text, true);
-    } catch (error) { say(error.message, true); } finally { busy = false; }
+    } catch (error) { say(fault(error), true); } finally { busy = false; }
   }
   // A key that is held down or hit twice, or a double click, must not answer the next question too.
   const ready = () => !busy && Date.now() - shown > 400;
@@ -693,6 +728,8 @@ function askScreen(s, title, from, key) {
   }
   function show(open) {
     now = open[0];
+    often.set(now.text, (often.get(now.text) || 0) + 1);
+    if (often.get(now.text) === 3) tell("question", `Shown 3 times: ${now.text}`, now.problems.map(p => p.text).join("\n"));
     const q = now, counted = q.problems.filter(p => p.confirm), only = !q.yes && counted.length > 0 && counted.length === q.problems.length;
     const input = (from, name, label) => el("label", { class: name }, el("span", {}, label), el("input", { type: "text", value: from[name] ?? "", autocomplete: "off", spellcheck: false,
       class: q.red.includes(name) ? "unclear" : "", oninput(e) { from[name] = e.target.value; } }));
@@ -784,7 +821,7 @@ async function newCode(path) {
     say("");
     return answer;
   } catch (error) {
-    say(error.message, true);
+    say(fault(error), true);
   }
 }
 
@@ -874,7 +911,7 @@ $("nav-close").addEventListener("click", async () => {
   } catch (error) {
     if (!(error instanceof TypeError)) {        // a TypeError: it does not answer, so it has ended already
       gone = false;
-      say(error.message, true);
+      say(fault(error), true);
       return refresh();
     }
   }
@@ -902,7 +939,7 @@ async function startAgain(path, seconds, text, version = "") {
     say("The program did not start again. Start it from its icon.", true);
   } catch (error) {
     gone = false;
-    say(error.message, true);
+    say(fault(error), true);
     refresh();
   }
 }

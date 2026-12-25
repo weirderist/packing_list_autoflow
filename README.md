@@ -49,13 +49,19 @@ same, and the other window is signed out.
 
 Put photos into the **Inbox** folder on the desktop while the program is open. A photo disappears from the Inbox when the program has taken it, after
 a few seconds. Photos that are put there together become one batch; click **Start** to enter it. A photo that stays there has not been taken: open the
-program, or check that it is a JPG or PNG photo. These photos stay on the PC.
+program, or check that it is a JPG or PNG photo. These photos stay on the PC, except in a problem report (below).
 
 ## Photos from phones
 
 Open **Phones** in the program, click **Show phone code** and scan the code with the phone's camera. Photos that are sent together become one batch.
 Photos are encrypted on the phone. During the beta a copy of each photo also goes to the maker of this program, to teach it to read better; the page
 on the phone says so.
+
+## Problem reports
+
+Where a phone is linked, the program sends a report to its maker by itself when something goes wrong, for example when a sheet needs a person or a step in
+the ERP fails: the sheet with its photo, a picture of the program's own page or of the ERP page, and the program's log. Once a day it sends a small count of
+finished sheets. Reports are encrypted, and only the maker can open them. Passwords, the phone code, the Settings page and other programs are never in them.
 
 ## Update and remove
 
