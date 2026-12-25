@@ -38,6 +38,7 @@ class World:
         self.known = None               # the ERP's orders and entries; None: this ERP has no lists
         self.copied = 0                 # how often the lists were copied
         self.colours = 1                # of every order
+        self.supplier = ""              # under whose name the ERP lists what was saved
         self.looked_up = []
 
     def hold(self, place, order):
@@ -122,7 +123,7 @@ class World:
                 if sheet.order == "100000888":
                     raise StopBatch(f"The ERP refused {chosen.password}")
                 world.saved.append(sheet.order)
-                return SimpleNamespace(state="entered", reason="", erp_no=f"PK-{len(world.saved)}", questions=())
+                return SimpleNamespace(state="entered", reason="", erp_no=f"PK-{len(world.saved)}", questions=(), supplier=world.supplier)
         return Session()
 
     def parts(self):

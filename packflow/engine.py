@@ -642,12 +642,13 @@ class Engine:
                     raise Cancelled
                 self.changed.notify_all()
 
-        good, state, text, erp_no, asks = True, "", "", "", ()
+        good, state, text, erp_no, asks, supplier = True, "", "", "", (), ""
         try:
             outcome = session.enter(to_sheet(record), saving, record["confirmed"], self.store.entries(record["order_no"]))
             if outcome.state not in RESULTS:
                 raise ValueError("unknown outcome")
             state, text, erp_no, asks = outcome.state, outcome.reason, outcome.erp_no, outcome.questions
+            supplier = getattr(outcome, "supplier", "")
             if state == "no_order":
                 text = not_found(to_sheet(record), self.known.orders)
         except Cancelled:
@@ -668,7 +669,7 @@ class Engine:
             problems = [reason(chosen.scrub(text))] if text and state in ("skipped", "unsure", "already", "no_order") else []
             if asks and state == "skipped" and not self.cancelled:
                 problems = [{"code": "quantity" if t.startswith("Size ") else "same_colour" if checks.SAME_COLOUR.fullmatch(t) else "colour", "text": t, "row": None} for t in asks]
-            self.store.move(sheet, ["entering", "saving"], state or "waiting", problems=problems, erp_no=erp_no or "")
+            self.store.move(sheet, ["entering", "saving"], state or "waiting", problems=problems, erp_no=erp_no or "", supplier=supplier)
             if state == "entered":
                 self._drop_repeats(self.store.sheet(sheet))
             self.typing = None

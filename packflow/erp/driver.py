@@ -64,6 +64,7 @@ class Outcome:
     reason: str = ""
     erp_no: str = ""
     questions: tuple[str, ...] = ()  # unusual, but a person may confirm exactly these
+    supplier: str = ""               # whose list it is in the ERP: another supplier's login does not show it
 
 
 class StopBatch(Exception):
@@ -648,7 +649,7 @@ class Session:
         except (SkipSheet, StopBatch, BrowserError):
             return Outcome("unsure", "SAVE was pressed, but the ERP list could not be read afterwards. Look in the ERP")
         if match := [r for r in rows if _number(r["quantity"]) == pieces]:
-            return Outcome("entered", "", match[-1]["jobpackno"])
+            return Outcome("entered", "", match[-1]["jobpackno"], supplier=match[-1].get("supplier", ""))
         if rows:
             return Outcome("unsure", f"The ERP shows {_number(rows[-1]['quantity']):.0f} pieces for this order, the sheet has {pieces}. Look in the ERP", rows[-1]["jobpackno"])
         if status and status != "SUCCESS":

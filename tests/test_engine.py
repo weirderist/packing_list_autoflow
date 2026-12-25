@@ -391,8 +391,8 @@ def test_a_login_in_use_is_tried_again_by_itself(run, monkeypatch):
     r = run()
     r.world.login_fails, r.world.login_busy = "Someone else is using this login", True
     r.go(A)
-    until(lambda: r.world.tries >= 2, 15)           # nobody has pressed anything
-    assert r.states() == ["ready"] and r.engine.stopped_by == "Someone else is using this login"
+    # Nobody has pressed anything. The message comes a moment after the try, so both are waited for.
+    until(lambda: r.world.tries >= 2 and r.engine.stopped_by == "Someone else is using this login" and r.states() == ["ready"], 15)
     r.world.login_fails = ""
     r.wait()
     assert r.world.saved == [A] and r.engine.stopped_by == "" and not r.engine.again_at

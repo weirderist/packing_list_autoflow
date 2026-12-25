@@ -147,13 +147,13 @@ class App:
         out = io.StringIO()
         write = csv.writer(out)
         write.writerow(["Batch", "Sheet", "Photo", "Result", "Order", "Style", "Article", "Colour", "Ship", "Cartons", "Pieces", "Gross kg", "Net kg",
-                        "ERP number", "Reason", "Time"])
+                        "ERP number", "Supplier in the ERP", "Reason", "Time"])
         for s in self.store.sheets(number):
             v = s["sheet"] or {}
             rows = v.get("rows", [])
             cells = [number, s["pos"], s["name"], STATE_NAMES[s["state"]], s["order_no"], *(v.get(k, "") for k in ("style", "article", "colour", "ship"))]
             cells += [sum(r["cartons"] for r in rows), sum(r["total"] for r in rows), *(checks.kg(sum(r["cartons"] * r[k] for r in rows)) for k in ("gross", "net"))] if rows else [""] * 4
-            cells += [s["erp_no"], "; ".join(p["text"] for p in s["problems"]), s["updated"]]
+            cells += [s["erp_no"], s["supplier"], "; ".join(p["text"] for p in s["problems"]), s["updated"]]
             write.writerow([_plain(c) for c in cells])
         return out.getvalue().encode("utf-8-sig")
 
@@ -213,7 +213,7 @@ def _short(record: dict) -> dict:
     values, pieces = record["sheet"] or {}, None
     if values and (total := sum(r["total"] for r in values["rows"])) in sure_pieces(to_sheet(record)):       # a number that is not clear must not look like one
         pieces = total
-    return {**({k: record[k] for k in ("id", "batch", "pos", "name", "state", "erp_no")}), "order": record["order_no"], "style": values.get("style", ""), "pieces": pieces or None,
+    return {**({k: record[k] for k in ("id", "batch", "pos", "name", "state", "erp_no", "supplier")}), "order": record["order_no"], "style": values.get("style", ""), "pieces": pieces or None,
         "reason": record["problems"][0]["text"] if record["problems"] else "", "more": max(len(record["problems"]) - 1, 0), "cleared": bool(record["cleared"]),
         "only_ship": [p["code"] for p in record["problems"]] == ["ship"] and record["state"] == "skipped"}
 

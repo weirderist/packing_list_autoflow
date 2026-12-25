@@ -98,6 +98,7 @@ def test_what_is_done_can_be_cleared_and_everything_else_stays(store):
 def test_a_database_of_an_older_version_learns_to_clear(tmp_path):
     old = Store(tmp_path / "old.db")
     old._run("alter table sheets drop column cleared")
+    old._run("alter table sheets drop column supplier")
     old.close()
     store = Store(tmp_path / "old.db")
     add(store, store.new_batch(), "entered")

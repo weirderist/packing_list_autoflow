@@ -43,7 +43,7 @@ def test_a_sheet_is_entered_exactly(erp, settings, login, mode):
     erp.mode = mode
     calls = []
     got = run(replace(settings, login=login), sheet(), saving=lambda: calls.append(erp.save_requests))
-    assert (got.state, got.erp_no) == ("entered", "DEMO-IPL-00001"), got
+    assert (got.state, got.erp_no, got.supplier) == ("entered", "DEMO-IPL-00001", "DEMO GARMENTS"), got
     assert calls == [0] and erp.save_requests == 1
     saved = erp.saved[0]
     assert saved["ship"] == 1 and saved["quantity"] == 426

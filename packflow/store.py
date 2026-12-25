@@ -28,7 +28,8 @@ create table if not exists sheets (
     path text not null, hash text not null default '', state text not null default 'waiting', order_no text not null default '',
     sheet text not null default '', page text not null default '', boxes text not null default '[]',
     problems text not null default '[]', erp_no text not null default '', updated text not null,
-    confirmed text not null default '[]', by_hand text not null default '', packed text not null default '', cleared text not null default '');
+    confirmed text not null default '[]', by_hand text not null default '', packed text not null default '', cleared text not null default '',
+    supplier text not null default '');
 create index if not exists sheets_batch on sheets(batch, state);
 create index if not exists sheets_state on sheets(state);
 create index if not exists sheets_hash on sheets(hash);
@@ -53,7 +54,7 @@ class Store:
         self._db.execute("pragma journal_mode = wal")
         self._db.execute("pragma synchronous = full")     # a power cut must not lose "saving"
         self._db.executescript(TABLES)
-        for table, name, start in (("sheets", "confirmed", "[]"), ("sheets", "by_hand", ""), ("sheets", "packed", ""), ("sheets", "cleared", ""), ("batches", "source", ""), ("batches", "grp", "")):
+        for table, name, start in (("sheets", "confirmed", "[]"), ("sheets", "by_hand", ""), ("sheets", "packed", ""), ("sheets", "cleared", ""), ("sheets", "supplier", ""), ("batches", "source", ""), ("batches", "grp", "")):
             if name not in {r["name"] for r in self._db.execute(f"pragma table_info({table})")}:       # a database from an older version
                 self._db.execute(f"alter table {table} add column {name} text not null default '{start}'")
 

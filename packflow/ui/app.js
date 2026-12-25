@@ -329,10 +329,13 @@ function alreadyTable(s) {
   return [el("h3", {}, "Already entered before. Nothing to do."), doneTable(s.already), more > 0 && el("p", { class: "quiet" }, button(`Show ${more} more`, () => go("list", "already"), "small"))].filter(Boolean);
 }
 
+// The ERP number, and whose list it is: signed in as another supplier nobody finds it.
+const inErp = s => s.erp_no + (s.erp_no && s.supplier ? `, under ${s.supplier}` : "");
+
 function doneTable(sheets) {
   const why = sheets.some(s => s.reason);
   return table(["#Batch", "#Sheet", "Order", "Style", "#Pieces", why ? "Why" : "ERP number", ""], sheets.map(s => el("tr", {}, el("td", { class: "number" }, s.batch), el("td", { class: "number" }, s.pos),
-    el("td", { class: "order" }, s.order || s.name), el("td", {}, s.style), el("td", { class: "number" }, s.pieces ?? ""), el("td", {}, why ? s.reason : s.erp_no),
+    el("td", { class: "order" }, s.order || s.name), el("td", {}, s.style), el("td", { class: "number" }, s.pieces ?? ""), el("td", {}, why ? s.reason : inErp(s)),
     el("td", { class: "act" }, button("Open", openSheet(s), "small", { "aria-label": `Open sheet ${s.pos} of batch ${s.batch}` })))));
 }
 
@@ -341,7 +344,7 @@ function restTable(b, shown = OPEN) {
   return rest.length > 0 && el("div", { style: "margin-top: 14px" }, table(["#Sheet", "State", "Order", "Style", "#Pieces", "ERP number", ""], rest.map(s =>
     el("tr", { class: ["reading", "entering", "saving"].includes(s.state) ? "now" : "" },
       el("td", { class: "number" }, s.pos), el("td", { class: "state is-" + s.state }, NAMES[s.state]), el("td", { class: "order" }, s.order || s.name), el("td", {}, s.style),
-      el("td", { class: "number" }, s.pieces ?? ""), el("td", {}, s.erp_no),
+      el("td", { class: "number" }, s.pieces ?? ""), el("td", {}, inErp(s)),
       el("td", { class: "act" }, ["waiting", "looking", "ready"].includes(s.state)
         ? button("Skip", () => act("skip?id=" + s.id), "small", { "aria-label": `Skip sheet ${s.pos}` })
         : button("Open", openSheet(s), "small", { "aria-label": `Open sheet ${s.pos} of batch ${s.batch}` }))))));
@@ -380,7 +383,7 @@ function sheetScreen(s) {
   actions.push(button("Back", leave));
 
   const title = el("div", { class: "title" }, el("div", {}, el("h2", {}, `Sheet ${s.pos}: ${NAMES[s.state].toLowerCase().replace("erp", "ERP")}`),
-    el("p", {}, `Batch ${s.batch}, ${s.name}` + (s.erp_no ? `, ERP number ${s.erp_no}` : "") + (s.by_hand ? ", corrected by hand" : ""))), el("div", { class: "buttons" }, actions));
+    el("p", {}, `Batch ${s.batch}, ${s.name}` + (s.erp_no ? `, ERP number ${inErp(s)}` : "") + (s.by_hand ? ", corrected by hand" : ""))), el("div", { class: "buttons" }, actions));
   if (s.form && !before) return correctScreen(s, title, back);
   const wrong = new Set(s.problems.map(p => p.row).filter(r => r !== null));
   const photo = photoOf(s);

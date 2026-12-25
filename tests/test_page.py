@@ -151,6 +151,17 @@ def test_after_practice_the_page_says_that_nothing_was_saved_and_one_button_chan
     assert page.world.saved == [A, B] and not settings.load().practice
 
 
+def test_the_page_says_under_which_supplier_the_erp_has_the_list(page):
+    """25 Dec: a sheet was saved, but the users were signed in as another supplier and could not find it."""
+    page.world.supplier = "DEMO GARMENTS"
+    login(page, practice=False)
+    page.set_input_files("#files", [photo(page, "a.jpg", A)])
+    page.get_by_role("button", name="Start", exact=True).click()
+    expect(page.get_by_role("cell", name="PK-1, under DEMO GARMENTS")).to_be_visible()
+    page.get_by_role("button", name="Open sheet 1 of batch 1").click()
+    expect(page.get_by_text("ERP number PK-1, under DEMO GARMENTS")).to_be_visible()
+
+
 def test_phone_code_and_phone_photos(page):
     relay = FakeRelay()
     login(page)
