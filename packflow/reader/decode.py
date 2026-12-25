@@ -44,6 +44,7 @@ WIDTH = 120                     # texts kept at each step
 MOST = 20000                    # grams: no carton of clothes weighs more. The ERP takes 12 kg at most, and the heaviest real one is 11.9
 STRAY = 2.5                     # the price of leaving out one sign at the start of a line; the numbers of the other cartons prove the rest
 NO_SIZE = 4.0                   # the price of a size that no maker uses. It is never clear, however black it is written
+FITS = {bare: tuple(k for k, pair in enumerate(PAIRS) if bare in pair) for bare in WEIGHS}      # weight of an empty carton -> the pairs of boxes it belongs to
 EDGES = 6000                    # a line that can go on in more ways than this is not a reading but a guess
 DITTO = "DITTO"
 SAME = {"=": "-", "X": "x", "O": "0", "I": "1"}         # signs that parse.py treats alike: their probabilities belong together
@@ -190,16 +191,17 @@ class Choice:
         """What stays the same on the whole page: which weight comes first, whether the size comes first, the pair of boxes, and whether single cartons
         and ranges have their totals."""
         habit = (self.bare, None) if self.values[3] == 1 else (None, self.bare)
-        return self.gross_first, self.size_first, next(pair for pair in PAIRS if self.values[6] - self.values[7] in pair), *habit
+        return self.gross_first, self.size_first, FITS[self.values[6] - self.values[7]], *habit
 
 
 def _together(page: tuple | None, line: tuple) -> tuple | None:
     """The kind of a page with one more line, or None when the line does not go with it."""
     if page is None:
         return line
-    if page[:3] != line[:3] or any(a is not None and b is not None and a != b for a, b in zip(page[3:], line[3:])):
+    pairs = page[2] if page[2] == line[2] else tuple(p for p in page[2] if p in line[2])     # an empty carton of 900 g goes with 1200 and with 1100
+    if page[:2] != line[:2] or not pairs or any(a is not None and b is not None and a != b for a, b in zip(page[3:], line[3:])):
         return None
-    return *page[:3], *(b if a is None else a for a, b in zip(page[3:], line[3:]))
+    return *page[:2], pairs, *(b if a is None else a for a, b in zip(page[3:], line[3:]))
 
 
 # The four parts of a line: carton numbers | size and count | x | pieces and total | weights. parse.py reads each; the rest is filled in for it.

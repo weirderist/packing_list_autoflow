@@ -1,5 +1,6 @@
 """A person puts right what the reader could not read or the writer got wrong. The page sends the whole table as text; the rules are the same as
-for a sheet that was read. A person can answer only for what can be seen by looking into the carton, never for a sum or a carton number."""
+for a sheet that was read. A person can answer for what can be seen by looking into the carton. For a sum, a carton number or a box that breaks a rule there is
+only "Enter anyway": after comparing the whole sheet, with every broken rule in front of them (owner, 25 Dec 2026)."""
 from __future__ import annotations
 
 import re
@@ -46,8 +47,11 @@ def judge(record: dict, form: dict) -> tuple[Sheet | None, dict]:
         # Nobody was asked about these. They stay unclear for the ERP part, which asks when the order has several colours.
         asked = {str(d) for d in form.get("unclear") or []} if form.get("seen") else set()
         sheet.doubts = [d for d in old.doubts if d in ERP_KNOWS and d not in asked and getattr(sheet, ERP_KNOWS[d]) == _text(vars(old), ERP_KNOWS[d])]
+    same = _same_colour(record, sheet)
+    if same and same[0].text in said:                                                       # yes: from here on it is the ERP's spelling
+        sheet.colour, sheet.doubts = checks.SAME_COLOUR.fullmatch(same[0].text)[2], [d for d in sheet.doubts if d != "colour"]
     if not problems:
-        problems = checks.check(sheet)
+        problems = same + checks.check(sheet)
         if not sheet.ship:
             problems.insert(0, Problem("ship", "The sheet does not say Sea or Air. Choose one"))
         problems += checks.too_heavy(sheet) + _against_paper(record, form, sheet) + _asked_by_erp(record, sheet)
@@ -56,14 +60,30 @@ def judge(record: dict, form: dict) -> tuple[Sheet | None, dict]:
     for i, row in enumerate(form["rows"]):
         if row.get("unclear") and not row.get("seen"):
             problems.append(Problem("look" if row.get("doubts") else "compare", f"{_name(row, i)}: compare this line with the paper, then tick it", i))
-    left = checks.unanswered(problems, said)
-    shown = [{"code": p.code, "text": p.text, "row": p.row, "confirm": p.code in checks.CONFIRM, "confirmed": p not in left} for p in problems]
+    left = checks.unanswered(problems, said, sheet)
+    if not left and (never := checks.impossible(sheet)):
+        problems, left = problems + never, never
+    answer = {id(p): checks.answer_to(p, sheet) for p in problems}
+    shown = [{"code": p.code, "text": p.text, "row": p.row, "confirm": p.code in checks.CONFIRM, "confirmed": p not in left, "answer": answer[id(p)]} for p in problems]
     rows = sheet.rows
     sums = {"cartons": sum(r.cartons for r in rows), "pieces": sum(r.total for r in rows),
             "net": checks.kg(sum(r.net * r.cartons for r in rows)), "gross": checks.kg(sum(r.gross * r.cartons for r in rows))}
     lines = [f"{r.cartons} x {r.pieces} = {r.total}" if r.cartons > 0 and r.pieces else "" for r in rows]
     return None if left else sheet, {"ok": not left, "problems": shown, "sums": sums, "lines": lines,
-                                     "confirmed": [p.text for p in problems if p.code in checks.CONFIRM and p.text in said]}
+                                     "confirmed": [t for t in answer.values() if t and t in said], "anyway": _anyway(sheet, left),
+                                     "colour": sheet.colour if same and same[0].text in said else ""}
+
+
+def _anyway(sheet: Sheet, left: list[Problem]) -> dict:
+    """For "Enter anyway": what a person must settle first, what they overrule, and the answers that say so. A question about the ERP (is that entry another
+    colour?) and the unclear top of the page keep ticks of their own: "I compared every line" does not answer them."""
+    own = lambda p: p.code in ("colour", "same_colour") or p.code == "look" and p.row is None
+    over = [p for p in left if checks.answer_to(p, sheet) and not own(p)]
+    first = [p.text for p in left if p not in over and (own(p) or p.code not in ("look", "compare"))]
+    if not any(p.code == "typed" for p in left):
+        first += [p.text for p in checks.impossible(sheet) if p.text not in first]
+    boxes = [f"Boxes in the ERP: {checks.boxes_as_text(sheet)}"] if over else []
+    return {"first": first, "over": [p.text for p in over] + boxes, "answers": [checks.answer_to(p, sheet) for p in over]}
 
 
 def _against_paper(record: dict, form: dict, sheet: Sheet) -> list[Problem]:
@@ -88,6 +108,14 @@ def boxes(record: dict, form: dict) -> list:
     """Where the corrected lines are in the photo. A line that the person added has no place."""
     known = [_line(row, len(record["boxes"])) for row in form["rows"]]
     return [None if line is None else record["boxes"][line] for line in known]
+
+
+def _same_colour(record: dict, sheet: Sheet) -> list[Problem]:
+    """The ERP part found a colour that is spelled nearly like the one on the sheet. The question stays, also after the yes, until another colour is typed."""
+    for text in dict.fromkeys([*record["confirmed"], *(p["text"] for p in record["problems"])]):
+        if (m := checks.SAME_COLOUR.fullmatch(text)) and (m[1], m[3]) == (sheet.colour, sheet.order):
+            return [Problem("same_colour", text)]
+    return []
 
 
 def _asked_by_erp(record: dict, sheet: Sheet) -> list[Problem]:

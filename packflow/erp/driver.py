@@ -10,7 +10,7 @@ import re
 import time
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -18,11 +18,11 @@ from urllib.parse import urlsplit
 from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import sync_playwright
 
-from ..checks import cartons_of, check, too_heavy, unanswered
+from ..checks import cartons_of, check, impossible, same_colour, too_heavy, unanswered
 from ..known import Entry, Known, compare, not_found
 from ..older import no_old_windows_bar, own_browser, together
 from ..sheet import Sheet, colour_key
-from .plan import NOT_ORDERED, TYPED, colour_questions, lines_for, orders_of, our_colour, quantity_problems, same_style, size_key, totals_for, wrong_in_request
+from .plan import NOT_ORDERED, TYPED, colour_questions, lines_for, nearest_colour, orders_of, our_colour, quantity_problems, same_style, size_key, totals_for, wrong_in_request
 
 TOOLS = (Path(__file__).with_name("page_tools.js")).read_text(encoding="utf-8")
 LIST_PATH = "/JobPackingListMain/JobPackingListMainIndex"
@@ -396,7 +396,7 @@ class Session:
         """`confirmed`: the exact texts of unusual things that a person has looked at and found right.
         `known`: entries of this order that this program made, and their colours."""
         self._confirmed = set(confirmed)
-        problems = [p.text for p in unanswered(check(sheet), confirmed) or too_heavy(sheet)]
+        problems = [p.text for p in unanswered(check(sheet), confirmed, sheet) or too_heavy(sheet) or impossible(sheet)]
         if problems:
             return Outcome("skipped", problems[0])
         self.messages.clear()
@@ -521,12 +521,15 @@ class Session:
             if self._before:
                 raise _already(sheet, self._before)
         else:
-            if "colour" in sheet.doubts:
-                raise SkipSheet(f"This order has the colours {', '.join(colours)} in the ERP. The colour on the sheet could not be read clearly. Write it as the ERP has it")
             mine, wrong = our_colour(sheet, colours)
-            if wrong:
+            if wrong and (near := nearest_colour(sheet, colours)):              # always a question, also when it was answered: the answer changes the sheet itself
+                asks, mine = [same_colour(sheet, near)], near
+                sheet = replace(sheet, colour=near)                             # what else there is to ask when the answer is yes
+            elif "colour" in sheet.doubts:
+                raise SkipSheet(f"This order has the colours {', '.join(colours)} in the ERP. The colour on the sheet could not be read clearly. Write it as the ERP has it")
+            elif wrong:
                 raise SkipSheet(wrong)
-            asks = [q for q in colour_questions(sheet, colours, self._unknown) if q not in self._confirmed]
+            asks += [q for q in colour_questions(sheet, colours, self._unknown) if q not in self._confirmed]
             grid = [r for r in grid if r["color"] == mine]
         ordered: dict[tuple[int, ...], int] = {}
         for r in grid:

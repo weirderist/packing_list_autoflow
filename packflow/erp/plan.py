@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from difflib import SequenceMatcher
 
-from ..checks import boxes_of
+from ..checks import box_for
 from ..sheet import Row, Sheet, colour_key, same_style
 
 def size_key(text: str) -> tuple[int, ...]:
@@ -50,6 +50,12 @@ def our_colour(sheet: Sheet, colours: list[str]) -> tuple[str, str]:
     return "", f"This order has the colours {', '.join(colours)} in the ERP. {says}. Write the colour as the ERP has it"
 
 
+def nearest_colour(sheet: Sheet, colours: list[str]) -> str:
+    """The one colour of the order that is spelled nearly like the one on the sheet, to ask a person about; "" when none is close or two are."""
+    near = sorted(((SequenceMatcher(None, colour_key(c), colour_key(sheet.colour), autojunk=False).ratio(), c) for c in colours), reverse=True) if sheet.colour else []
+    return near[0][1] if near and near[0][0] >= 0.7 and (len(near) == 1 or near[1][0] <= near[0][0] - 0.1) else ""
+
+
 def colour_questions(sheet: Sheet, colours: list[str], entries: list[str]) -> list[str]:
     """What only a person can answer when an order has several colours. `entries`: packing lists in the ERP whose colour we do not know."""
     mine = colour_key(sheet.colour)
@@ -70,8 +76,7 @@ TYPED = ("noctn", "ctnfrom", "ctnto", "pcs/ctn", "nwkgs/ctn", "gwkgs/ctn", "leng
 
 
 def lines_for(sheet: Sheet) -> list[Line]:
-    boxes = boxes_of(sheet)
-    return [_line(row, *boxes[row.gross - row.net]) for row in sheet.rows]
+    return [_line(row, *box_for(sheet, row)) for row in sheet.rows]
 
 
 def _line(row: Row, length: int, width: int, height: int) -> Line:
@@ -90,11 +95,11 @@ def wrong_in_request(sheet: Sheet, job: str, ids: dict[tuple[int, ...], list[str
     `ids`: the ERP's own numbers of our colour and of each size."""
     if sent["JobPackID"] != 0 or sent["Job_ord_No"].strip() != job or not sent["Mode_Of_ShipmentID"]:
         return "the order or the ship mode is not the right one"
-    want = [line.cells for line in lines_for(sheet)]
+    rows, want = zip(*sorted(((row, line.cells) for row, line in zip(sheet.rows, lines_for(sheet))), key=lambda pair: pair[0].first))
     have = sorted(sent["JobPackDet"], key=lambda d: d["CtnFrom"])
     if len(have) != len(want):
         return f"{len(have)} carton lines instead of {len(want)}"
-    for row, w, h in zip(sheet.rows, want, have):
+    for row, w, h in zip(rows, want, have):
         if [str(h["ComboID"]), str(h["SizeID"])] != ids[size_key(row.size)]:
             return f"carton {w['ctnfrom']}: the colour or the size is not the right one"
         for theirs, ours in SENT.items():

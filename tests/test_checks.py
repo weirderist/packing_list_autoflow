@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 from dataclasses import replace
 
-from packflow.checks import box_sizes, boxes_of, check, unanswered
-from packflow.sheet import Row, Sheet
+from packflow.checks import answer_to, box_for, box_sizes, boxes_as_text, boxes_of, check, impossible, unanswered
+from packflow.sheet import Problem, Row, Sheet
 
 
 def good() -> Sheet:
@@ -147,3 +147,52 @@ def test_the_cartons_of_each_box_on_the_paper_prove_the_weights():
     assert "box_count" not in codes(sheet)
     sheet.by_box = {}
     assert "box_count" not in codes(sheet)
+
+
+def third(box: str = "60x30x40, 60x30x20") -> Sheet:
+    """A maker whose boxes weigh 1.100 and 0.900 kg."""
+    rows = [Row(1, 3, "44/46", 3, 20, 60, 6100, 5000), Row(4, 4, "44/46", 1, 8, 8, 2900, 2000), Row(5, 5, "48/50", 1, 30, 30, 9100, 8000)]
+    return Sheet("T10-ABC-DEMO-100", "123456789", "100200", "BLUE", "SEA", 98, rows, box=box)
+
+
+def test_the_third_pair_of_boxes():
+    assert check(third()) == [] and boxes_as_text(third()) == "60x30x40 for cartons 1 to 3, 5; 60x30x20 for carton 4"
+    assert [p.code for p in check(third(""))] == ["box"]                                # the page must say the size
+    assert [p.code for p in check(third("50x40x40, 50x40x20"))] == ["new_box"] * 2      # another size than the owner has seen is a question
+    mixed = third(); mixed.rows[2].gross = 9200                                         # 1.200 beside 1.100
+    assert [p.row for p in check(mixed) if p.code == "weights"] in ([0], [2])           # one page uses one pair
+
+
+def test_what_a_person_may_overrule_and_for_how_long():
+    sheet = third(); sheet.rows[2].gross = 9400                                         # 1.400: no box weighs that
+    found = check(sheet); weight = next(p for p in found if p.code == "weights")
+    answer = answer_to(weight, sheet)
+    assert unanswered(found, [answer], sheet) == [p for p in found if p is not weight] and unanswered([weight], [answer]) == [weight]
+    assert box_for(sheet, sheet.rows[2]) == (60, 30, 40) and "60x30x40 for cartons 1 to 3, 5" in answer
+    sheet.box = "60x40x40, 60x40x20"                                                    # another box: asked again, though the weights are the same
+    assert unanswered([weight], [answer], sheet) == [weight]
+    sheet = third(); sheet.rows[2].gross = 9500
+    assert unanswered(check(sheet), [answer], sheet) != []                              # another number too
+    for code in ("order", "empty", "unclear", "box", "heavy", "typed", "twice", "product", "carton_count", "size", "look", "compare"):
+        assert answer_to(Problem(code, "x"), sheet) == "", code
+
+
+def test_boxes_of_a_kind_that_the_program_does_not_know():
+    odd = good(); odd.box = "70x40x40, 70x40x20"
+    odd.rows = [Row(1, 1, "36", 1, 20, 20, 6500, 5000), Row(2, 2, "38", 1, 20, 20, 6500, 5000), Row(3, 3, "40", 1, 8, 8, 2300, 2000), Row(4, 4, "42", 1, 20, 20, 6500, 5000)]
+    assert boxes_as_text(odd) == "70x40x40 for cartons 1 to 2, 4; 70x40x20 for carton 3" and impossible(odd) == []      # 1.500 and 0.300: the page's own two weights
+    odd.box = ""
+    assert [p.code for p in impossible(odd)] == ["box"] * 4                             # nobody can enter a carton without its size
+    odd.box = "70x40x40"
+    assert boxes_as_text(odd) == "70x40x40 for cartons 1 to 4"
+    odd.box = "70x40x40, 70x40x20"
+    for r in odd.rows:
+        r.gross = r.net + 1500
+    assert [p.code for p in impossible(odd)] == ["box"] * 4                             # one weight and two sizes: which one?
+
+
+def test_what_nobody_can_enter():
+    sheet = good(); sheet.rows[1].gross = 1900
+    assert [(p.code, p.row) for p in impossible(sheet)] == [("box", 1)] and "gross must be more than net" in impossible(sheet)[0].text
+    sheet = good(); sheet.rows[1].first = sheet.rows[1].last = 3
+    assert [(p.code, p.row) for p in impossible(sheet)] == [("twice", 1)] and impossible(good()) == []

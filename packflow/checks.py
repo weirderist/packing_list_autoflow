@@ -11,7 +11,8 @@ from .sheet import BLANK, PRINTED, Problem, Row, Sheet
 # Gross minus net tells which box was used (seen in the ERP recording and on the sample sheets).
 BOXES = {1000: (40, 30, 40), 700: (40, 30, 20)}
 # Full carton and small carton. One kind of garment uses one pair, so a sheet never mixes them. The sizes of the second pair are only known from the sheet.
-PAIRS = ((1000, 700), (1200, 900))
+PAIRS = ((1000, 700), (1200, 900), (1100, 900))
+SEEN = {(1100, (60, 30, 40)), (900, (60, 30, 20))}      # other boxes that the owner has seen on real sheets: they are no question any more
 # Unclear letters here do not stop a sheet: the ERP step compares the style with the order's own style, asks for the colour when
 # the order has more than one, and the article number is typed nowhere.
 ERP_DECIDES = ("style", "colour", "article number")
@@ -19,7 +20,20 @@ WHOLE = {BLANK: "The paper has no ruled lines. Compare every line with the photo
 HEAVIEST = 12000       # grams per carton; the ERP refuses more and sets the weight to 0
 # Unusual, but it can be true: a person who has looked into the carton may say so. "paper": the paper contradicts itself on this line.
 # "colour": what only a look into the ERP can tell.
-CONFIRM = ("piece_weight", "quantity", "paper", "colour", "new_box", "box_count")
+CONFIRM = ("piece_weight", "quantity", "paper", "colour", "same_colour", "new_box", "box_count")
+# Against a rule of this program, but the ERP can take it. A person may enter it anyway after comparing the whole sheet ("Enter anyway"). Everything else is
+# something without which nothing can be typed: the order number, sea or air, a box size, a number that is none, a carton that is too heavy for the ERP.
+ANYWAY = ("weights", "carton_order", "size_order", "total")
+FORCED = "Entered anyway: "      # stands before the text of a problem that a person has overruled
+BOXED = " | Boxes: "              # and behind a weight, with the box of every line
+
+
+SAME_COLOUR = re.compile(r"The sheet says (.+)\. The ERP has (.+) for order (\d+)\. Is this the same colour\?")
+
+
+def same_colour(sheet: Sheet, name: str) -> str:
+    """LAVENDER on the paper, LAVANDER in the ERP. With a person's yes the ERP's spelling counts; the program never chooses by itself."""
+    return f"The sheet says {sheet.colour}. The ERP has {name} for order {sheet.order}. Is this the same colour?"
 
 
 def kg(grams: int) -> str:
@@ -64,13 +78,45 @@ def boxes_of(sheet: Sheet) -> dict[int, tuple[int, int, int]]:
     return {weight: written[0] for weight in used} if len(written) == len(used) == 1 else {}
 
 
+def box_for(sheet: Sheet, row: Row) -> tuple[int, int, int] | None:
+    """The box that goes into the ERP with this line; None when it is not known. A weight that fits no known box gets here only when a person enters the sheet
+    anyway: then the nearer of the page's two weights says which of its two boxes it is, and the person has seen which one."""
+    boxes, bare = boxes_of(sheet), row.gross - row.net
+    if bare in boxes:
+        return boxes[bare]
+    if bare <= 0:
+        return None
+    pair = _pair(sheet.rows)
+    if 2 * sum(r.gross - r.net in pair for r in sheet.rows) >= len(sheet.rows):             # a slip in one line
+        return boxes[min(boxes, key=lambda weight: (abs(weight - bare), -weight))] if boxes else None
+    written = sorted(box_sizes(sheet.box) or [], key=lambda box: box[0] * box[1] * box[2], reverse=True)
+    often = [weight for weight, _ in Counter(r.gross - r.net for r in sheet.rows).most_common(2)]
+    if len(written) < 2 or len(often) < 2:                                                  # a kind of box that this program does not know: the page must say its size
+        return written[0] if len(written) == 1 else None
+    return written[abs(bare - min(often)) < abs(bare - max(often))]
+
+
+def boxes_as_text(sheet: Sheet) -> str:
+    """"60x30x40 for cartons 1 to 10, 12 to 35; 60x30x20 for carton 11": what goes into the ERP."""
+    of: dict[str, list[list[int]]] = {}
+    for r in sheet.rows:
+        box = box_for(sheet, r)
+        runs = of.setdefault(box_text([box]) if box else "not known", [])
+        if runs and runs[-1][1] + 1 == r.first:
+            runs[-1][1] = r.last
+        else:
+            runs.append([r.first, r.last])
+    said = lambda runs: ", ".join(str(a) if a == b else f"{a} to {b}" for a, b in runs)
+    return "; ".join(f"{box} for {'carton' if said(runs).isdigit() else 'cartons'} {said(runs)}" for box, runs in of.items())
+
+
 def _by_box(sheet: Sheet) -> list[Problem]:
     """"40x30x40 = 15, 40x30x20 = 5" on the page proves the weights: 6.400 read as 6.100 makes a small carton of a full one."""
-    boxes, have = boxes_of(sheet), Counter()
+    have: Counter = Counter()
     for r in sheet.rows:
-        if r.gross - r.net not in boxes:
+        if not (box := box_for(sheet, r)):
             return []                                                   # that has a message of its own
-        have[box_text([boxes[r.gross - r.net]])] += r.cartons
+        have[box_text([box])] += r.cartons
     if all(have[size] == n for size, n in sheet.by_box.items()):
         return []
     said = " and ".join(f"{n} {'carton' if n == 1 else 'cartons'} of {size}" for size, n in sheet.by_box.items())
@@ -87,13 +133,23 @@ def _boxes(sheet: Sheet) -> list[Problem]:
         return [Problem("box", f"The size of the box is missing. It weighs {weigh} kg. Write length x width x height, for example 40x30x40")]
     return [Problem("new_box", f"The {'full' if weight == pair[0] else 'small'} carton is {box_text([boxes[weight]])}. "
                                + (f"Usually it is {box_text([BOXES[weight]])}" if weight in BOXES else "This size is not known yet"))
-            for weight in used if boxes[weight] != BOXES.get(weight)]
+            for weight in used if boxes[weight] != BOXES.get(weight) and (weight, boxes[weight]) not in SEEN]
 
 
-def unanswered(problems: list[Problem], confirmed: Iterable[str]) -> list[Problem]:
-    """Without those that a person has confirmed. The exact text counts, so with any other number the question comes back."""
-    said = set(confirmed)
-    return [p for p in problems if p.code not in CONFIRM or p.text not in said]
+def answer_to(p: Problem, sheet: Sheet | None = None) -> str:
+    """What stands in the list of answers when a person has settled this problem; "" when nobody can. Who overrules a weight has seen the box of every line,
+    so with any other box the question comes back."""
+    if p.code in CONFIRM:
+        return p.text
+    if p.code not in ANYWAY or p.code == "weights" and sheet is None:
+        return ""
+    return FORCED + p.text + (BOXED + boxes_as_text(sheet) if p.code == "weights" else "")
+
+
+def unanswered(problems: list[Problem], confirmed: Iterable[str], sheet: Sheet | None = None) -> list[Problem]:
+    """Without those that a person has confirmed or overruled. The exact text counts, so with any other number the question comes back."""
+    said = set(confirmed) - {""}
+    return [p for p in problems if answer_to(p, sheet) not in said]
 
 
 def size_numbers(size: str) -> list[int]:
@@ -162,6 +218,16 @@ def check(sheet: Sheet) -> list[Problem]:
 def too_heavy(sheet: Sheet) -> list[Problem]:
     return [Problem("heavy", f"{cartons_of(r)}: gross {kg(r.gross)}. The ERP accepts at most {kg(HEAVIEST)}", i)
             for i, r in enumerate(sheet.rows) if r.gross > HEAVIEST]
+
+
+def impossible(sheet: Sheet) -> list[Problem]:
+    """Lines that nobody can enter, not even anyway: the ERP wants the length, width and height of every carton, and a carton stands in one line only."""
+    out = [Problem("box", f"{cartons_of(r)}: gross must be more than net" if r.gross <= r.net
+                   else f"{cartons_of(r)}: the size of this box is not known. Under Box size write the boxes that are used, for example 60x30x40, 60x30x20", i)
+           for i, r in enumerate(sheet.rows) if box_for(sheet, r) is None]
+    order = sorted(range(len(sheet.rows)), key=lambda i: sheet.rows[i].first)
+    return out + [Problem("twice", f"{cartons_of(sheet.rows[b])}: these carton numbers are in another line too ({cartons_of(sheet.rows[a])})", b)
+                  for a, b in zip(order, order[1:]) if sheet.rows[b].first <= sheet.rows[a].last]
 
 
 def _piece_weights(rows: list[Row]) -> list[Problem]:

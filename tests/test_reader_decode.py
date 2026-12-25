@@ -207,6 +207,17 @@ def test_the_second_pair_of_boxes():
     assert [r.gross - r.net for r in got.sheet.rows] == [1200, 900, 1200, 1200] and not any(r.doubts for r in got.sheet.rows)
 
 
+THIRD = ["1-4-36/38-4x30-120-9.500 8.400", "5-\"-1x10-10-3.700 2.800", "6-7-40/42-2x29-58-9.700 8.600", "8-44/46-1x28-28-9.900 8.800"]
+
+
+def test_the_third_pair_of_boxes():
+    """A small carton of 0.900 kg goes with full ones of 1.200 and of 1.100 kg, but never with both on one page."""
+    got = read(THIRD, total="216")
+    assert [r.gross - r.net for r in got.sheet.rows] == [1100, 900, 1100, 1100] and not any(r.doubts for r in got.sheet.rows)
+    assert D.explain(*written([*THIRD[:3], HEAVY[3]], "216")) is None
+    assert D.explain(*written([THIRD[1].replace("5-\"", "1-36/38")], "10")) is not None
+
+
 def test_boxes_of_two_pairs_on_one_page_are_refused():
     assert D.explain(*written([*HEAVY[:3], HEAVY[3].replace("10.000", "9.800")], "216")) is None
     assert D.explain(*written(HEAVY, "216")) is not None

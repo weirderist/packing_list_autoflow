@@ -53,8 +53,12 @@ async function act(path, body = "", after = null) {
   await refresh();
 }
 
-function ask(text, yes, no = "Cancel") {
-  const box = $("ask");
+// `points`: a list below the question. `promise`: what the person has to tick before "yes" can be clicked.
+function ask(text, yes, no = "Cancel", points = [], promise = "") {
+  const box = $("ask"), agreed = box.querySelector("button");
+  box.querySelector(".more").replaceChildren(...[points.length > 0 && el("ul", { tabIndex: 0 }, points.map(t => el("li", {}, t))),
+    promise && el("label", { class: "tick" }, el("input", { type: "checkbox", onchange(e) { agreed.disabled = !e.target.checked; } }), promise)].filter(Boolean));
+  agreed.disabled = Boolean(promise);
   box.querySelector("[value=no]").textContent = no;
   box.querySelector("p").textContent = text;
   box.querySelector("button").textContent = yes;
@@ -375,6 +379,7 @@ function sheetScreen(s) {
   draw(title, el("div", { class: "sheet" }, photo.node,
       el("div", {},
         s.problems.length > 0 && el("ul", { class: "reasons" }, s.problems.map(p => el("li", {}, p.text))),
+        s.anyway.length > 0 && el("ul", { class: "reasons calm" }, el("li", {}, "A person entered this sheet anyway:"), s.anyway.map(t => el("li", { class: "told" }, t))),
         v ? el("dl", { class: "facts" }, facts.map(([name, value]) => [el("dt", {}, name), el("dd", {}, value === "" ? "-" : value)]))
           : el("p", {}, "No values were read from this photo."),
         v && table(["Cartons", "Size", "Cartons x pieces", "#Total", "#Gross kg", "#Net kg", ""], v.rows.map((r, i) =>
@@ -425,6 +430,8 @@ function nextSheet(s, from) {
 
 // Why every line has to be compared, also those that were read clearly.
 const EVERY = { form: "This is a printed form", blank: "This paper has no ruled lines", unsure: "Something on this page was not clear" };
+const YES = { colour: "Yes. I looked in the ERP.", same_colour: "Yes. It is the same colour.", new_box: "Yes. This is the size of the box." };
+const yesTo = p => p.text.includes(" is already in the ERP: ") ? "Yes. That list is another colour." : YES[p.code] || "This is right. We counted again.";
 const SHOWN = 3;                // messages above the table, so that the table itself stays in view
 function correctScreen(s, title, from) {
   const key = s.id + " " + s.changed;
@@ -440,7 +447,7 @@ function correctScreen(s, title, from) {
         const first = answer.problems.find(p => !p.confirmed);
         body.rows[first.row]?.scrollIntoView({ block: "center" });
         if (first.row === null) scrollTo(0, 0);
-        return say(`Not entered yet. ${first.text}`, true);
+        return say(`Not entered yet. ${first.text}.${answer.anyway.over.length ? " If the table is right all the same, click Enter anyway." : ""}`.replace("..", "."), true);
       }
       drafts.delete(key);
       const mode = state.mode, next = nextSheet(s, from);
@@ -449,6 +456,22 @@ function correctScreen(s, title, from) {
         + (next ? ` This is the next one to correct: sheet ${next.pos} of batch ${next.batch}.` : ""));
     });
   }, "main big");
+  // The person overrules the rules of this program: with every broken rule in front of them, and only after comparing the whole sheet. The ERP's own checks stay.
+  const anyway = button("Enter anyway", async () => {
+    clearTimeout(timer);
+    let answer;
+    try { answer = await api("check?id=" + s.id, JSON.stringify(form)); } catch (error) { return say(error.message, true); }
+    judge(answer);
+    const { first, over, answers } = answer.anyway;
+    if (first.length) return say(`This comes first. ${first[0]}`, true);
+    if (!await ask(over.length ? "These points do not fit the rules of this program. The values are typed into the ERP exactly as they stand in the table." : "The values are typed into the ERP exactly as they stand in the table.",
+      "Enter anyway", "Cancel", over, "I compared every line with the paper. The table is right.")) return;
+    form.confirmed = [...form.confirmed, ...answers];
+    form.seen = true;
+    for (const r of form.rows) r.seen = true;
+    lines();
+    send.click();
+  }, "", { hidden: true });
 
   let timer = 0, asked = 0, all = false;
   const changed = () => { clearTimeout(timer); timer = setTimeout(look, 250); };
@@ -463,6 +486,7 @@ function correctScreen(s, title, from) {
   function judge(answer, ticked = false) {
     list.style.minHeight = ticked ? list.getBoundingClientRect().height + "px" : "";     // a shorter text must not move the next line under the mouse
     form.confirmed = answer.confirmed;
+    if (answer.colour) form.colour = document.querySelector('.facts [aria-label="Colour"]').value = answer.colour;       // the ERP's spelling, after the person's yes
     const open = answer.problems.filter(p => !p.confirmed), rowsOf = found => new Set(found.map(p => p.row).filter(r => r !== null));
     const wrong = rowsOf(open.filter(p => p.code !== "compare")), calm = [...rowsOf(open.filter(p => p.code === "compare"))].filter(i => !wrong.has(i));
     const told = s.problems.filter(p => !p.code && p.text);      // what the ERP said, or what was wrong with the photo
@@ -476,9 +500,14 @@ function correctScreen(s, title, from) {
       p.confirm && el("label", { class: "tick" }, el("input", { type: "checkbox", checked: p.confirmed, onchange(e) {
         form.confirmed = e.target.checked ? [...form.confirmed, p.text] : form.confirmed.filter(t => t !== p.text);
         look();
-      } }), p.code === "colour" ? "Yes. I looked in the ERP." : p.code === "new_box" ? "Yes. This is the size of the box." : "This is right. We counted again."))));
+      } }), yesTo(p)),
+      !p.confirm && p.confirmed && el("label", { class: "tick" }, el("input", { type: "checkbox", checked: true, onchange() {
+        form.confirmed = form.confirmed.filter(t => t !== p.answer);
+        look();
+      } }), "Entered anyway"))));
     if (short) list.append(el("li", {}, button(`Show ${rest.length - SHOWN} more`, () => { all = true; judge(answer); }, "small")));
     if (!open.length) list.append(el("li", { class: "good" }, tables.get(key) ? "Everything fits. Compare the whole sheet with the photo once, then send it." : "Everything fits."));
+    anyway.hidden = !answer.anyway.over.length;
     list.classList.toggle("fits", !open.length);
     list.classList.toggle("calm", open.length > 0 && open.every(p => p.code === "compare") && !told.length);
     topNote?.classList.toggle("done", form.seen);
@@ -552,7 +581,7 @@ function correctScreen(s, title, from) {
     topNote,
     el("table", { class: "values edit" }, el("thead", {}, el("tr", {}, ["Carton", "to", "Size", "Pieces", "#Cartons x pieces", "Net kg", "Gross kg", ...(ticks ? ["Compared"] : []), ""].map(h =>
       el("th", { class: h.startsWith("#") ? "number" : h === "Compared" ? "ticked" : "", scope: "col" }, h.replace("#", ""))))), body),
-    el("div", { class: "finish" }, sums, el("div", { class: "buttons" }, more, send)))));
+    el("div", { class: "finish" }, sums, el("div", { class: "buttons" }, more, anyway, send)))));
   look();
 }
 
@@ -567,7 +596,6 @@ const ENTRY = { "order number": "order", style: "style", "article number": "arti
 const TOP_NAMES = { ...Object.fromEntries(TOP), ship: "Ship", total: "Page total" };
 const LINE = [["first", "Carton"], ["last", "to"], ["size", "Size"], ["pieces", "Pieces"], ["net", "Net kg"], ["gross", "Gross kg"]];
 const BELOW = ["page total", "number of cartons"];
-const YES = { colour: "Yes. I looked in the ERP.", new_box: "Yes. This is the size of the box." };
 
 // What to ask now, from the top of the page to its end, and how many questions are left.
 function questions(form, open, key) {
@@ -576,7 +604,7 @@ function questions(form, open, key) {
   const names = list => list.join(" and the "), entries = list => [...new Set(list.flatMap(d => ENTRY[d] || ["order", "style", "colour", "ship", "box"]))];
   if (above.length && !answered.has(key + "top")) out.push({ at: "top", text: `Top of the page. Not clear: the ${names(above)}`, fields: entries(above), red: entries(above), problems: [], yes: () => seen("top") });
   const single = open.filter(p => p.row === null && p.code !== "look");
-  const about = p => p.code === "order" ? "order" : p.code === "ship" ? "ship" : p.code === "colour" ? "colour" : ["box", "new_box"].includes(p.code) || p.text.startsWith("Box size") ? "box" : "";
+  const about = p => p.code === "order" ? "order" : p.code === "ship" ? "ship" : ["colour", "same_colour"].includes(p.code) ? "colour" : ["box", "new_box"].includes(p.code) || p.text.startsWith("Box size") ? "box" : "";
   const one = (p, at, name) => out.push({ at, text: p.text, fields: name ? [name] : [], red: name ? [name] : [], problems: [p] });
   for (const p of single) if (about(p) && !out[0]?.fields.includes(about(p))) one(p, "top", about(p));
   for (const i of [...new Set(open.map(p => p.row).filter(r => r !== null))].sort((a, b) => a - b)) {
@@ -615,7 +643,9 @@ function askScreen(s, title, from, key) {
       const answer = await api("check?id=" + s.id, JSON.stringify(form));
       if (!card.isConnected) return;
       form.confirmed = answer.confirmed;
+      if (answer.colour) form.colour = answer.colour;
       const open = questions(form, answer.problems.filter(p => !p.confirmed), key);
+      if (before) say("");                                               // what was said about the question before
       if (!open.length) return table(true);
       show(open);
       if (before && before.text === now.text && now.problems.length) say(now.problems[0].text, true);
@@ -640,11 +670,11 @@ function askScreen(s, title, from, key) {
       ...s.problems.filter(p => told && !p.code && p.text).map(p => el("p", { class: "told" }, p.text)), cutOf(s, q.row ? q.row.line ?? -1 : q.at),
       el("div", { class: "values" }, q.row ? LINE.map(([name, label]) => input(q.row, name, label)) : q.fields.map(name => name === "ship" ? ship() : input(form, name, TOP_NAMES[name]))),
       ...q.problems.filter(p => p.text !== q.text).map(p => el("p", { class: "misfit" }, p.text)),
-      el("div", { class: "buttons" }, only ? button(YES[counted[0].code] || "This is right. We counted again.", () => {
+      el("div", { class: "buttons" }, only ? button(yesTo(counted[0]), () => {
         if (!ready()) return;
         form.confirmed = [...form.confirmed, counted[0].text];
         look(q);
-      }, "main big") : button(q.yes ? "This is right" : "Check again", yes, "main big"), only && button("I changed a number", yes), button("Show the whole sheet", () => table(false))),
+      }, "main big") : button(q.yes ? "This is right" : "Check again", yes, "main big"), only && button(q.fields.includes("colour") ? "I changed the colour" : "I changed a number", yes), button("Show the whole sheet", () => table(false))),
       el("p", { class: "hint" }, q.yes ? "Compare the numbers with the photo. Put wrong ones right, then press Enter." : only ? "Look into the carton or at the paper. Click the button only when it is true." : "Put it right, then press Enter.")].filter(Boolean));
     card.onkeydown = event => {
       if (event.key !== "Enter" || event.target.type === "button") return;

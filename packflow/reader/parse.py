@@ -183,7 +183,7 @@ def _complete(one: _Weight, two: _Weight) -> bool:
     """5.00 beside 6.000 may be 5.000 with its last zero cut off, or 5.300 with the 3 lost: both fit a box, so neither counts."""
     if one.decimals == two.decimals == 1:
         return True
-    boxes = next((pair for pair in PAIRS if abs(one.grams - two.grams) in pair), WEIGHS)        # one page uses one pair of boxes
+    boxes = {box for pair in PAIRS if abs(one.grams - two.grams) in pair for box in pair} or WEIGHS        # one page uses one pair of boxes
     return not any(g != a.grams and abs(g - b.grams) in boxes for a, b in ((one, two), (two, one)) for g in a.lost)
 
 

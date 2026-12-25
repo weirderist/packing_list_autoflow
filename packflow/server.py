@@ -114,7 +114,7 @@ class App:
         record = self._record(number)
         out = {**_short(record), "problems": record["problems"], "boxes": record["boxes"], "straight": bool(record["page"]), "values": None,
                                 "form": correct.as_form(record) if record["state"] in OPEN else None, "changed": record["updated"],
-                                "by_hand": bool(record["by_hand"])}
+                                "by_hand": bool(record["by_hand"]), "anyway": [t[len(checks.FORCED):].split(checks.BOXED)[0] for t in record["confirmed"] if t.startswith(checks.FORCED)]}
         if record["sheet"]:
             sheet = to_sheet(record)
             rows = [{"cartons": str(r.first) if r.first == r.last else f"{r.first} to {r.last}", "size": r.size, "count": f"{r.cartons} x {r.pieces}",

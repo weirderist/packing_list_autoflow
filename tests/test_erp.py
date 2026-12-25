@@ -7,9 +7,9 @@ from dataclasses import replace
 
 import pytest
 
-from packflow.checks import check, too_heavy
+from packflow.checks import answer_to, check, too_heavy
 from packflow.erp import ErpSettings, Session, StopBatch
-from packflow.erp.plan import colour_questions, orders_of, our_colour, quantity_problems, same_style, totals_for
+from packflow.erp.plan import colour_questions, lines_for, nearest_colour, orders_of, our_colour, quantity_problems, same_style, totals_for
 from packflow.sheet import Row, Sheet
 from practice_erp.server import PracticeErp
 
@@ -343,3 +343,28 @@ def test_unclear_letters_in_style_and_colour_are_settled_by_the_order_in_the_erp
 @pytest.mark.parametrize("doubt", ["order number", "ship mode", "box size", "page total", "heading", "carton lines"])
 def test_any_other_doubt_never_reaches_the_erp(erp, settings, doubt):
     assert run(settings, replace(sheet(), doubts=[doubt])).state == "skipped" and erp.save_requests == 0
+
+
+def test_a_colour_spelled_nearly_alike_is_asked_and_never_chosen(erp, settings):
+    asked = run(settings, of_colour("GRENE", 20, 30))
+    assert asked.state == "skipped" and erp.save_requests == 0
+    assert asked.questions == ("The sheet says GRENE. The ERP has GREEN for order 123456900. Is this the same colour?", "Size 38: 30 packed, 20 ordered")
+    assert run(settings, of_colour("GRENE", 20, 30), confirmed=asked.questions).state == "skipped" and erp.save_requests == 0         # the yes changes the sheet, not the rule
+    unclear = run(settings, replace(of_colour("GRENE"), doubts=["colour"]))
+    assert unclear.questions == asked.questions[:1]
+    assert run(settings, of_colour("GREEN", 20, 30), confirmed=asked.questions).state == "entered"
+    assert {r["colour"] for r in erp.saved[0]["rows"]} == {"GREEN"}
+
+
+@pytest.mark.parametrize("sheet_says, colours, found", [("LAVENDER", ["LIGHT GREY", "NAVY", "LAVANDER"], "LAVANDER"), ("LAVERDER", ["NAVY", "LAVANDER"], "LAVANDER"), ("NAVY 3", ["NAVY-1", "NAVY-2"], ""),
+                                                        ("NAVY", ["NAVY-1", "NAVY-2", "RED"], ""), ("BLUE", ["GREY", "NAVY"], ""), ("", ["GREY", "NAVY"], "")])
+def test_the_nearest_colour(sheet_says, colours, found):
+    assert nearest_colour(of_colour(sheet_says), colours) == found
+
+
+def test_a_sheet_that_a_person_enters_anyway(erp, settings):
+    odd = copy.deepcopy(sheet()); odd.rows[0].gross += 300                              # no box weighs that much
+    weight = [p for p in check(odd) if p.code == "weights"]
+    assert len(weight) == 1 and run(settings, odd).state == "skipped" and erp.save_requests == 0
+    assert run(settings, odd, confirmed=[answer_to(p, odd) for p in check(odd)]).state == "entered"
+    assert [r["box"] for r in erp.saved[0]["rows"]] == ["X".join(map(str, box)) for box in ((l.cells["length"], l.cells["width"], l.cells["height"]) for l in lines_for(odd))]

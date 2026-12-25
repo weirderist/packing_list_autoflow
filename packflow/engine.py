@@ -655,7 +655,7 @@ class Engine:
                 state, text = ("waiting", "") if self.store.batch_state(record["batch"]) == "cancelled" else ("skipped", "Skipped by you")
             problems = [reason(chosen.scrub(text))] if text and state in ("skipped", "unsure", "already", "no_order") else []
             if asks and state == "skipped" and not self.cancelled:
-                problems = [{"code": "quantity" if t.startswith("Size ") else "colour", "text": t, "row": None} for t in asks]
+                problems = [{"code": "quantity" if t.startswith("Size ") else "same_colour" if checks.SAME_COLOUR.fullmatch(t) else "colour", "text": t, "row": None} for t in asks]
             self.store.move(sheet, ["entering", "saving"], state or "waiting", problems=problems, erp_no=erp_no or "")
             if state == "entered":
                 self._drop_repeats(self.store.sheet(sheet))
@@ -717,7 +717,7 @@ class Engine:
         chosen, photo = self._load_settings(), Path(record["path"])
         if record["by_hand"]:
             sheet = to_sheet(record)
-            left = checks.unanswered(checks.check(sheet), record["confirmed"])
+            left = checks.unanswered(checks.check(sheet), record["confirmed"], sheet)
             return self._next_for(record, sheet, [{"code": p.code, "text": p.text, "row": p.row} for p in left], chosen.practice)
         try:
             with open(photo, "rb") as file:

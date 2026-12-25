@@ -8,6 +8,7 @@ No AI service and no paid service: everything is read on the PC.
 - A sheet is entered only when every check passes: carton numbers, cartons x pieces, page total, box weights, and the order in the ERP.
 - A person compares every sheet with its photo once before it is entered.
 - A sheet with a doubt is not entered. The program asks about each unclear line, one question at a time, with that piece of the photo; Enter means it is right. Then it shows the whole sheet once, and you send it back into the batch.
+- When a sheet breaks a rule of the program but is right all the same, a person can compare every line and click **Enter anyway**. The program first shows every broken rule and the box size of each line. What the ERP needs (order number, Sea or Air, box size) can not be skipped.
 - An order that is already in the ERP is left out by itself.
 
 ## Install
