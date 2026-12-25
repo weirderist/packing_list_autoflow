@@ -58,7 +58,7 @@ function numbers() {
 }
 
 function pcTable() {
-  return !state.pcs.length ? el("p", { class: "quiet" }, "No PC has sent anything yet. PCs with version 0.9.7 or newer and a phone code report by themselves.")
+  return !state.pcs.length ? el("p", { class: "quiet" }, "No PC has sent anything yet. PCs with version 0.9.7 or newer report by themselves when the address for phone photos is filled in under Settings.")
     : table(["PC", "Supplier", "Version", "Windows", "Last heard", "#Today", "#7 days", "#All", "#No question", "#Waits for a person", "#Seconds a sheet", "#Errors"], state.pcs.map(p => el("tr", { class: p.active ? "" : "asleep" },
       el("td", {}, p.pc), el("td", {}, p.supplier || "-", p.practice && " (practice mode)"), el("td", {}, p.version), el("td", {}, p.windows), el("td", {}, when(p.heard)),
       ...[p.done.today.entered, p.done.week.entered, p.done.all.entered, share(p.done.all), (p.total.skipped || 0) + (p.total.retake || 0) + (p.total.unsure || 0) + (p.total.no_order || 0), p.seconds === null || p.seconds === undefined ? "-" : Math.round(p.seconds), p.errors]
