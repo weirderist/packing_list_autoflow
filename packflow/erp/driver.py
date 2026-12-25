@@ -123,7 +123,7 @@ def _no_password_windows(profile: Path) -> None:
 
 
 class Session:
-    def __init__(self, settings: ErpSettings, practice: bool = True, headless: bool = False, patience: float = 30):
+    def __init__(self, settings: ErpSettings, practice: bool = True, headless: bool = False, patience: float = 30, pictures: bool = True):
         self.s, self.practice, self.headless, self.patience = settings, practice, headless, patience
         parts = urlsplit(settings.address if "//" in settings.address else "http://" + settings.address)
         if parts.scheme not in ("http", "https") or not parts.netloc:
@@ -151,6 +151,7 @@ class Session:
         self._reply = None                       # the ERP's answer to the save
         self.answer = "", ""                     # its status and message
         self.picture = b""                       # the ERP page at the step that failed, for reports.py
+        self._pictures = pictures                # False: no report will be sent, so no time is spent on it
         self.leave: Callable[[], bool] = lambda: False       # the person closes the program: do not go on waiting for the ERP
         self.frame = None        # where we work: the page itself, or the frame inside it that shows one entry
 
@@ -251,7 +252,7 @@ class Session:
     def _photograph(self) -> None:
         """What the ERP shows now, for a problem report. Never with a password box in sight, at most a few seconds, and it changes nothing."""
         try:
-            if self.leave() or self._may_save:
+            if not self._pictures or self.leave() or self._may_save:
                 return
             for frame in self.page.frames[:5]:
                 frame.locator("input[type=password]:visible").first.wait_for(state="hidden", timeout=700)

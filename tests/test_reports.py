@@ -431,6 +431,49 @@ def test_a_halted_batch_and_an_error_of_the_log(page, home, relay):
     assert got["report"]["kind"] == "halt" and "did not accept" in got["report"]["text"]
 
 
+@pytest.fixture
+def silent():
+    """An address that takes the call and never answers."""
+    import socket
+    with socket.create_server(("127.0.0.1", 0)) as door:
+        yield f"http://127.0.0.1:{door.getsockname()[1]}"
+
+
+@pytest.mark.parametrize("kind", ["no address", "nobody there", "no answer"])
+def test_nobody_notices_when_no_report_can_be_sent(page, home, silent, kind):
+    """Owner, 25 Dec: without the address there are no reports, and that must not disturb the work. Reports are never seen on the page, in no state."""
+    settings.save(settings.replace(settings.load(), phone_pairing="", phone_address={"no address": "", "nobody there": "http://127.0.0.1:1", "no answer": silent}[kind]))
+    page.app.reports._look = 0                                            # the daily count is due too
+    elsewhere, seen, times = [], [], []
+    page.on("request", lambda r: elsewhere.append(r.url) if not r.url.startswith(("http://127.0.0.1", "data:")) else None)
+
+    def look():
+        begin = time.monotonic()
+        assert page.evaluate("fetch('/api/state').then(r => r.status)") == 200
+        times.append(time.monotonic() - begin)
+        seen.append(page.locator("body").inner_text())
+    start(page, home, "100000001 unclear")
+    page.get_by_role("button", name="Open sheet 1").click()
+    for _ in range(5):
+        page.evaluate("setTimeout(() => { null.made_up; })")              # faults of the page, one after the other
+        reports.add("error", "made up")
+        look()
+    page.wait_for_timeout(450)
+    page.get_by_role("button", name="This is right").click()
+    until(lambda: page.app.store.sheet(1)["state"] in ("entered", "practised"))
+    look()
+    for name in ("History", "Phones", "Settings", "Batch"):
+        page.get_by_role("button", name=name, exact=True).click()
+        page.wait_for_timeout(150)
+        look()
+    assert not [text for text in seen if re.search("report|made_up|made up", text, re.I)] and elsewhere == [] and max(times) < 1
+    kept = list((home / "Reports").glob("*")) if (home / "Reports").is_dir() else []
+    assert kept == [] if kind == "no address" else kept                   # nothing is even made; or it waits quietly for the internet
+    begin = time.monotonic()
+    page.app.reports.close()
+    assert time.monotonic() - begin < 1.5                                 # and the program closes at once
+
+
 def test_a_step_that_fails_in_the_erp_is_photographed_but_never_a_password_box(tmp_path):
     from packflow.erp import ErpSettings, Session
     from practice_erp.server import PracticeErp
@@ -438,7 +481,7 @@ def test_a_step_that_fails_in_the_erp_is_photographed_but_never_a_password_box(t
     sheet = Sheet("T10S54-ABC-ROSE-551", "123456700", "100200", "BLUE", "SEA", 60, [Row(1, 3, "36", 3, 20, 60, 6000, 5000)])
     try:
         with Session(ErpSettings(erp.address, "supplier", "maker", "demo", profile_dir=tmp_path / "profile"), practice=False, headless=True, patience=10) as s:
-            fill, s._fill = s._fill, lambda sheet: s._wait(lambda: None, "the made-up thing", 0.2)
+            tried, fill, s._fill = [], s._fill, lambda sheet: s._wait(lambda: None, "the made-up thing", 0.2)
             got = s.enter(sheet)
             assert got.state == "skipped" and "made-up thing" in got.reason and s.picture[:3] == b"\xff\xd8\xff" and erp.save_requests == 0
             s.page.goto(erp.address)                                      # the login page
@@ -446,7 +489,10 @@ def test_a_step_that_fails_in_the_erp_is_photographed_but_never_a_password_box(t
             s._photograph()
             assert s.picture == b""
             s.page.set_default_timeout(1000)
-            s._fill = fill
+            s._pictures, photograph = False, s.page.screenshot                # no address for reports: no picture is even tried
+            s.page.screenshot = lambda **how: tried.append(how)
+            assert s.enter(sheet).state == "skipped" and s.picture == b"" and tried == []
+            s.page.screenshot, s._fill = photograph, fill
             assert s.enter(sheet).state != "unsure" and s.picture == b""
     finally:
         erp.shutdown()

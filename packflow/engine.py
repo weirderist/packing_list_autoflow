@@ -65,7 +65,7 @@ def load_parts() -> Parts:
     except ImportError:
         log.exception("erp")
         raise Refused("The ERP connection is not available yet") from None
-    return Parts(read_photo, lambda chosen: Session(for_erp(ErpSettings, chosen), chosen.practice), StopBatch, load_models, lists_orders=True)
+    return Parts(read_photo, lambda chosen: Session(for_erp(ErpSettings, chosen), chosen.practice, pictures=bool(chosen.phone_address)), StopBatch, load_models, lists_orders=True)
 
 
 def for_erp(kind: type, chosen: settings.Settings):
