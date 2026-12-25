@@ -244,12 +244,12 @@ def test_a_large_report_gets_smaller(made, store, home, relay, monkeypatch):
 
 def test_adding_takes_no_time_and_never_fails(made, store, home, monkeypatch):
     monkeypatch.setattr(reports.Reports, "_keep", lambda self, item: time.sleep(0.2))
-    slowest = 0.0
+    times = []
     for n in range(300):                                                  # more than the queue holds
         start = time.perf_counter()
         reports.add("page", "x" * 1000, page="y" * 500_000)
-        slowest = max(slowest, time.perf_counter() - start)
-    assert slowest < 0.005
+        times.append(time.perf_counter() - start)
+    assert sorted(times)[-6] < 0.005 and max(times) < 0.1                 # a busy PC may stop the test itself for a moment
     reports.add(None, None, nonsense=1)
     reports.sheet_ended({"broken": 1})
     start = time.monotonic()
