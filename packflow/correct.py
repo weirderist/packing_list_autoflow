@@ -75,10 +75,12 @@ def judge(record: dict, form: dict) -> tuple[Sheet | None, dict]:
 
 
 def _anyway(sheet: Sheet, left: list[Problem]) -> dict:
-    """For "Enter anyway": what a person must settle first, what they overrule, and the answers that say so. A question about the ERP (is that entry another
+    """For "Enter anyway", which is there when a rule is broken: what a person must settle first, what they overrule, and the answers that say so. A question about the ERP (is that entry another
     colour?) and the unclear top of the page keep ticks of their own: "I compared every line" does not answer them."""
     own = lambda p: p.code in ("colour", "same_colour") or p.code == "look" and p.row is None
     over = [p for p in left if checks.answer_to(p, sheet) and not own(p)]
+    if not any(p.code in checks.ANYWAY for p in over):                                      # no rule is broken: what is still open has a tick of its own
+        over = []
     first = [p.text for p in left if p not in over and (own(p) or p.code not in ("look", "compare"))]
     if not any(p.code == "typed" for p in left):
         first += [p.text for p in checks.impossible(sheet) if p.text not in first]

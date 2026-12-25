@@ -159,6 +159,8 @@ def test_a_person_enters_a_sheet_anyway_with_every_broken_rule_and_every_box_in_
                             "Boxes in the ERP: 40x30x40 for cartons 1 to 5, 7 to 9; 40x30x20 for carton 6"]
     only_total = correct.judge(rec, {**form, "rows": [*form["rows"][:2], {**form["rows"][2], "gross": "10.100"}]})[1]["anyway"]["over"]
     assert only_total[0].startswith("The lines add up to 178") and only_total[1].startswith("Boxes in the ERP: 40x30x40 for cartons 1 to 5, 7 to 9")       # the boxes are always shown
+    question = record(good(A), [{"code": "quantity", "text": QUESTION, "row": None}])
+    assert correct.judge(question, correct.as_form(question))[1]["anyway"]["over"] == []       # no rule is broken: the question has a tick of its own
     done = anyway(rec, form)
     fixed, answer = correct.judge(rec, done)
     assert answer["ok"] and fixed.rows[2].gross == 10400 and fixed.total == 180 and len(answer["confirmed"]) == 2 and answer["anyway"]["over"] == []

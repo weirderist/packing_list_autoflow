@@ -525,3 +525,209 @@ def test_nothing_is_cut_off_in_a_small_window(page, size, kind):
     if kind == "fourteen":
         expect(page.locator(".reasons")).to_have_text("Carton 4: compare this line with the paper, then tick it")
         assert rows_of(page, "wrong") == [4] and rows_of(page, "compare") == []
+
+
+NO_FIT = "Carton 4: gross 9.000 and net 7.400 do not fit a known box"
+PROMISE = "I compared every line with the paper. The table is right."
+SAME = f"The sheet says LAVENDER. The ERP has LAVANDER for order {A}. Is this the same colour?"
+OTHER_LIST = f"Order {A} is already in the ERP: PK-77, 40 pieces. Is that another colour than BLUE?"
+
+
+def opened(page, what="", asks=(), colour=""):
+    """Sheet 1 waits for a person and is open."""
+    page.world.asks, read = asks, page.world.read_photo
+    def coloured(path, orders=None):
+        got = read(path, orders)
+        got.sheet.colour = colour or got.sheet.colour
+        return got
+    page.world.read_photo = coloured
+    login(page, practice=False)
+    page.set_input_files("#files", [photo(page, "a.jpg", f"{A} {what}".strip())])
+    page.get_by_role("button", name="Start", exact=True).click()
+    page.get_by_role("button", name="Open sheet 1").click()
+
+
+class Spelling:
+    """The question of the ERP part, as long as the sheet that it was given has the other spelling."""
+    def __init__(self, world):
+        self.world = world
+
+    def __iter__(self):
+        return iter((SAME,) if self.world.typed[-1][0].colour == "LAVENDER" else ())
+
+
+def in_table(page, name):
+    return page.locator(".finish").get_by_role("button", name=name, exact=True)
+
+
+def comes_first(page, text):
+    """Enter anyway is refused: something needs an answer of its own."""
+    in_table(page, "Enter anyway").click()
+    expect(page.locator("#message")).to_contain_text(f"This comes first. {text}")
+    expect(page.locator("#ask")).to_be_hidden()
+
+
+def overrule(page):
+    in_table(page, "Enter anyway").click()
+    page.locator("#ask").get_by_label(PROMISE).check()
+    page.locator("#ask").get_by_role("button", name="Enter anyway").click()
+
+
+def enter_answers_nothing(page, question):
+    """Enter until the page has taken it: a key in the first moment of a question does not count, however slow the PC is."""
+    def pressed():
+        page.keyboard.press("Enter")
+        return question in page.locator("#message").inner_text()
+    until(pressed)
+    expect(page.locator(".ask h3")).to_have_text(question)
+
+
+def click_answer(page, name):
+    """The button of a question, again until the page has taken it."""
+    expect(page.locator(".ask").get_by_role("button", name=name, exact=True)).to_be_visible()
+    until(lambda: page.evaluate("""name => {
+      const card = document.querySelector(".ask"), found = card && [...card.querySelectorAll("button")].find(b => b.textContent === name);
+      found?.click();
+      return !found; }""", name))
+
+
+def test_enter_anyway_shows_what_is_broken_and_needs_the_promise(page):
+    opened(page, "wrong")
+    as_table(page)
+    in_table(page, "Enter anyway").click()
+    box = page.locator("#ask")
+    yes = box.get_by_role("button", name="Enter anyway")
+    expect(box.locator("li")).to_have_text([NO_FIT, "Boxes in the ERP: 40x30x40 for cartons 1 to 4"])
+    expect(yes).to_be_disabled()
+    box.get_by_label(PROMISE).check()
+    expect(yes).to_be_enabled()
+    box.get_by_label(PROMISE).uncheck()
+    expect(yes).to_be_disabled()
+    box.get_by_label(PROMISE).check()
+    box.get_by_role("button", name="Cancel").click()
+    expect(box).to_be_hidden()
+    expect(page.locator(".reasons")).to_contain_text(NO_FIT)
+    assert page.world.typed == []
+
+    page.get_by_label("Line 2 pieces").fill("31")                          # what stands in the table counts, not what was read
+    page.get_by_label("Page total").fill("91")
+    in_table(page, "Enter anyway").click()
+    expect(yes).to_be_disabled()                                           # the promise of the first time does not count again
+    box.get_by_label(PROMISE).check()
+    yes.click()
+    until(lambda: page.world.saved == [A])
+    (sheet, _), = page.world.typed                                         # once, so Cancel sent nothing
+    assert [(r.first, r.last, r.size, r.pieces, r.net, r.gross) for r in sheet.rows] == [(1, 3, "44/46", 20, 5000, 6000), (4, 4, "48/50", 31, 7400, 9000)]
+    assert (sheet.order, sheet.colour, sheet.ship, sheet.total) == (A, "BLUE", "SEA", 91)
+    page.get_by_role("button", name="Open sheet 1").click()
+    expect(page.locator(".reasons.calm li")).to_have_text(["A person entered this sheet anyway:", NO_FIT])
+
+
+def test_enter_anyway_is_only_there_when_a_rule_is_broken(page):
+    opened(page, "unclear")                                                # a line to compare is no broken rule
+    as_table(page)
+    expect(page.locator(".reasons")).to_contain_text("compare this line with the paper")
+    expect(in_table(page, "Enter anyway")).to_be_hidden()
+    page.get_by_label("Line 2 net").fill("7.400")
+    expect(in_table(page, "Enter anyway")).to_be_visible()
+    page.get_by_label("Line 2 net").fill("8.000")
+    expect(in_table(page, "Enter anyway")).to_be_hidden()
+    page.get_by_label("Line 2 compared").check()
+    expect(page.locator(".reasons")).to_have_text("Everything fits.")
+    expect(in_table(page, "Enter anyway")).to_be_hidden()
+
+
+def test_an_unclear_top_of_the_page_is_never_entered_anyway(page):
+    opened(page, "fourteen")
+    as_table(page)
+    page.get_by_label("Line 1 net").fill("4.500")
+    expect(page.locator(".reasons")).to_contain_text("Carton 1: gross 6.000 and net 4.500 do not fit")
+    comes_first(page, "Compare the top of the page with the paper, then tick it")
+    assert page.world.typed == []
+    page.get_by_label("Top of the page compared").check()
+    overrule(page)
+    until(lambda: page.world.saved == [A])
+    assert page.world.typed[0][0].rows[0].net == 4500
+
+
+def test_an_overruled_weight_is_asked_again_when_it_changes(page):
+    more = "Size 44/46: 60 packed, 80 ordered"
+    opened(page, "wrong", asks=(more,))
+    as_table(page)
+    overrule(page)
+    until(lambda: len(page.world.typed) == 1)                              # the ERP part has a question, so the sheet comes back
+    page.get_by_role("button", name="Open sheet 1").click()
+    expect(page.get_by_text(more)).to_be_visible()
+    if page.locator(".ask").count():                                       # back within the same second it is still shown as the table
+        as_table(page)
+    expect(page.get_by_label("Entered anyway")).to_be_checked()
+    expect(in_table(page, "Enter anyway")).to_be_visible()                 # for the ordered pieces
+    page.get_by_label("Line 2 net").fill("7.300")
+    expect(page.locator(".reasons")).to_contain_text("Carton 4: gross 9.000 and net 7.300 do not fit a known box")
+    expect(page.get_by_label("Entered anyway")).to_have_count(0)
+    page.get_by_label("This is right. We counted again.").check()
+    in_table(page, "Check and enter").click()
+    expect(page.locator("#message")).to_contain_text("Not entered yet. Carton 4: gross 9.000 and net 7.300 do not fit a known box")
+    assert len(page.world.typed) == 1 and page.world.saved == []
+
+
+def test_the_same_colour_in_another_spelling_takes_one_click(page):
+    opened(page, asks=Spelling(page.world), colour="LAVENDER")
+    expect(page.locator(".ask h3")).to_have_text(SAME)
+    enter_answers_nothing(page, SAME)
+    assert len(page.world.typed) == 1 and page.world.saved == []
+    expect(page.locator(".ask").get_by_role("button", name="I changed the colour")).to_be_visible()
+    click_answer(page, "Yes. It is the same colour.")
+    expect(page.locator(".reasons")).to_contain_text("Everything fits.")
+    expect(page.get_by_label("Colour", exact=True)).to_have_value("LAVANDER")
+    in_table(page, "Check and enter").click()
+    until(lambda: page.world.saved == [A])
+    assert [s.colour for s, _ in page.world.typed] == ["LAVENDER", "LAVANDER"]
+
+
+def test_enter_anyway_does_not_answer_for_the_colour(page):
+    opened(page, asks=Spelling(page.world), colour="LAVENDER")
+    as_table(page)
+    same = page.get_by_label("Yes. It is the same colour.")
+    expect(in_table(page, "Enter anyway")).to_be_hidden()                  # no rule is broken
+    page.get_by_label("Line 2 net").fill("7.400")
+    comes_first(page, SAME)
+    page.get_by_label("Line 2 net").press("Enter")
+    expect(same).not_to_be_checked()
+    page.get_by_label("Line 2 net").fill("8.000")
+    in_table(page, "Check and enter").click()
+    expect(page.locator("#message")).to_contain_text(f"Not entered yet. {SAME}")
+    assert len(page.world.typed) == 1 and page.world.saved == []
+    expect(page.get_by_label("Colour", exact=True)).to_have_value("LAVENDER")
+    same.check()
+    expect(page.locator(".reasons")).to_contain_text("Everything fits.")
+    expect(page.get_by_label("Colour", exact=True)).to_have_value("LAVANDER")
+    in_table(page, "Check and enter").click()
+    until(lambda: page.world.saved == [A])
+    assert [s.colour for s, _ in page.world.typed] == ["LAVENDER", "LAVANDER"]
+
+
+def test_a_list_of_another_colour_takes_its_own_click(page):
+    opened(page, asks=(OTHER_LIST,))
+    as_table(page)
+    page.get_by_label("Line 2 net").fill("7.400")
+    expect(page.locator(".reasons")).to_contain_text(NO_FIT)
+    expect(page.locator(".reasons")).to_contain_text("PK-77, 40 pieces")
+    comes_first(page, OTHER_LIST)
+    assert len(page.world.typed) == 1 and page.world.saved == []
+    page.get_by_label("Yes. That list is another colour.").check()
+    overrule(page)
+    until(lambda: page.world.saved == [A])
+    sheet, said = page.world.typed[-1]
+    assert OTHER_LIST in said and sheet.colour == "BLUE" and sheet.rows[1].net == 7400
+
+
+def test_a_list_of_another_colour_as_a_question(page):
+    opened(page, asks=(OTHER_LIST,))
+    expect(page.locator(".ask h3")).to_have_text(OTHER_LIST)               # with the number and the pieces of that list
+    enter_answers_nothing(page, OTHER_LIST)
+    assert len(page.world.typed) == 1 and page.world.saved == []
+    click_answer(page, "Yes. That list is another colour.")
+    in_table(page, "Check and enter").click()
+    until(lambda: page.world.saved == [A])
+    assert OTHER_LIST in page.world.typed[-1][1]

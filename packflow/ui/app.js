@@ -450,6 +450,8 @@ function correctScreen(s, title, from) {
         return say(`Not entered yet. ${first.text}.${answer.anyway.over.length ? " If the table is right all the same, click Enter anyway." : ""}`.replace("..", "."), true);
       }
       drafts.delete(key);
+      tables.delete(key);
+      for (const part of ["top", "end"]) answered.delete(key + part);
       const mode = state.mode, next = nextSheet(s, from);
       next ? go("sheet", next.id, from) : go("main");
       say((mode === "paused" || mode === "pausing" ? `Sheet ${s.pos} is in the queue. It is typed into the ERP when you press Resume all.` : `Sheet ${s.pos} is in the queue and is typed into the ERP next.`)
@@ -461,6 +463,7 @@ function correctScreen(s, title, from) {
     clearTimeout(timer);
     let answer;
     try { answer = await api("check?id=" + s.id, JSON.stringify(form)); } catch (error) { return say(error.message, true); }
+    if (!list.isConnected) return;
     judge(answer);
     const { first, over, answers } = answer.anyway;
     if (first.length) return say(`This comes first. ${first[0]}`, true);
@@ -474,7 +477,7 @@ function correctScreen(s, title, from) {
   }, "", { hidden: true });
 
   let timer = 0, asked = 0, all = false;
-  const changed = () => { clearTimeout(timer); timer = setTimeout(look, 250); };
+  const changed = () => { asked++; clearTimeout(timer); timer = setTimeout(look, 250); };       // an answer that is still on its way is about the old values
   async function look(ticked = false) {
     const mine = ++asked;
     try {
@@ -484,6 +487,7 @@ function correctScreen(s, title, from) {
   }
 
   function judge(answer, ticked = false) {
+    if (!list.isConnected) return;                      // the person went to another screen meanwhile
     list.style.minHeight = ticked ? list.getBoundingClientRect().height + "px" : "";     // a shorter text must not move the next line under the mouse
     form.confirmed = answer.confirmed;
     if (answer.colour) form.colour = document.querySelector('.facts [aria-label="Colour"]').value = answer.colour;       // the ERP's spelling, after the person's yes
@@ -639,11 +643,12 @@ function askScreen(s, title, from, key) {
   let busy = false, shown = 0, now = null, told = true;
   async function look(before = null) {
     busy = true;
+    const colour = form.colour;
     try {
       const answer = await api("check?id=" + s.id, JSON.stringify(form));
       if (!card.isConnected) return;
       form.confirmed = answer.confirmed;
-      if (answer.colour) form.colour = answer.colour;
+      if (answer.colour && form.colour === colour) form.colour = answer.colour;
       const open = questions(form, answer.problems.filter(p => !p.confirmed), key);
       if (before) say("");                                               // what was said about the question before
       if (!open.length) return table(true);
