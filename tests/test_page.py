@@ -31,7 +31,7 @@ def page(tmp_path, monkeypatch):
         page = browser.new_page(viewport={"width": 1366, "height": 768})
         page.faults = []
         page.on("pageerror", lambda e: page.faults.append(str(e)))
-        page.expose_function("broken", page.faults.append)
+        page.expose_function("broken", lambda text: page.faults.append(text))
         page.add_init_script(BROKEN)
         page.goto(f"http://127.0.0.1:{web.server_port}/?key={app.add_key()}")
         page.world, page.folder = world, tmp_path

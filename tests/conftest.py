@@ -21,7 +21,7 @@ def is_allowed(path) -> bool:
     text = os.path.abspath(re.sub(r"^\\\\\?\\", "", os.fsdecode(path)))         # Python 3.8 deletes folders by their long names
     if text.startswith("\\\\.\\") or "__pycache__" in text or ".pytest_cache" in text:
         return True
-    real = os.path.normcase(os.path.realpath(text))
+    real = os.path.normcase(re.sub(r"^\\\\\?\\(?!UNC)", "", os.path.realpath(text)))          # the long name also comes when the file is renamed in this moment
     return any(real == (root := os.path.normcase(a)) or real.startswith(root + os.sep) for a in ALLOWED)
 
 
