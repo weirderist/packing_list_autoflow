@@ -167,7 +167,7 @@ def test_an_order_with_6_digits_is_compared_and_its_look_alikes_are_named(page):
     page.keyboard.press("Enter")                                                     # Enter alone never answers this
     page.wait_for_timeout(420)
     expect(asked).to_have_text("Order 100010: the ERP has the same style in 100020, 100030 too. Does the paper say 100010?")
-    page.get_by_role("button", name="Yes. This number is on the paper.").click()
+    page.get_by_role("button", name="Yes. This is on the paper.").click()
     expect(page.locator(".reasons")).to_contain_text("Everything fits.")
     page.get_by_role("button", name="Check and enter").click()
     until(lambda: page.world.saved == ["100010"])

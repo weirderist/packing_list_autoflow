@@ -96,7 +96,7 @@ def test_weight_that_does_not_suit_the_pieces():
 
 
 def test_totals_and_header():
-    for change, code in [(dict(total=99), "total"), (dict(total=None), "total"), (dict(order="12345678"), "order"), (dict(rows=[]), "empty")]:
+    for change, code in [(dict(total=99), "total"), (dict(total=None), "total"), (dict(order="12345678X"), "order"), (dict(rows=[]), "empty")]:
         sheet = replace(good(), **change)
         assert code in codes(sheet)
 
@@ -126,8 +126,8 @@ def test_a_mistake_beside_a_line_that_was_not_read_is_still_told():
     assert {p.code for p in check(sheet)} == {"unclear", "product"}
 
 
-@pytest.mark.parametrize("order, fits", [("123456789", True), ("100010", True), ("10001", False), ("1000100", False), ("1234567890", False), ("10O010", False), ("", False)])
-def test_an_order_number_has_9_digits_or_6(order, fits):
+@pytest.mark.parametrize("order, fits", [("123456789", True), ("100010", True), ("10001", True), ("4100000001", True), ("10O010", False), ("100 010", False), ("", False)])
+def test_an_order_number_may_have_any_length(order, fits):
     assert ("order" not in codes(replace(good(), order=order))) == fits
 
 

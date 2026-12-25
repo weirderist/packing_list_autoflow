@@ -125,7 +125,7 @@ def _same_colour(record: dict, sheet: Sheet) -> list[Problem]:
 
 def _twins(record: dict, sheet: Sheet, orders: Mapping[str, list[str]]) -> list[Problem]:
     """Other orders of the same style. What the ERP part asked comes first: its list is the newest, and only an answer to exactly that text lets the sheet pass."""
-    asked = [t for t in [*(p["text"] for p in record["problems"]), twins(sheet, orders), *record["confirmed"]] if (m := checks.TWIN.fullmatch(t)) and m[1] == sheet.order]
+    asked = [t for t in [*(p["text"] for p in record["problems"]), twins(sheet, orders), *record["confirmed"]] if (m := checks.TWIN.fullmatch(t)) and m[1] == sheet.order and t.endswith((f"say {sheet.order}?", f"say {sheet.style}?"))]
     return [Problem("order_twin", asked[0])] if asked else []
 
 

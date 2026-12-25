@@ -6,7 +6,7 @@ import pytest
 from dataclasses import replace
 
 from packflow.checks import TWIN
-from packflow.known import Entry, compare, not_found, sure_number, sure_pieces, twins
+from packflow.known import Entry, compare, not_found, sure_number, style_of, sure_pieces, twins
 from packflow.sheet import Row, Sheet
 
 STYLE = "T10S54-ABC-ROSE-551"
@@ -37,7 +37,7 @@ def test_only_clear_numbers_are_compared():
     assert sure_pieces(unclear) == {680}
     unclear.rows[0].doubts = ["pieces"]
     assert sure_pieces(unclear) == set() and compare(unclear, [Entry("PK-5", STYLE, 320)])[0]
-    assert sure_number(sheet()) and not sure_number(sheet(doubts=["order number"])) and not sure_number(sheet(order="1234567"))
+    assert sure_number(sheet()) and not sure_number(sheet(doubts=["order number"])) and not sure_number(sheet(order="1234567X"))
 
 
 def test_an_unknown_order_gets_a_hint_but_is_never_put_right():
@@ -61,4 +61,17 @@ def test_look_alikes_of_an_order_with_6_digits():
     assert twins(Sheet("", "100011"), orders) == twins(Sheet("", "200000010"), orders) == twins(Sheet("", "100012"), orders) == ""        # no other; 9 digits; not in the ERP
     many = {f"100{n}0": ["13500100"] for n in range(10, 20)}
     assert "100110, 100120, 100130, 100140 and 5 more too" in twins(Sheet("", "100100"), many)
-    assert sure_number(Sheet("", "100010")) and not sure_number(Sheet("", "10001")) and not sure_number(Sheet("", "100010", doubts=["order number"]))
+    assert sure_number(Sheet("", "100010")) and sure_number(Sheet("", "4100000001")) and not sure_number(Sheet("", "10O01")) and not sure_number(Sheet("", "100010", doubts=["order number"]))
+
+
+def test_a_number_that_stands_for_several_styles():
+    orders = {"4100000001": ["maker-STH-27SS-2501", "maker-STH-27SS-2504"], "123457000": ["DEMO-T40-ABC-NERO1", "DEMO-T40-ABC-NERO2(155)"]}
+    text = twins(Sheet("STH-27SS-2504", "4100000001"), orders)
+    assert text == "Order 4100000001 has several styles in the ERP: STH-27SS-2501, STH-27SS-2504. Does the paper say STH-27SS-2504?" and TWIN.fullmatch(text)
+    assert "say T40-ABC-NERO2?" in twins(Sheet("T40-ABC-NERO2", "123457000"), orders) and twins(Sheet("T40-ABC-NERO3", "123457000"), orders) == ""
+    assert style_of("WITT- 35S55-DUMP") == "35S55-DUMP" and style_of("OLD") == "OLD"
+
+
+def test_a_lost_digit_is_no_shorter_order():
+    """12345679 is not in the ERP: the program says which order it may be, and never takes it by itself."""
+    assert "Order 123456789 has this style" in not_found(Sheet("T10-ABC-DEMO-100", "12345679"), {"123456789": ["T10-ABC-DEMO-100"]})

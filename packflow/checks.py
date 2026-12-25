@@ -28,8 +28,8 @@ FORCED = "Entered anyway: "      # stands before the text of a problem that a pe
 BOXED = " | Boxes: "              # and behind a weight, with the box of every line
 
 
-ORDER = re.compile(r"\d{9}|\d{6}", re.ASCII)      # some buyers number their orders with 6 digits; the reader never takes those as clear, so a person compares each of them
-TWIN = re.compile(r"Order (\d{6}): the ERP has the same style in .+ too\. Does the paper say \1\?")
+ORDER = re.compile(r"\d+", re.ASCII)      # most have 9 digits, some 6 or 10. The ERP's list decides what an order is. The reader takes only 9 as clear, a person compares every other
+TWIN = re.compile(r"Order (\d+)(?:: the ERP has the same style in .+ too| has several styles in the ERP: .+)\. Does the paper say .+\?")
 SAME_COLOUR = re.compile(r"The sheet says (.+)\. The ERP has (.+) for order (\d+)\. Is this the same colour\?")
 
 
@@ -169,7 +169,7 @@ def check(sheet: Sheet) -> list[Problem]:
         lost = what.startswith(MISSED) and f"There may be another line below carton {what[len(MISSED):]}. Compare the end of the page with the photo"
         add("unclear", WHOLE.get(what) or lost or f"The {what} could not be read clearly")
     if not ORDER.fullmatch(sheet.order):
-        add("order", "The order number must have 9 digits, or 6 digits for some buyers")
+        add("order", "The order number is missing or is not a number")
     if not sheet.rows:
         add("empty", "No carton lines were found")
         return out

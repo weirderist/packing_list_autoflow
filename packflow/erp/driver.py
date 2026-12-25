@@ -19,7 +19,7 @@ from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import sync_playwright
 
 from ..checks import cartons_of, check, impossible, same_colour, too_heavy, unanswered
-from ..known import Entry, Known, compare, not_found, twins
+from ..known import Entry, Known, by_style, compare, not_found, style_of, twins
 from ..older import no_old_windows_bar, own_browser, together
 from ..sheet import Sheet, colour_key
 from .plan import NOT_ORDERED, TYPED, colour_questions, lines_for, nearest_colour, orders_of, our_colour, quantity_problems, same_style, size_key, totals_for, wrong_in_request
@@ -93,8 +93,8 @@ def _entry(row: dict[str, str]) -> Entry:
     return Entry(row["jobpackno"], row.get("style", ""), int(_number(row["quantity"]) or 0))
 
 
-def _already(sheet: Sheet, entries: Sequence[Entry]) -> SkipSheet:
-    own, text = compare(sheet, entries)
+def _already(sheet: Sheet, entries: Sequence[Entry], exact: bool = False) -> SkipSheet:
+    own, text = compare(sheet, entries, exact)
     out = SkipSheet(text, state="already" if own else "skipped")
     out.known = True
     return out
@@ -133,6 +133,9 @@ class Session:
         self._confirmed: set[str] = set()        # what a person has answered for in this sheet
         self._twin = ""                          # the question about other orders of the same style
         self._before: list[Entry] = []           # entries of this order that were in the ERP before
+        self._own: list[Entry] = []              # those of them that are of the style of the sheet, or may be
+        self._held: SkipSheet | None = None      # entered already, unless this number stands for several styles
+        self._exact = False                      # the style must match exactly, see known.by_style
         self._unknown: list[str] = []            # those of them whose colour we do not know
         self._ids: dict[tuple[int, ...], list[str]] = {}       # size -> the ERP's own numbers of our colour and that size
         self._in_use = False                     # the ERP says that this login is open somewhere else, and does not let us in
@@ -272,8 +275,9 @@ class Session:
         el = self._find("control", label)
         return (el.evaluate("e => 'value' in e ? e.value : e.textContent") or "").strip() if el else ""
 
-    def _choose(self, label: str, search: str, fits: Callable[[str], bool], missing: str | SkipSheet) -> str:
-        """Picks from a searchable drop-down. The choices may still be loading, so it looks again until time is up."""
+    def _choose(self, label: str, search: str, fits: Callable[[str], bool], missing: str | SkipSheet, among: Callable[[str], bool] | None = None) -> str:
+        """Picks from a searchable drop-down. The choices may still be loading, so it looks again until time is up. `among`: picks one
+        when several fit."""
         end = time.monotonic() + self.patience
         while True:
             hits, options = [], self.frame.locator("li.select2-results__option:visible")
@@ -282,7 +286,11 @@ class Session:
                 self.page.wait_for_timeout(400)
                 hits = [(i, t.strip()) for i, t in enumerate(options.all_inner_texts()) if fits(t.strip())]
             if len(hits) > 1:
-                raise SkipSheet(f"The ERP has {len(hits)} different entries for {search}. Enter this one by hand")
+                mine = [h for h in hits if among(h[1])] if among else []
+                if len(mine) != 1:
+                    raise SkipSheet(f"The ERP has {len(hits)} different entries for {search}, " + ("and this style stands there more than once. Enter this one by hand" if mine or not among
+                                    else "and none has exactly the style of the sheet. Compare the style with the paper"))
+                hits = mine
             if hits:
                 options.nth(hits[0][0]).click()
                 self._wait(lambda: self._value(label) == hits[0][1], f"{hits[0][1]} in the field {label}")
@@ -428,9 +436,13 @@ class Session:
         """The entries of this order that the ERP has already. Several colours of one order are packing lists of their own."""
         self._before = [_entry(r) for r in self._saved_rows(sheet.order)]
         known = {no: colour_key(colour) for no, colour in (known or {}).items() if colour_key(colour)}
-        if same := [e for e in self._before if e.no in known and known[e.no] == colour_key(sheet.colour)]:
-            raise _already(sheet, same)
-        self._unknown = [str(e) for e in self._before if e.no not in known]
+        exact = [e for e in self._before if same_style(sheet.style, e.style, True)]
+        self._own, self._held = exact or self._before, None
+        if same := [e for e in self._own if e.no in known and known[e.no] == colour_key(sheet.colour)]:
+            if exact:
+                raise _already(sheet, same)
+            self._held = _already(sheet, same)          # the style is read a little differently, or the number has several: _open_order() sees which
+        self._unknown = [str(e) for e in self._own if e.no not in known]
 
     def look_up(self, sheet: Sheet, known: Mapping[str, str] | None = None) -> Outcome | None:
         """Is this packing list in the ERP already? For a sheet that is not clear enough to be typed. None: not sure. Only looks, nothing can be saved."""
@@ -438,12 +450,12 @@ class Session:
         try:
             self._open_list()
             self._look_before(sheet, known)
-            if self._before:
+            if self._own:
                 self._open_order(sheet)
                 self._press("Packing Details")
                 self._wait(self._grid, "the carton lines")
                 if len({r["color"] for r in self._grid()}) == 1:
-                    raise _already(sheet, self._before)
+                    raise _already(sheet, self._own, self._exact) if self._own else SkipSheet("")
         except SkipSheet as e:
             return Outcome(e.state, str(e)) if e.known else None
         except BrowserError as e:
@@ -456,8 +468,8 @@ class Session:
         self._open_list()
         entries: dict[str, list[Entry]] = {}
         for row in self._settled_rows():
-            if m := re.match(r"(\d{9}|\d{6})(?!\d)", row["refno"]):
-                entries.setdefault(m[1], []).append(_entry(row))
+            if m := re.match(r"\d+", row["refno"]):
+                entries.setdefault(m[0], []).append(_entry(row))
         self._open_add()
         seen, since = None, time.monotonic()
         while True:                                                     # the choices come some time after the window
@@ -476,8 +488,18 @@ class Session:
 
     def _open_order(self, sheet: Sheet) -> None:
         self._open_add()
-        self._choose("RefNo", sheet.order, lambda t: bool(re.match(rf"{sheet.order}(?!\d)", t)), SkipSheet(not_found(sheet, {}), state="no_order"))
-        self._twin = twins(sheet, orders_of(self._js("choices", "RefNo") or []))
+        try:
+            self._choose("RefNo", sheet.order, lambda t: bool(re.match(rf"{sheet.order}(?!\d)", t)), SkipSheet(not_found(sheet, {}), state="no_order"),
+                         lambda t: same_style(sheet.style, style_of(re.sub(r"^\d+\W+", "", t)), True))
+        except SkipSheet as e:
+            raise (self._held if self._held and e.state == "no_order" else e) from None
+        orders = orders_of(self._js("choices", "RefNo") or [])
+        self._twin, self._exact = twins(sheet, orders), by_style(sheet.order, orders)
+        if len(orders.get(sheet.order, ())) > 1:                        # the packing lists of its other styles are not this one
+            self._own = [e for e in self._own if same_style(sheet.style, e.style, True)]
+            self._unknown = [text for text in self._unknown if text in {str(e) for e in self._own}]
+        elif self._held:
+            raise self._held
         self._press("LIST")
         try:
             table = self._wait(lambda: (t := self._js("read", FOUND)) and t["rows"] and t, "the order after LIST")
@@ -488,9 +510,9 @@ class Session:
         rows = [dict(zip(table["head"], r)) for r in table["rows"]]
         if len(rows) != 1 or not re.match(rf"{sheet.order}(?!\d)", rows[0]["refno"]):
             raise SkipSheet(f"The ERP shows {len(rows)} lines for order {sheet.order}, one was expected")
-        if not same_style(sheet.style, rows[0]["style"], exact=len(sheet.order) == 6):
+        if not same_style(sheet.style, rows[0]["style"], exact=self._exact):
             raise SkipSheet(f"The style on the sheet ({sheet.style}) is not the style of this order in the ERP ({rows[0]['style']})"
-                            + (". Compare the order number and the style with the paper" if len(sheet.order) == 6 else ""))
+                            + (". Compare the order number and the style with the paper" if self._exact else ""))
         self._sheet, self._job = sheet, rows[0]["jobno"]
         self._may_save = self._sent = False
         self._stopped, self._reply = "", None
@@ -523,8 +545,8 @@ class Session:
         colours, asks = list(dict.fromkeys(r["color"] for r in grid)), []
         twin = [self._twin] if self._twin and self._twin not in self._confirmed else []
         if len(colours) == 1:
-            if self._before:
-                raise _already(sheet, self._before)
+            if self._own:
+                raise _already(sheet, self._own, self._exact)
         else:
             mine, wrong = our_colour(sheet, colours)
             if wrong and (near := nearest_colour(sheet, colours)):              # always a question, also when it was answered: the answer changes the sheet itself

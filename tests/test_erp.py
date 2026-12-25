@@ -64,7 +64,7 @@ def test_the_list_of_orders_is_only_looked_at(erp, settings, login, mode):
 
 
 def test_references_become_orders():
-    assert orders_of(["--Select Ref No--", "123456789-T10-ABC", "123456789 - T20-XYZ(155)", "123456-OLD-11", "1234567890-TEN", ""]) == {"123456": ["OLD-11"], "123456789": ["T10-ABC", "T20-XYZ(155)"]}
+    assert orders_of(["--Select Ref No--", "123456789-T10-ABC", "123456789 - T20-XYZ(155)", "123456-OLD-11", "1234567890-TEN", ""]) == {"123456": ["OLD-11"], "1234567890": ["TEN"], "123456789": ["T10-ABC", "T20-XYZ(155)"]}
 
 
 def test_practice_never_saves_and_the_same_order_is_not_entered_twice(erp, settings):
@@ -110,9 +110,9 @@ def test_sheets_that_do_not_fit_the_order_are_skipped_and_the_next_one_goes_in(e
     colours = replace(sheet(), order="123456900", style="T30S15-ABC-IRIS-553")
     two_styles = replace(sheet(), order="123457000", style="T40S15-ABC-NERO1-51")
     short = copy.deepcopy(sheet()); short.rows = short.rows[:3]; short.total = 228
-    got = run(settings, unknown, other_style, no_ship, colours, two_styles, short, sheet())
+    got = run(settings, unknown, other_style, no_ship, colours, replace(two_styles, style="T40S15-ABC-NERO3-51"), short, sheet())
     assert [g.state for g in got] == ["no_order"] + ["skipped"] * 5 + ["entered"], got
-    for outcome, words in zip(got, ["is not in the ERP", "style on the sheet", "by sea or by air", "colours RED, GREEN in the ERP. The sheet says BLUE", "2 different entries", "Size 40: 0 packed, 190 ordered"]):
+    for outcome, words in zip(got, ["is not in the ERP", "style on the sheet", "by sea or by air", "colours RED, GREEN in the ERP. The sheet says BLUE", "none has exactly the style of the sheet", "Size 40: 0 packed, 190 ordered"]):
         assert words in outcome.reason
     assert erp.save_requests == 1
 
@@ -354,6 +354,23 @@ def test_a_colour_spelled_nearly_alike_is_asked_and_never_chosen(erp, settings):
     assert unclear.questions == asked.questions[:1]
     assert run(settings, of_colour("GREEN", 20, 30), confirmed=asked.questions).state == "entered"
     assert {r["colour"] for r in erp.saved[0]["rows"]} == {"GREEN"}
+
+
+def test_one_number_with_several_styles_is_chosen_by_the_exact_style(erp, settings):
+    """Another style of the same number and colour is entered already: it is neither this packing list nor chosen for it."""
+    rows = [Row(1, 3, "36", 3, 25, 75, 6000, 5000)]
+    one, two = (Sheet(f"T40S15-ABC-NERO{n}-51", "123457000", "100200", "BLUE", "SEA", 75, rows) for n in (1, 2))
+    asked = run(settings, one)
+    assert asked.questions == ("Order 123457000 has several styles in the ERP: T40S15-ABC-NERO1-51, T40S15-ABC-NERO2-51. Does the paper say T40S15-ABC-NERO1-51?",) and not erp.saved
+    first = run(settings, one, confirmed=asked.questions)
+    assert first.state == "entered" and "NERO1" in erp.saved[0]["ref"]
+    known = {first.erp_no: "BLUE"}
+    asked = run(settings, two, known=known)
+    assert len(asked.questions) == 1 and asked.questions[0].endswith("say T40S15-ABC-NERO2-51?"), asked
+    got = run(settings, two, confirmed=asked.questions, known=known)
+    assert got.state == "entered" and "NERO2" in erp.saved[1]["ref"] and erp.save_requests == 2
+    again = run(settings, two, confirmed=asked.questions, known={**known, got.erp_no: "BLUE"})
+    assert again.state == "already" and got.erp_no in again.reason and erp.save_requests == 2
 
 
 def test_an_order_with_6_digits_is_entered_after_the_question_about_its_look_alikes(erp, settings):

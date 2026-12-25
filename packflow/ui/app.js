@@ -449,7 +449,7 @@ function nextSheet(s, from) {
 
 // Why every line has to be compared, also those that were read clearly.
 const EVERY = { form: "This is a printed form", blank: "This paper has no ruled lines", unsure: "Something on this page was not clear" };
-const YES = { colour: "Yes. I looked in the ERP.", same_colour: "Yes. It is the same colour.", order_twin: "Yes. This number is on the paper.", new_box: "Yes. This is the size of the box." };
+const YES = { colour: "Yes. I looked in the ERP.", same_colour: "Yes. It is the same colour.", order_twin: "Yes. This is on the paper.", new_box: "Yes. This is the size of the box." };
 const yesTo = p => p.text.includes(" is already in the ERP: ") ? "Yes. That list is another colour." : YES[p.code] || "This is right. We counted again.";
 const SHOWN = 3;                // messages above the table, so that the table itself stays in view
 function correctScreen(s, title, from) {
@@ -631,7 +631,7 @@ function questions(form, open, key) {
   const names = list => list.join(" and the "), entries = list => [...new Set(list.flatMap(d => ENTRY[d] || ["order", "style", "colour", "ship", "box"]))];
   if (above.length && !answered.has(key + "top")) out.push({ at: "top", text: `Top of the page. Not clear: the ${names(above)}`, fields: entries(above), red: entries(above), problems: [], yes: () => seen("top") });
   const single = open.filter(p => p.row === null && p.code !== "look");
-  const about = p => ["order", "order_twin"].includes(p.code) ? "order" : p.code === "ship" ? "ship" : ["colour", "same_colour"].includes(p.code) ? "colour" : ["box", "new_box"].includes(p.code) || p.text.startsWith("Box size") ? "box" : "";
+  const about = p => p.text.includes(" has several styles in the ERP: ") ? "style" : ["order", "order_twin"].includes(p.code) ? "order" : p.code === "ship" ? "ship" : ["colour", "same_colour"].includes(p.code) ? "colour" : ["box", "new_box"].includes(p.code) || p.text.startsWith("Box size") ? "box" : "";
   const one = (p, at, name) => out.push({ at, text: p.text, fields: name ? [name] : [], red: name ? [name] : [], problems: [p] });
   for (const p of single) if (about(p) && !out[0]?.fields.includes(about(p))) one(p, "top", about(p));
   for (const i of [...new Set(open.map(p => p.row).filter(r => r !== null))].sort((a, b) => a - b)) {

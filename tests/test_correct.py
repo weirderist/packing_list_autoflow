@@ -187,7 +187,7 @@ def test_the_question_about_look_alikes_has_a_click_of_its_own():
     assert texts(correct.judge(asked, form, orders)[1]) == [newer] and correct.judge(asked, {**form, "confirmed": [newer]}, orders)[0]
 
 
-@pytest.mark.parametrize("change, words", [({"order": "12345"}, "9 digits"), ({"ship": ""}, "Sea or Air"), ({"box": "40x30"}, "Box size"), ({"gross": "13.500"}, "at most 12.000"),
+@pytest.mark.parametrize("change, words", [({"order": "12345678X"}, "not a number"), ({"ship": ""}, "Sea or Air"), ({"box": "40x30"}, "Box size"), ({"gross": "13.500"}, "at most 12.000"),
                                            ({"gross": "9.000"}, "gross must be more than net"), ({"pieces": "x"}, "whole number"), ({"first": "5"}, "in another line too")])
 def test_enter_anyway_never_skips_what_the_erp_needs(change, words):
     sheet = odd_carton(); sheet.rows[1].pieces = sheet.rows[1].total = 8; sheet.total = 178; sheet.rows[2].gross = 10400

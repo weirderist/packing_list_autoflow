@@ -59,7 +59,7 @@ def _plain(style: str) -> str:
 
 
 def same_style(sheet_style: str, erp_style: str, exact: bool = False) -> bool:
-    """Handwriting mixes up S and 5, O and 0. The order number has already matched, so this only confirms it. `exact`: for orders with 6 digits. Their neighbours are
-    real orders too, and their styles are often numbers like 13500100 and 13500200, so every sign counts."""
+    """Handwriting mixes up S and 5, O and 0. The order number has already matched, so this only confirms it. `exact`: every sign counts,
+    for orders whose number does not have 9 digits (their neighbours are real orders too, with styles like 13500100 and 13500200) and for numbers that stand for several styles."""
     a, b = _plain(sheet_style), _plain(erp_style)
     return bool(a and b) and (a == b if exact else SequenceMatcher(None, a, b, autojunk=False).ratio() >= 0.7)

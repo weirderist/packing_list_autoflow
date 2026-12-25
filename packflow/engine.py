@@ -18,10 +18,10 @@ from pathlib import Path
 
 from . import checks, correct, inbox, paths, settings
 from .inbox import Refused
-from .known import Known, not_found, sure_number
+from .known import Known, by_style, not_found, sure_number
 from .older import sha256
 from .reader import ReaderError
-from .sheet import Sheet, colour_key
+from .sheet import Sheet, colour_key, same_style
 from .store import OPEN, Store, reason, to_sheet
 
 log = logging.getLogger("packflow")
@@ -679,7 +679,7 @@ class Engine:
     def _drop_repeats(self, done: dict) -> None:
         """Another photo of the packing list that is now entered: nobody has to correct that one any more."""
         for other in self.store.in_state("skipped", "no_order"):
-            if other["order_no"] == done["order_no"] and _same_list(other, done):
+            if other["order_no"] == done["order_no"] and _same_list(other, done, by_style(done["order_no"], self.known.orders)):
                 self.store.move(other["id"], ["skipped", "no_order"], "already", problems=[reason(f"Order {done['order_no']} {_where(done)}")])
 
     # --- reading thread
@@ -741,7 +741,7 @@ class Engine:
         if twin := self.store.same_photo(record, fingerprint, chosen.practice):
             return "already", {"problems": [reason(f"The same photo {_where(twin)}")]}
         try:
-            orders = {no: styles for no, styles in self.known.orders.items() if len(no) == 9}         # the ERP's list settles no order with 6 digits: a person does
+            orders = {no: styles for no, styles in self.known.orders.items() if len(no) == 9}         # the ERP's list settles only the usual ones, a person every other
             reading = self._parts.read_photo(photo, orders=orders) if orders else self._parts.read_photo(photo)
             values = {"page": str(reading.page or ""), "boxes": [[int(n) for n in box] for box in reading.row_boxes or []]}
             sheet = reading.sheet
@@ -769,17 +769,19 @@ class Engine:
         if problems and sure_number(sheet):
             mine = {**record, "order_no": sheet.order, "sheet": asdict(sheet)}
             for twin in self.store.same_orders(mine, practice):
-                if _same_list(mine, twin):
+                if _same_list(mine, twin, by_style(sheet.order, self.known.orders)):
                     return "already", {"problems": [reason(f"Order {sheet.order} {_where(twin)}")]}
         if self.known.orders and sure_number(sheet) and (sheet.order not in self.known.orders or problems and sheet.order in self.known.entries):
             return "looking", {"problems": problems}
         return ("skipped" if problems else "ready"), {"problems": problems}
 
 
-def _same_list(one: dict, other: dict) -> bool:
-    """Two sheets of the same order are the same packing list when the order number and the colour are clear on both and equal."""
+def _same_list(one: dict, other: dict, exact: bool = False) -> bool:
+    """Two sheets of the same order are the same packing list when the order number and the colour are clear on both and equal.
+    `exact`: the number stands for several styles, so the style must be the same too."""
     a, b = (to_sheet(r) if r["sheet"] else None for r in (one, other))
-    return bool(a and b) and all(sure_number(s) and "colour" not in s.doubts for s in (a, b)) and colour_key(a.colour) == colour_key(b.colour)
+    return bool(a and b) and all(sure_number(s) and "colour" not in s.doubts for s in (a, b)) and colour_key(a.colour) == colour_key(b.colour) and (
+        not exact or same_style(a.style, b.style, True))
 
 
 def _where(twin: dict) -> str:
