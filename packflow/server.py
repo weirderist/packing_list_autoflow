@@ -18,6 +18,7 @@ import urllib.error
 import urllib.request
 import webbrowser
 import winreg
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -165,6 +166,12 @@ class App:
             with settings.LOCK:
                 settings.save(settings.changed(settings.load(), form))
         return settings.load().public()
+
+    def for_real(self, batch: int, practice_off: bool) -> None:
+        def turn_off():
+            with settings.LOCK:
+                settings.save(replace(settings.load(), practice=False))
+        self.engine.enter_for_real(batch, turn_off if practice_off else None)
 
     def for_training(self) -> dict:
         file, count = learning.pack(self.store)
@@ -314,7 +321,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/remove": engine.remove(number)
         elif path == "/api/in_erp": engine.found_in_erp(number, True)
         elif path == "/api/not_in_erp": engine.found_in_erp(number, False)
-        elif path == "/api/for_real": engine.enter_for_real(number)
+        elif path == "/api/for_real": app.for_real(number, "practice_off" in ask)
         elif path == "/api/add": engine.add(ask.get("group", "")[:64], ask.get("name", ""), body)
         elif path == "/api/added": return {"batch": engine.all_added(ask.get("group", "")[:64])}
         elif path == "/api/new_photo": app.new_photo(number, ask.get("name", ""), body)

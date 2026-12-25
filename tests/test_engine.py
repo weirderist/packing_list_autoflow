@@ -350,6 +350,30 @@ def test_practised_sheets_can_be_entered_for_real(run):
     assert r.states() == ["entered"] * 2 and r.world.saved == [A, B]
 
 
+def test_practice_mode_is_turned_off_with_the_same_yes_but_never_while_something_runs(run):
+    import dataclasses
+    r, asked = run(practice=True), []
+
+    def turn_off():
+        asked.append(1)
+        settings.save(dataclasses.replace(settings.load(), practice=False))
+    r.go(A)
+    r.wait()
+    gate = r.world.hold("read", B)
+    r.go(B)
+    r.at("read", B)
+    with pytest.raises(Refused, match="Wait until they are done"):            # the open ERP session was opened for practice
+        r.engine.enter_for_real(1, turn_off)
+    gate.set()
+    r.wait()
+    with pytest.raises(Refused, match="no practised sheets"):
+        r.engine.enter_for_real(77, turn_off)
+    assert not asked and settings.load().practice and r.world.saved == []
+    r.engine.enter_for_real(1, turn_off)
+    r.wait()
+    assert asked == [1] and r.world.saved == [A] and r.states(1) == ["entered"] and r.states(2) == ["practised"]
+
+
 def test_what_only_a_person_can_fix_pauses_the_batch(run):
     r = run()
     r.world.login_fails = "The ERP did not accept the password"

@@ -5,7 +5,7 @@ import threading
 import pytest
 from playwright.sync_api import expect, sync_playwright
 
-from packflow import inbox, phones, server
+from packflow import inbox, phones, server, settings
 from test_relay_client import FakeRelay, picture, put
 from tests.fakes import HEAD, World, lists, until
 
@@ -110,7 +110,6 @@ def test_practised_sheets_for_real_and_a_new_photo(page):
     page.get_by_role("button", name="Start", exact=True).click()
     expect(page.get_by_text("Practised, not saved", exact=True)).to_be_visible()
     expect(page.get_by_role("cell", name="New photo needed")).to_be_visible()
-    expect(page.get_by_role("button", name="Enter these for real")).to_have_count(0)
     assert page.world.practised == [A] and page.world.saved == []
 
     page.get_by_role("button", name="Open sheet 2").click()
@@ -128,6 +127,28 @@ def test_practised_sheets_for_real_and_a_new_photo(page):
     page.get_by_role("button", name="Enter for real", exact=True).click()
     expect(page.get_by_text("Entered", exact=True)).to_have_count(2)
     assert page.world.saved == [A, B]
+
+
+def test_after_practice_the_page_says_that_nothing_was_saved_and_one_button_changes_that(page):
+    """25 Dec: the users saw everything typed into the ERP and the window close, and looked for the list in vain."""
+    login(page)
+    page.set_input_files("#files", [photo(page, "a.jpg", A), photo(page, "b.jpg", B)])
+    expect(page.get_by_text("Practice mode is on: the sheets are typed into the ERP, but nothing is saved.")).to_be_visible()
+    page.get_by_role("button", name="Start", exact=True).click()
+    expect(page.get_by_role("heading", name="Nothing was saved in the ERP")).to_be_visible()
+    expect(page.get_by_text("2 sheets were only practised in batch 1: typed into the ERP and closed without saving.")).to_be_visible()
+    expect(page.get_by_role("button", name="Enter these for real")).to_have_count(1)
+    page.get_by_role("button", name="Enter these for real").click()
+    expect(page.locator("dialog")).to_contain_text("2 practised sheets will be typed again and saved in the ERP. Practice mode is turned off: from now on every sheet is saved.")
+    page.locator("dialog").get_by_role("button", name="Cancel").click()
+    expect(page.locator("#practice")).to_be_visible()
+    assert page.world.saved == [] and settings.load().practice
+    page.get_by_role("button", name="Enter these for real").click()
+    page.get_by_role("button", name="Enter for real", exact=True).click()
+    expect(page.get_by_text("Entered", exact=True)).to_have_count(2)
+    expect(page.locator("#practice")).to_be_hidden()
+    expect(page.get_by_role("heading", name="Nothing was saved in the ERP")).to_have_count(0)
+    assert page.world.saved == [A, B] and not settings.load().practice
 
 
 def test_phone_code_and_phone_photos(page):

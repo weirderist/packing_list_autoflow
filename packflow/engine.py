@@ -261,11 +261,23 @@ class Engine:
             self._enter_again([sheet])
             return answer
 
-    def enter_for_real(self, batch: int) -> None:
-        """Sheets that were only practised go through again, now with SAVE."""
-        if self._load_settings().practice:
-            raise Refused("Turn practice mode off in Settings first")
-        self._again([s["id"] for s in self.store.in_state("practised", batch=batch)], ["practised"], "This batch has no practised sheets", {}, keep=True)
+    def enter_for_real(self, batch: int, turn_off: Callable[[], None] | None = None) -> None:
+        """Sheets that were only practised go through again, now with SAVE. `turn_off` turns practice mode off, when the person has agreed to that too:
+        only while nothing is running, because an open ERP session goes on as it was opened."""
+        self._load()
+        none = "This batch has no practised sheets"
+        with self.changed:
+            practised = [s["id"] for s in self.store.in_state("practised", batch=batch)]
+            if self._load_settings().practice:
+                if turn_off is None:
+                    raise Refused("Turn practice mode off in Settings first")
+                if self.mode != "idle":
+                    raise Refused("Sheets are being entered. Wait until they are done, then try again.")
+                if not practised:
+                    raise Refused(none)
+                self._prepare()
+                turn_off()
+            self._again(practised, ["practised"], none, {}, keep=True)
 
     def _again(self, sheets: list[int], before: list[str], refusal: str, values: dict, keep: bool = False) -> None:
         self._load()

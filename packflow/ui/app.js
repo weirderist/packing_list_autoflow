@@ -123,7 +123,7 @@ async function refresh() {
 
 const SCREENS = {
   main(s) {
-    draw(s.mode !== "idle" ? runPanel(s) : s.missing.length ? firstPanel(s) : idlePanel(s), ...phoneNotes(s.phone), ...statusPart(s),
+    draw(...practisedPanel(s), s.mode !== "idle" ? runPanel(s) : s.missing.length ? firstPanel(s) : idlePanel(s), ...phoneNotes(s.phone), ...statusPart(s),
       s.inbox.other.length > 0 && el("p", { class: "notice" }, "Not used, because only JPG and PNG photos can be read: " + s.inbox.other.join(", ")),
       ...queueTable(s), ...attentionTable(s.attention), ...noOrderTable(s.no_order), ...alreadyTable(s), ...(s.batch ? lastBatch(s.batch, s.mode) : []));
   },
@@ -175,7 +175,8 @@ function idlePanel(s) {
   if (ready.length) lines.push(ready.length === 1 ? `${count(sheets, "sheet")} to enter.` : `${count(sheets, "sheet")} to enter. The batch that came first is entered first.`);
   if (coming) lines.push("More photos are arriving.");
   if (!ready.length && !coming) lines.push("Drop photos of packing lists here, or put them in the Inbox folder. A photo leaves the Inbox when the program has taken it. Photos added together are one batch.");
-  const add = button("Add photos", () => $("files").click(), ready.length ? "" : "main big");
+  if (s.practice && ready.length) lines.push("Practice mode is on: the sheets are typed into the ERP, but nothing is saved. To save them, turn practice mode off in Settings.");
+  const add = button("Add photos", () => $("files").click(), ready.length || practisedPanel(s).length ? "" : "main big");
   const folder = button("Open Inbox folder", () => act("open_inbox"));
   return el("section", { class: "panel" },
     el("div", { class: "grow" }, el("h2", {}, ready.length ? `${count(ready.length, "batch", "batches")} waiting` : "No new photos"), lines.map(l => el("p", {}, l))),
@@ -254,16 +255,26 @@ function lastBatch(b, mode) {
   if (mode === "idle" && kept.sheets.length < b.sheets.length && kept.sheets.every(x => [...OPEN, "already"].includes(x.state))) return [];     // cleared: it is in History
   const text = b.ended ? `${BATCH[b.state]} ${when(b.ended)}. ${summary(b)}` : summary(b);
   return [el("div", { class: "title", style: "margin-top: 22px" }, el("div", {}, el("h2", {}, `Batch ${b.id}`), el("p", {}, text)),
-    el("div", { class: "buttons" }, forReal(b), mode === "idle" && csvLink(b.id))), restTable(kept, [...OPEN, "already"])].filter(Boolean);
+    el("div", { class: "buttons" }, !practisedPanel(state).length && forReal(b), mode === "idle" && csvLink(b.id))), restTable(kept, [...OPEN, "already"])].filter(Boolean);
 }
 
-function forReal(b) {
-  return b.counts.practised && !state.practice ? button("Enter these for real", async () => {
-    if (await ask(`${count(b.counts.practised, "practised sheet")} will be typed again and saved in the ERP.`, "Enter for real")) {
-      await act("for_real?id=" + b.id);
+// What was only practised is not in the ERP. Said in large type, because everything else looked as if it had been entered.
+function practisedPanel(s) {
+  const n = s.mode === "idle" && s.batch ? s.batch.sheets.filter(x => x.state === "practised" && !x.cleared).length : 0;
+  return !n ? [] : [el("section", { class: "panel" },
+    el("div", { class: "grow" }, el("h2", {}, "Nothing was saved in the ERP"),
+      el("p", {}, `${n === 1 ? "1 sheet was" : `${n} sheets were`} only practised in batch ${s.batch.id}: typed into the ERP and closed without saving.`)),
+    el("div", { class: "buttons" }, forReal(s.batch, "main big")))];
+}
+
+function forReal(b, kind = "") {
+  const off = state.practice;                                            // practice mode is turned off only while nothing runs, and only after a yes to exactly that
+  return b.counts.practised && !(off && state.mode !== "idle") ? button("Enter these for real", async () => {
+    if (await ask(`${count(b.counts.practised, "practised sheet")} will be typed again and saved in the ERP.${off ? " Practice mode is turned off: from now on every sheet is saved." : ""}`, "Enter for real")) {
+      await act(`for_real?id=${b.id}${off ? "&practice_off=1" : ""}`);
       go("main");
     }
-  }) : null;
+  }, kind) : null;
 }
 
 function summary(b) {

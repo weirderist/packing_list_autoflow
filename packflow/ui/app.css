@@ -32,6 +32,7 @@ button.small, .button.small { min-height: 34px; padding: 3px 14px; }
 .panel p { margin-top: 5px; color: var(--soft); }
 .panel .bad { color: var(--bad); font-weight: 600; }
 .panel .buttons { flex: none; }
+.panel + .panel { margin-top: 14px; }
 progress { display: block; width: 100%; height: 12px; margin-top: 12px; appearance: none; border: 1px solid var(--line); background: var(--back); }
 progress::-webkit-progress-bar { background: var(--back); }
 progress::-webkit-progress-value { background: var(--accent); }
