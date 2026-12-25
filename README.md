@@ -3,7 +3,7 @@
 Reads photos of handwritten packing lists and enters them into the ERP, in batches, on ordinary Windows PCs.
 No AI service and no paid service: everything is read on the PC.
 
-**This is a beta.** It reads handwritten sheets in [one format](docs/packing-list-format.pdf), in blue or black pen on white paper. A notebook page with lines is read best. Paper without lines and printed table forms that are filled in by hand are read too; there a person has to compare every line. Many sheets still need a person to correct some lines before they are entered. A new version comes about every week.
+**This is a beta.** It reads handwritten sheets in [one format](docs/packing-list-format.pdf), in blue or black pen on white paper. A notebook page with lines is read best. Paper without lines is read too, and so are printed table forms that are filled in by hand; there a person compares the whole sheet once. Many sheets still need a person to answer a few questions before they are entered.
 
 - A sheet is entered only when every check passes: carton numbers, cartons x pieces, page total, box weights, and the order in the ERP.
 - A sheet that was read without a doubt is entered by itself. If a person should compare every sheet first, choose that in Settings.
