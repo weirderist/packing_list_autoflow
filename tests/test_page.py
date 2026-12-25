@@ -278,6 +278,7 @@ def test_close_asks_during_a_batch_and_then_closes_the_window(page):
     page.set_input_files("#files", [photo(page, "a.jpg", A)])
     page.get_by_role("button", name="Start", exact=True).click()
     until(lambda: ("read", A) in page.world.reached)
+    expect(page.get_by_role("button", name="Pause all")).to_be_visible()       # the page knows that the batch runs
     page.get_by_role("button", name="Close", exact=True).click()
     page.locator("#ask").get_by_role("button", name="Cancel").click()
     expect(page.get_by_role("button", name="Pause all")).to_be_visible()       # nothing has ended
@@ -661,7 +662,7 @@ def test_an_overruled_weight_is_asked_again_when_it_changes(page):
     if page.locator(".ask").count():                                       # back within the same second it is still shown as the table
         as_table(page)
     expect(page.get_by_label("Entered anyway")).to_be_checked()
-    expect(in_table(page, "Enter anyway")).to_be_visible()                 # for the ordered pieces
+    expect(in_table(page, "Enter anyway")).to_be_hidden()                  # the ordered pieces have a tick of their own
     page.get_by_label("Line 2 net").fill("7.300")
     expect(page.locator(".reasons")).to_contain_text("Carton 4: gross 9.000 and net 7.300 do not fit a known box")
     expect(page.get_by_label("Entered anyway")).to_have_count(0)
