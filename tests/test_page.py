@@ -598,6 +598,33 @@ def test_a_sheet_with_many_open_lines_is_compared_as_a_whole_after_the_questions
     until(lambda: page.world.saved == [A])
 
 
+def test_an_unclear_line_with_an_unusual_weight_is_asked_once(page):
+    """It was asked twice in a row, first "not clear", then "does not fit", and the second time looked like a fault."""
+    plain = page.world.read_photo
+
+    def read_photo(path, orders=None):
+        got = plain(path, orders)
+        got.sheet.rows[1].doubts = ["net weight"]
+        return got
+    page.world.read_photo = read_photo
+    login(page, practice=False)
+    page.set_input_files("#files", [photo(page, "a.jpg", A + " odd")])
+    page.get_by_role("button", name="Start", exact=True).click()
+    page.get_by_role("button", name="Open sheet 1").click()
+    expect(page.locator(".ask h3")).to_have_text("Carton 4. Not clear: the net weight")
+    expect(page.locator(".ask .misfit")).to_contain_text("net 2.000 is not usual for 6 pieces")
+    page.wait_for_timeout(450)
+    page.get_by_label("Net kg").press("Enter")                                       # Enter never answers for an unusual weight
+    expect(page.locator(".ask h3")).to_have_text("Carton 4. Something does not fit")
+    page.reload()
+    page.get_by_role("button", name="Open sheet 1").click()
+    expect(page.locator(".ask h3")).to_have_text("Carton 4. Not clear: the net weight")
+    page.wait_for_timeout(450)
+    page.get_by_role("button", name="This is right. We counted again.").click()
+    until(lambda: page.world.saved == [A])
+    assert any("not usual" in text for text in page.world.typed[-1][1])
+
+
 def test_a_printed_form_asks_its_unclear_line_and_then_shows_the_whole_table_once(page):
     login(page, practice=False)
     page.set_input_files("#files", [photo(page, "a.jpg", A + " printed")])

@@ -739,7 +739,8 @@ function askScreen(s, title, from, key) {
     now = open[0];
     often.set(now.text, (often.get(now.text) || 0) + 1);
     if (often.get(now.text) === 3) tell("question", `Shown 3 times: ${now.text}`, now.problems.map(p => p.text).join("\n"));
-    const q = now, counted = q.problems.filter(p => p.confirm), only = !q.yes && counted.length > 0 && counted.length === q.problems.length;
+    const q = now, counted = q.problems.filter(p => p.confirm), all = counted.length > 0 && counted.length === q.problems.length, only = !q.yes && all;
+    const both = q.yes && all && q.row;                                  // the line is unclear and its weight unusual: one click answers both, Enter only the first
     const input = (from, name, label) => el("label", { class: name }, el("span", {}, label), el("input", { type: "text", value: from[name] ?? "", autocomplete: "off", spellcheck: false,
       class: q.red.includes(name) ? "unclear" : "", oninput(e) { from[name] = e.target.value; } }));
     const ship = () => el("div", { class: "by", role: "radiogroup", "aria-label": "Ship" }, [["SEA", "Sea"], ["AIR", "Air"]].map(([value, text]) => el("label", { class: "choice" },
@@ -752,8 +753,12 @@ function askScreen(s, title, from, key) {
         if (!ready()) return;
         form.confirmed = [...form.confirmed, counted[0].text];
         look(q);
+      }, "main big") : both ? button(yesTo(counted[0]), () => {
+        if (!ready()) return;
+        form.confirmed = [...form.confirmed, ...counted.map(p => p.text)];
+        yes();
       }, "main big") : button(q.lost ? "No line is missing" : q.yes ? "This is right" : "Check again", yes, "main big"),
-        q.lost && button("A line is missing", () => { addLine(form); table(false); }), only && button(q.fields?.includes("colour") ? "I changed the colour" : "I changed a number", yes), button("Show the whole sheet", () => { say(""); table(false); })),
+        q.lost && button("A line is missing", () => { addLine(form); table(false); }), (only || both) && button(q.fields?.includes("colour") ? "I changed the colour" : "I changed a number", yes), button("Show the whole sheet", () => { say(""); table(false); })),
       el("p", { class: "hint" }, q.yes ? "Compare the numbers with the photo. Put wrong ones right, then press Enter." : only ? "Look into the carton or at the paper. Click the button only when it is true." : "Put it right, then press Enter.")].filter(Boolean));
     card.onkeydown = event => {
       if (event.key !== "Enter" || event.target.type === "button") return;
