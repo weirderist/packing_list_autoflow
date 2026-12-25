@@ -283,6 +283,8 @@ def test_cartons_counted_by_box_need_both_readers():
     for one, two in ((said, none), (said, other), (none, none)):        # a number that only one of them saw proves nothing, and is no question either
         sheet = join([read(one), read(two)])
         assert sheet.by_box == {} and sheet.box == "40x30x40" and "box size" not in sheet.doubts
+    many = {4: "BOX: 40x30x40 = 188"}                                   # "18 B": more cartons than the page has
+    assert join([read(many), read(many)]).by_box == {}
 
 
 def ship_looks(*pairs):

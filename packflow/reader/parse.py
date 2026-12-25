@@ -452,6 +452,10 @@ LABELS = {"style": ("STYLENO", "STYLE", "STYLENAME", "STYLENUMBER"), "order": ("
 HARMLESS = re.compile(r"\W*(?:DATE|DT|BUYER|SUPPLIER|PACKING ?LIST)\b")
 STYLE_LIKE = re.compile(r"(?:[A-Z]{1,2}[ .\-]+)?[A-Z]\d\d[A-Z]\d\d[ .\-]+[A-Z][A-Z .\-]*[ .\-]\d{2,4}[A-Z]?")         # no colour looks like this
 BOX_COUNT = re.compile(r"(\d\d ?[X×*] ?\d\d ?[X×*] ?\d\d) ?[=\-:.] ?(\d{1,3})(?!\d| ?[X×*])")       # 40x30x40 = 12: so many cartons of that size
+BOX_NAMED = re.compile(r"(\d\d ?[X×*] ?\d\d ?[X×*] ?\d\d ?[=\-:.] ?\d{1,3}) ?B ?0? ?[X×*]?(?:ES)?(?=[^A-Z\d]|$)")       # = 18 BOX
+# "= 18 Box" read as 1880 or 1860: no page has a thousand cartons of one size. The size stays, the count is not known.
+BOX_NO_COUNT = re.compile(r"(\d\d ?[X×*] ?\d\d ?[X×*] ?\d\d ?[=\-:.]) ?\d{4,}(?= ?\d\d ?[X×*]|[^\dX×*]|$)(?! ?[X×*])")
+BOX_SIGNS = re.compile(r"[\dOI]{2} ?[X×*T]? ?[\dOI]{2} ?[X×*T] ?[\dOI]{2}")
 BOX_WORDS = re.compile(r"\b(?:FULL|BIG|LARGE|SMALL|HALF|AND|CTN|CARTON)\b")
 DATE = re.compile(r"\D{0,8}(?:0?[1-9]|[12]\d|3[01])[-./ ]{1,3}(?:0?[1-9]|1[0-2])[-./ ]{1,3}(?:20)?\d\d\W*")
 MODES = {"SEA": "SEA", "BYSEA": "SEA", "AIR": "AIR", "BYAIR": "AIR"}
@@ -546,6 +550,7 @@ def entries(line: Written) -> list[Written]:
 def _box_line(value: str) -> str:
     value = BOX_WORDS.sub(" ", value).replace("O", "0").replace("I", "1")
     value = re.sub(r"(?<=\d) ?T ?(?=\d\d(?!\d))", "X", value)                                                    # 40x30T20
+    value = BOX_NO_COUNT.sub(r"\1 ", BOX_NAMED.sub(r"\1", value))
     return re.sub(r"(?<!\d)([1-9]\d)([1-9]\d) ?(?=[X×*] ?\d\d(?!\d| ?[X×*]))", r"\1X\2", value)               # 4030x40: no side of a carton has four digits
 
 
@@ -571,7 +576,7 @@ def _header(lines: list[tuple[int, Written]], sheet: Sheet, head: dict[str, floa
         if is_columns(line.text):
             continue
         if name:
-            seen.setdefault(name, []).append((value, sure))
+            seen.setdefault(name, []).append((value, sure if name != "box" else _sure_of_boxes(line, at)))
         elif TWO_X.search(value) and _boxes_in(re.sub(r"^[^\d:]{0,14}[ :.\-=]*(?=\d)", "", value)):       # nothing else has two x between numbers
             seen.setdefault("box", []).append((re.sub(r"^[^\d:]{0,14}[ :.\-=]*(?=\d)", "", value), sure))
         elif _mode(line.text):
@@ -659,6 +664,12 @@ def _total(text: str) -> int | None:
 def _is_corrections(text: str) -> bool:
     word = re.sub(r"[^A-Z0-9]", "", text.upper())
     return min(distance(word, "CORRECTIONS"), distance(word, "CORRECTION")) <= 3
+
+
+def _sure_of_boxes(line: Written, at: int) -> float:
+    """How sure the signs of the sizes are. What stands behind them, "= 18 Box", is no part of a size."""
+    signs = [i for m in BOX_SIGNS.finditer(line.text.upper(), at) for i in range(*m.span()) if line.text[i] != " "]
+    return min(line.confidence[i] for i in signs) if signs and len(line.confidence) == len(line.text) else _sure(line, (at, len(line.text)))
 
 
 def _sure(line: Written, span: Span) -> float:

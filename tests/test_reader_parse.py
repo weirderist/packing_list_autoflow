@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import random
 
+import re
+
 import pytest
 
 from packflow.checks import check
@@ -356,6 +358,26 @@ def test_a_scrap_above_the_heading_is_no_question(top, asks):
 def test_cartons_counted_by_box(line, box, counts):
     sheet = parse([Written("header", t, (0.95,) * len(t)) for t in ("STYLE NO: T10S54-ABC-ROSE-551", "ORDER NO: 990000001", "SHIP: SEA", line)]).sheet
     assert sheet.box == box and sheet.by_box == counts and "box size" not in sheet.doubts
+
+
+@pytest.mark.parametrize("line, box, counts", [
+    ("BOX - 40x30x40=18BOX 40x30x20=4", "40x30x40, 40x30x20", {"40x30x40": 18, "40x30x20": 4}), ("BOX - 40x30x40 = 18 BOX 40x30x20 = 4 BOX", "40x30x40, 40x30x20", {"40x30x40": 18, "40x30x20": 4}),
+    ("B0X- 40x30x40=1880 40x30x20=4", "40x30x40, 40x30x20", {"40x30x20": 4}), ("BOX-4Ox30x40=186040x30x20=4", "40x30x40, 40x30x20", {"40x30x20": 4}), ("BOX 40x30x40=18B", "40x30x40", {"40x30x40": 18}),
+    ("BOX 40x30x40=180 40x30x20=80", "40x30x40, 40x30x20", {"40x30x40": 180, "40x30x20": 80})])
+def test_the_word_box_behind_the_count_says_nothing_about_the_size(line, box, counts):
+    """25 Dec: both readers saw both sizes clearly, and the box size was asked, because "18 Box" had been read as 1880 and 1860."""
+    head = [Written("header", t, (0.95,) * len(t)) for t in ("STYLE NO: T10S54-ABC-ROSE-551", "ORDER NO: 990000001", "SHIP: SEA")]
+    found = parse([*head, Written("header", line, (0.95,) * len(line))])
+    assert found.sheet.box == box and found.sheet.by_box == counts and "box size" not in found.sheet.doubts
+    at = re.search("[04O]{2}x30x40", line).start()                       # the size is sure, the label and the count are not
+    one = line[:line.index("=") + 3]
+    assert parse([*head, Written("header", one, (0.4,) * at + (0.95,) * 8 + (0.4,) * (len(one) - at - 8))]).head["box"] == 0.95
+
+
+@pytest.mark.parametrize("line", ["BOX 40x30x40=1240x30x20=3", "BOX 40x30x40=12 40x30x201", "BOX 40x30x40 1880", "BOX 40x30x4018", "BOX 40x30x40=1240 30x20=3", "BOX 40x30x40=1860x30x20=4"])
+def test_a_box_size_that_can_be_two_things_is_asked(line):
+    sheet = parse([Written("header", t, (0.95,) * len(t)) for t in ("STYLE NO: T10S54-ABC-ROSE-551", "ORDER NO: 990000001", "SHIP: SEA", line)]).sheet
+    assert "box size" in sheet.doubts
 
 
 @pytest.mark.parametrize("text, heading", [("A NO :: 100200", True), ("AR NO 100200", True), ("COLOUR : BLUE", True), ("SMOKY ROSEWOOD", True), ("1-34-1x15-15-3.400 2.100", False),
