@@ -278,7 +278,7 @@ def test_close_asks_during_a_batch_and_then_closes_the_window(page):
     page.set_input_files("#files", [photo(page, "a.jpg", A)])
     page.get_by_role("button", name="Start", exact=True).click()
     until(lambda: ("read", A) in page.world.reached)
-    expect(page.get_by_role("button", name="Pause all")).to_be_visible()       # the page knows that the batch runs
+    page.evaluate("state = { ...state, mode: 'idle' }")                         # the page has not heard yet that the batch runs
     page.get_by_role("button", name="Close", exact=True).click()
     page.locator("#ask").get_by_role("button", name="Cancel").click()
     expect(page.get_by_role("button", name="Pause all")).to_be_visible()       # nothing has ended
@@ -474,7 +474,7 @@ def test_only_what_is_not_clear_is_asked_and_then_the_whole_sheet_is_shown(page)
     page.wait_for_timeout(420)
     page.get_by_label("Net kg").fill("5.000")
     page.keyboard.press("Enter")
-    expect(page.locator(".reasons")).to_have_text("Everything fits. Compare the whole sheet with the photo once, then send it.")
+    expect(page.locator(".reasons")).to_have_text("Everything fits. Compare the whole sheet with the photo once: is every line there, also the last one? Then send it.")
     page.wait_for_timeout(420)
     page.keyboard.press("Enter")
     assert page.world.saved == []                                                    # Enter alone never sends a sheet

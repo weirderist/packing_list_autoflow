@@ -510,7 +510,7 @@ function correctScreen(s, title, from) {
         look();
       } }), "Entered anyway"))));
     if (short) list.append(el("li", {}, button(`Show ${rest.length - SHOWN} more`, () => { all = true; judge(answer); }, "small")));
-    if (!open.length) list.append(el("li", { class: "good" }, tables.get(key) ? "Everything fits. Compare the whole sheet with the photo once, then send it." : "Everything fits."));
+    if (!open.length) list.append(el("li", { class: "good" }, tables.get(key) ? "Everything fits. Compare the whole sheet with the photo once: is every line there, also the last one? Then send it." : "Everything fits."));
     anyway.hidden = !answer.anyway.over.length;
     list.classList.toggle("fits", !open.length);
     list.classList.toggle("calm", open.length > 0 && open.every(p => p.code === "compare") && !told.length);
@@ -830,7 +830,9 @@ $("nav-update").addEventListener("click", async () => {
   go("update");
   if (state?.update.installed && !["checking", "loading", "testing", "ready"].includes(state.update.step)) await act("update_look");
 });
-const mayEnd = async yes => !state || state.mode === "idle" || await ask("Sheets are being entered. What is left stays in the queue until the next start.", yes);
+// The program itself is asked: just after Start this page may not have heard yet that a batch runs. Without an answer the last known state counts.
+const running = async () => { try { return (await api("state")).mode !== "idle"; } catch { return Boolean(state) && state.mode !== "idle"; } };
+const mayEnd = async yes => !await running() || await ask("Sheets are being entered. What is left stays in the queue until the next start.", yes);
 $("nav-restart").addEventListener("click", async () => {
   if (await mayEnd("Restart")) startAgain("restart", 60, "The program is starting again.");
 });
