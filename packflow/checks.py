@@ -120,7 +120,8 @@ def _by_box(sheet: Sheet) -> list[Problem]:
     if all(have[size] == n for size, n in sheet.by_box.items()):
         return []
     said = " and ".join(f"{n} {'carton' if n == 1 else 'cartons'} of {size}" for size, n in sheet.by_box.items())
-    return [Problem("box_count", f"The paper says {said}, but by the weights there are {' and '.join(str(have[size]) for size in sheet.by_box)}. Compare gross and net of every line")]
+    lost = "Is a line missing? If not, compare" if sum(sheet.by_box.values()) > sum(have[size] for size in sheet.by_box) else "Compare"
+    return [Problem("box_count", f"The paper says {said}, but by the weights there are {' and '.join(str(have[size]) for size in sheet.by_box)}. {lost} gross and net of every line")]
 
 
 def _boxes(sheet: Sheet) -> list[Problem]:

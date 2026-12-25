@@ -53,12 +53,16 @@ async function act(path, body = "", after = null) {
   await refresh();
 }
 
-// `points`: a list below the question. `promise`: what the person has to tick before "yes" can be clicked.
-function ask(text, yes, no = "Cancel", points = [], promise = "") {
+// `points`: a list below the question. `promise`: what the person has to tick before "yes" can be clicked. `careful`: Enter alone means no.
+let greyed = 0;
+function ask(text, yes, no = "Cancel", points = [], promise = "", careful = false) {
   const box = $("ask"), agreed = box.querySelector("button");
   box.querySelector(".more").replaceChildren(...[points.length > 0 && el("ul", { tabIndex: 0 }, points.map(t => el("li", {}, t))),
     promise && el("label", { class: "tick" }, el("input", { type: "checkbox", onchange(e) { agreed.disabled = !e.target.checked; } }), promise)].filter(Boolean));
-  agreed.disabled = Boolean(promise);
+  // The key press or the double click that opened the question must not answer it too.
+  agreed.disabled = true;
+  clearTimeout(greyed);
+  if (!promise) greyed = setTimeout(() => { agreed.disabled = false; if (!careful && document.activeElement?.value === "no") agreed.focus(); }, 400);
   box.querySelector("[value=no]").textContent = no;
   box.querySelector("p").textContent = text;
   box.querySelector("button").textContent = yes;
@@ -67,6 +71,7 @@ function ask(text, yes, no = "Cancel", points = [], promise = "") {
   return new Promise(done => box.addEventListener("close", () => done(box.returnValue === "yes"), { once: true }));
 }
 for (const b of $("ask").querySelectorAll("button")) b.addEventListener("click", () => $("ask").close(b.value));
+$("ask").addEventListener("keydown", event => { if (event.repeat && ["Enter", " "].includes(event.key)) event.preventDefault(); });       // a key that is held down
 
 // --- moving between screens
 
@@ -269,11 +274,11 @@ function practisedPanel(s) {
 
 function forReal(b, kind = "") {
   const off = state.practice;                                            // practice mode is turned off only while nothing runs, and only after a yes to exactly that
+  const left = ["held", "cancelled", "arriving"].includes(b.state) ? 0 : leftIn(b);        // they go on together with the practised ones
   return b.counts.practised && !(off && state.mode !== "idle") ? button("Enter these for real", async () => {
-    if (await ask(`${count(b.counts.practised, "practised sheet")} will be typed again and saved in the ERP.${off ? " Practice mode is turned off: from now on every sheet is saved." : ""}`, "Enter for real")) {
-      await act(`for_real?id=${b.id}${off ? "&practice_off=1" : ""}`);
-      go("main");
-    }
+    const text = `${count(b.counts.practised, "practised sheet")} will be typed again and saved in the ERP.${left ? ` ${count(left, "sheet")} of this batch that ${left === 1 ? "is" : "are"} still waiting will be saved too.` : ""}`
+      + (off ? " Practice mode is turned off: from now on every sheet is saved." : "");
+    if (await ask(text, "Enter for real", "Cancel", [], "", true)) act(`for_real?id=${b.id}${off ? "&practice_off=1" : ""}`, "", () => go("main"));
   }, kind) : null;
 }
 

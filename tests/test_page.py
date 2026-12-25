@@ -151,6 +151,47 @@ def test_after_practice_the_page_says_that_nothing_was_saved_and_one_button_chan
     assert page.world.saved == [A, B] and not settings.load().practice
 
 
+def test_a_held_or_hasty_enter_never_turns_practice_mode_off(page):
+    login(page)
+    page.set_input_files("#files", [photo(page, "a.jpg", A)])
+    page.get_by_role("button", name="Start", exact=True).click()
+    start, dialog = page.get_by_role("button", name="Enter these for real"), page.locator("dialog")
+    expect(start).to_be_visible()
+    start.focus()
+    for _ in range(25):                                                              # held down for a second
+        page.keyboard.down("Enter")
+        page.wait_for_timeout(40)
+    page.keyboard.up("Enter")
+    expect(dialog).to_be_visible()
+    page.keyboard.press("Enter")                                                     # Enter alone means Cancel here
+    expect(dialog).to_be_hidden()
+    start.focus()
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(120)
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(600)
+    start.dblclick()
+    page.wait_for_timeout(600)
+    assert settings.load().practice and page.world.saved == []
+
+
+def test_the_question_counts_the_sheets_that_still_wait_and_a_refusal_is_shown(page):
+    login(page)
+    gate = page.world.hold("type", A)
+    page.set_input_files("#files", [photo(page, "a.jpg", A), photo(page, "b.jpg", B)])
+    page.get_by_role("button", name="Start", exact=True).click()
+    until(lambda: ("type", A) in page.world.reached)
+    page.get_by_role("button", name="Stop", exact=True).click()
+    expect(page.get_by_role("heading", name="Stopping after this sheet")).to_be_visible()
+    gate.set()
+    page.get_by_role("button", name="Enter these for real").click()
+    expect(page.locator("dialog")).to_contain_text("1 practised sheet will be typed again and saved in the ERP. 1 sheet of this batch that is still waiting will be saved too.")
+    page.route("**/api/for_real*", lambda route: route.fulfill(status=409, content_type="application/json", body='{"error": "Sheets are being entered. Wait until they are done, then try again."}'))
+    page.get_by_role("button", name="Enter for real", exact=True).click()
+    expect(page.locator("#message")).to_have_text("Sheets are being entered. Wait until they are done, then try again.")
+    assert page.world.saved == []
+
+
 def test_the_page_says_under_which_supplier_the_erp_has_the_list(page):
     """25 Dec: a sheet was saved, but the users were signed in as another supplier and could not find it."""
     page.world.supplier = "DEMO GARMENTS"

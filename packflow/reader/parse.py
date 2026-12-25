@@ -458,6 +458,7 @@ BOX_NO_COUNT = re.compile(r"(\d\d ?[X×*] ?\d\d ?[X×*] ?\d\d ?[=\-:.]) ?\d{4,}(
 BOX_SIGNS = re.compile(r"[\dOI]{2} ?[X×*T]? ?[\dOI]{2} ?[X×*T] ?[\dOI]{2}")
 BOX_WORDS = re.compile(r"\b(?:FULL|BIG|LARGE|SMALL|HALF|AND|CTN|CARTON)\b")
 DATE = re.compile(r"\D{0,8}(?:0?[1-9]|[12]\d|3[01])[-./ ]{1,3}(?:0?[1-9]|1[0-2])[-./ ]{1,3}(?:20)?\d\d\W*")
+MODE_LIKE = str.maketrans("5814", "SSIA")
 MODES = {"SEA": "SEA", "BYSEA": "SEA", "AIR": "AIR", "BYAIR": "AIR"}
 
 
@@ -477,7 +478,10 @@ def modes(lines: Iterable[Written]) -> list[Mode]:
         labelled = line.kind == "header" and _label(text)[0] == "ship"
         if labelled:
             label = re.sub("BY$", "", "".join(text[i] for i in signs[:-3])).replace("0", "O").replace("1", "I")
-            known = word in MODES and any(distance(label, name) <= 3 * len(name) // 8 for name in LABELS["ship"])
+            # "SHIPMENT : A1R SEA": both words stand there and one of them is circled. The first is no part of the label.
+            before = [m for m in MODES.values() if distance(label[-3:].translate(MODE_LIKE), m) <= 1]
+            out += [Mode(m, 0.0, ()) for m in before]
+            known = word in MODES and not before and any(distance(label, name) <= 3 * len(name) // 8 for name in LABELS["ship"])
             out.append(Mode(word, min(line.confidence[i] for i in signs[-3:]) if known and len(line.confidence) == len(text) else 0.0, tuple(line.confidence)))
         spoken = [_mode(text)] if line.kind == "ship" else re.findall(r"(?<![A-Z])(?:SEA|AIR)(?![A-Z])", text)
         out += [Mode(other, 0.0, ()) for other in spoken if not (labelled and other == word)]

@@ -107,12 +107,10 @@ def _join_heading(out: Sheet, first: Sequence[Parsed], second: Sequence[Parsed],
                 out.ship, doubt = mode, False
         if doubt:
             _doubt(out.doubts, HEAD[name])
-    ends = Counter(p.sheet.rows[-1].last for p in (*first, *second) if p.sheet.rows)
-    last = max(ends, key=ends.get, default=0)                           # "4 =" read as 43: no size has more cartons than the page
     for size in out.box.split(", "):                                    # so many cartons of that size, when both readers saw the same number most of the time
         one, two = (Counter(p.sheet.by_box[size] for p in family if size in p.sheet.by_box) for family in (first, second))
         n, times = max((one + two).items(), key=lambda v: v[1], default=(0, 0))
-        if one[n] and two[n] and 2 * times > sum((one + two).values()) and (n <= last or not last):
+        if one[n] and two[n] and 2 * times > sum((one + two).values()):     # also when the page seems to have fewer cartons: a line may be missing
             out.by_box[size] = n
     if orders and HEAD["order"] in out.doubts:
         found = {number for pair in zip(first, second) if (number := listed_order(pair, orders))}

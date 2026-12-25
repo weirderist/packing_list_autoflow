@@ -283,8 +283,8 @@ def test_cartons_counted_by_box_need_both_readers():
     for one, two in ((said, none), (said, other), (none, none)):        # a number that only one of them saw proves nothing, and is no question either
         sheet = join([read(one), read(two)])
         assert sheet.by_box == {} and sheet.box == "40x30x40" and "box size" not in sheet.doubts
-    many = {4: "BOX: 40x30x40 = 188"}                                   # "18 B": more cartons than the page has
-    assert join([read(many), read(many)]).by_box == {}
+    many = {4: "BOX: 40x30x40 = 188"}                                   # more cartons than were read: the count stays, a line may be missing
+    assert join([read(many), read(many)]).by_box == {"40x30x40": 188}
 
 
 def ship_looks(*pairs):
@@ -322,6 +322,20 @@ def test_the_ship_mode_is_asked_when_anything_speaks_against_it(second):
     else:
         readings = ship_looks((SLIPS, CLEAR), *([second] if second else []))
     assert "ship mode" in join(readings).doubts
+
+
+@pytest.mark.parametrize("text", ["SHIPMENT : A1R SEA", "SHIPMENT : 5EA AIR", "SHIPMENT:AIRSEA", "SHIPMENT : AIR SEA", "SHIP : SEAAIR", "SHIP MODE A1R/SEA", "SHIPMENT : SEA A1R", "SHIPMENT : 5E4 AIR"])
+def test_both_words_on_the_line_are_asked_because_one_of_them_is_circled(text):
+    """The last word won when the first was read a little wrong and taken for the end of the label."""
+    assert "ship mode" in join(ship_looks(((text, 0.95), (text, 0.95)), ((text, 0.95), (text, 0.95)))).doubts
+
+
+def test_the_cartons_counted_on_the_paper_tell_of_a_lost_line():
+    """Nine big cartons on the paper, four were read, and the total was misread so that it fits: the count must not be dropped because it is larger than the last carton."""
+    from packflow.checks import check
+    page = {4: "BOX: 40x30x40 = 9, 40x30x20 = 1"}
+    assert [p.text for p in check(join([read(page), read(page)]))] == ["The paper says 9 cartons of 40x30x40 and 1 carton of 40x30x20, but by the weights there are 4 and 1. "
+                                                                      "Is a line missing? If not, compare gross and net of every line"]
 
 
 def test_another_air_on_the_page_keeps_the_question():
