@@ -70,6 +70,8 @@ class World:
             sheet.rows = [Row(i, i, "44/46", 1, 20, 20, 6000, 5000) for i in range(1, 15)]
             sheet.rows[3].doubts, sheet.total, sheet.box = ["net weight"], 280, "40x30x40, 40x30x20"
             sheet.doubts = [BLANK] if what == "blank" else ["order number", "style"]
+        if what == "odd":                           # nothing unclear, but one weight that is not usual
+            sheet.rows, sheet.total = [Row(1, 3, "44/46", 3, 20, 60, 6000, 5000), Row(4, 4, "44/46", 1, 6, 6, 3000, 2000)], 66
         if what == "lost":                          # writing below the table that is no line the reader found
             sheet.doubts = ["page total", f"{MISSED}{sheet.rows[-1].last}"]
         if what == "short":                         # an order number with 6 digits: the reader never takes it as clear

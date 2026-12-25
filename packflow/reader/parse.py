@@ -18,6 +18,7 @@ from ..sheet import Row, Sheet
 NAMES = {"first": "carton numbers", "last": "carton numbers", "size": "size", "cartons": "number of cartons", "pieces": "pieces",
          "total": "line total", "gross": "gross weight", "net": "net weight"}
 BOX_LIKE = re.compile(r"([1-9][05]){3}")         # 604040 can be 60x40x40 without its crosses
+BOX_NO_X = re.compile(r"[1-9][05]\d?[1-9][05]\d?[1-9][05]")         # 60130140 is 60x30x40 with its crosses read as 1
 HEAD = {"style": "style", "order": "order number", "article": "article number", "colour": "colour", "ship": "ship mode", "box": "box size"}
 LINE, LINES, TOTAL, HEADER, CORRECTIONS = "line", "carton lines", "page total", "heading", "corrections"
 
@@ -600,6 +601,7 @@ def _header(lines: list[tuple[int, Written]], sheet: Sheet, head: dict[str, floa
     if "order" not in seen and "article" in seen and len(short) == 1:
         loose.remove(short[0][0])
         seen["order"] = [(short[0][1], short[0][0][1])]
+        _doubt(sheet.doubts, HEAD["order"])
     # What stands above the style and the order is a name, a date or a scrap of the page before. Not when it may be a box size: that would be missed.
     if {"style", "order", "colour"} <= {*seen}:
         loose = [x for x in loose if x not in top or re.search(r"(?<!\d)\d\d\D{1,3}\d\d(?!\d)", x[0].replace("O", "0"))]
@@ -609,7 +611,8 @@ def _header(lines: list[tuple[int, Written]], sheet: Sheet, head: dict[str, floa
         seen["colour"] = [loose.pop()]
     # "Style" stands on a line of its own above "No: 13500100": some buyers have styles of 7 or 8 digits.
     numbers = [(x, m[1]) for x in loose if (m := re.fullmatch(r"(?:[A-Z0-9]{1,2}[ .:\-]+)?(\d{7,8})", x[0]))]
-    if not any(v for v, _ in seen.get("style", ())) and len(numbers) == 1:
+    order = re.sub(r"\D", "", seen["order"][0][0]) if "order" in seen else ""
+    if order and len(order) != 9 and not any(v for v, _ in seen.get("style", ())) and len(numbers) == 1 and not BOX_NO_X.fullmatch(numbers[0][1]):
         loose.remove(numbers[0][0])
         seen["style"] = [(numbers[0][1], numbers[0][0][1])]
         _doubt(sheet.doubts, HEAD["style"])

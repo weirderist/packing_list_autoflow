@@ -631,7 +631,7 @@ function questions(form, open, key) {
   const names = list => list.join(" and the "), entries = list => [...new Set(list.flatMap(d => ENTRY[d] || ["order", "style", "colour", "ship", "box"]))];
   if (above.length && !answered.has(key + "top")) out.push({ at: "top", text: `Top of the page. Not clear: the ${names(above)}`, fields: entries(above), red: entries(above), problems: [], yes: () => seen("top") });
   const single = open.filter(p => p.row === null && p.code !== "look");
-  const about = p => p.text.includes(" has several styles in the ERP: ") ? "style" : ["order", "order_twin"].includes(p.code) ? "order" : p.code === "ship" ? "ship" : ["colour", "same_colour"].includes(p.code) ? "colour" : ["box", "new_box"].includes(p.code) || p.text.startsWith("Box size") ? "box" : "";
+  const about = p => / has several styles in the ERP: |the style of the sheet|^The style on the sheet/.test(p.text) ? "style" : ["order", "order_twin"].includes(p.code) ? "order" : p.code === "ship" ? "ship" : ["colour", "same_colour"].includes(p.code) ? "colour" : ["box", "new_box"].includes(p.code) || p.text.startsWith("Box size") ? "box" : "";
   const one = (p, at, name) => out.push({ at, text: p.text, fields: name ? [name] : [], red: name ? [name] : [], problems: [p] });
   for (const p of single) if (about(p) && !out[0]?.fields.includes(about(p))) one(p, "top", about(p));
   for (const i of [...new Set(open.map(p => p.row).filter(r => r !== null))].sort((a, b) => a - b)) {
@@ -707,7 +707,7 @@ function askScreen(s, title, from, key) {
         form.confirmed = [...form.confirmed, counted[0].text];
         look(q);
       }, "main big") : button(q.lost ? "No line is missing" : q.yes ? "This is right" : "Check again", yes, "main big"),
-        q.lost && button("A line is missing", () => { addLine(form); table(false); }), only && button(q.fields.includes("colour") ? "I changed the colour" : "I changed a number", yes), button("Show the whole sheet", () => table(false))),
+        q.lost && button("A line is missing", () => { addLine(form); table(false); }), only && button(q.fields?.includes("colour") ? "I changed the colour" : "I changed a number", yes), button("Show the whole sheet", () => table(false))),
       el("p", { class: "hint" }, q.yes ? "Compare the numbers with the photo. Put wrong ones right, then press Enter." : only ? "Look into the carton or at the paper. Click the button only when it is true." : "Put it right, then press Enter.")].filter(Boolean));
     card.onkeydown = event => {
       if (event.key !== "Enter" || event.target.type === "button") return;

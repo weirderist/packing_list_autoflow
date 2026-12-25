@@ -11,7 +11,7 @@ from . import paths, shortcut
 
 log = logging.getLogger("packflow")
 
-PHOTOS = (".jpg", ".jpeg", ".png")
+PHOTOS = (".jpg", ".jpeg", ".jfif", ".png")              # Windows saves JPG photos from a web page as .jfif
 HIDDEN = (".part", ".tmp", ".crdownload", ".ini", ".db")     # half copied files and files Windows makes itself
 SETTLE = 1.0                                                 # seconds a file must stay the same before it is used
 GATHER = 4.0                                                 # seconds without a new photo, then the batch is complete

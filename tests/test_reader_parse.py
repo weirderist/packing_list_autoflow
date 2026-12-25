@@ -394,6 +394,21 @@ def test_a_buyer_with_short_order_numbers_and_styles_of_digits():
     assert {"style", "order number"} <= {*sheet.doubts}                   # a person compares both
 
 
+@pytest.mark.parametrize("order, line", [("ORDER NO: 123456700", "60130140"), ("ORDER NO: 100010", "60130140"), ("ORDER NO: 123456700", "25122026"), ("ORDER NO: 123456700", "13500100")])
+def test_digits_that_may_be_a_box_or_a_date_are_no_style(order, line):
+    """60x30x40 with its crosses read as 1 became the style, and nobody was asked about the box. Only buyers with short order numbers have styles of digits."""
+    head = (order, "COLOUR: BLUE", "AR.NO: 100200", "SHIP: SEA", line)
+    sheet = parse([Written("header", t, (0.95,) * len(t)) for t in head]).sheet
+    assert sheet.style != line and "heading" in sheet.doubts
+
+
+def test_the_label_o_no_is_always_compared_by_a_person():
+    """The reader also takes "A.NO" for it."""
+    head = ("STYLE NO: T10S54-ABC-ROSE-551", "O.NO 123 456 780", "COLOUR: BLUE", "AR.NO: 100200", "SHIP: SEA", "BOX: 40x30x40")
+    sheet = parse([Written("header", t, (0.95,) * len(t)) for t in head]).sheet
+    assert sheet.order == "123456780" and "order number" in sheet.doubts
+
+
 @pytest.mark.parametrize("text, word", [("TOTAL ->", True), ("7079L", True), ("707A0", True), ("70790", True), ("TOTAL", True), ("7070", False), ("1058", False), ("TOTAL 258", False), ("258", False)])
 def test_the_word_total_far_from_its_number_is_no_number(text, word):
     from packflow.reader.parse import is_total_word

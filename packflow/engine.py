@@ -521,8 +521,9 @@ class Engine:
                 self.store.move(s["id"], ["no_order"], "waiting", problems=[], **({} if s["by_hand"] else READ_AGAIN))
                 self._enter_again([s["id"]], start=False)
         for s in self.store.in_state("unsure"):
-            there = self.known.entries.get(s["order_no"], [])
-            if len(there) == 1 and there[0].pieces == sum(r.total for r in to_sheet(s).rows) and there[0].no not in self.store.entries(s["order_no"]):
+            there, exact = self.known.entries.get(s["order_no"], []), by_style(s["order_no"], self.known.orders)
+            if len(there) == 1 and there[0].pieces == sum(r.total for r in to_sheet(s).rows) and there[0].no not in self.store.entries(s["order_no"]) and (
+                    not exact or same_style(to_sheet(s).style, there[0].style, True)):
                 self.store.move(s["id"], ["unsure"], "entered", problems=[], erp_no=there[0].no)
 
     def _look(self, session, sheet: int, chosen: settings.Settings) -> bool:
@@ -625,7 +626,7 @@ class Engine:
             record = self.store.sheet(sheet)
             if self.mode != "running" or record["state"] != "ready" or self.store.batch_state(record["batch"]) != "running":
                 return True
-            if twin := self.store.same_order(record, chosen.practice):
+            if twin := self.store.same_order(record, chosen.practice, by_style(record["order_no"], self.known.orders)):
                 self.store.move(sheet, ["ready"], "already", problems=[reason(f"Order {record['order_no']} {_where(twin)}")])
                 self.changed.notify_all()
                 return True

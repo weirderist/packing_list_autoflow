@@ -31,6 +31,14 @@ def test_only_photos_that_stopped_growing_are_ready():
     assert len(box.look()[0]) == 3
 
 
+def test_a_photo_saved_from_a_web_page_is_a_photo():
+    """Windows names such a JPG .jfif. It lay in the Inbox and was called no photo."""
+    from packflow.server import TYPES
+    box = inbox.Inbox(settle=0)
+    (paths.inbox() / "WhatsApp Image.jfif").write_bytes(JPG)
+    assert [p.name for p in box.look()[0]] == ["WhatsApp Image.jfif"] and all(TYPES[ending].startswith("image/") for ending in inbox.PHOTOS)
+
+
 def test_photo_from_the_window_gets_a_safe_free_name():
     folder = paths.inbox()
     assert inbox.keep(folder, "..\\..\\x/sheet.jpg", JPG) == folder / "sheet.jpg"

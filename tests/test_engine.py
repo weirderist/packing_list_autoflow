@@ -7,6 +7,7 @@ import pytest
 
 from packflow import correct, engine, inbox, paths, settings
 from packflow.inbox import Refused
+from packflow.known import Entry, Known
 from packflow.store import Store
 from tests.fakes import HEAD, World, lists, until
 
@@ -737,3 +738,35 @@ def test_the_queue_survives_a_restart(run):
     assert after.saved == [A, C]
     second.close()
     store.close()
+
+
+def test_two_styles_of_one_number_are_two_packing_lists(run):
+    """The second one was called "already entered", because only the number and the colour were compared."""
+    r, n, styles = run(), "4100000001", {"one": "STH-27SS-2501", "two": "STH-27SS-2504"}
+    plain, r.world.known = r.world.read_photo, Known({n: ["maker-" + s for s in styles.values()]}, {})
+
+    def read(path, orders=None):
+        got = plain(path, orders)
+        got.sheet.style = styles[path.read_bytes()[len(HEAD):].decode().split(" ")[1]]
+        return got
+    r.world.read_photo = read
+    r.go(f"{n} one", f"{n} two")
+    r.wait()
+    assert r.states() == ["entered", "entered"]
+    r.go(f"{n} two")                                                    # the same style again
+    r.wait()
+    assert r.states() == ["already"]
+
+
+def test_an_unclear_save_is_not_found_in_the_list_of_another_style(run):
+    r, n = run(), "100000777"
+    r.go(n)
+    r.wait()
+    assert r.states() == ["unsure"]
+    style = r.store.sheets(1)[0]["sheet"]["style"]
+    orders, pieces = {n: ["maker-" + style, "maker-" + style + "-B"]}, sum(x["total"] for x in r.store.sheets(1)[0]["sheet"]["rows"])
+    for entry, state in ((style + "-B", "unsure"), (style, "entered")):
+        r.engine.known = Known(orders, {n: [Entry("PK-9", entry, pieces)]})
+        with r.engine.changed:
+            r.engine._settle_by_lists()
+        assert r.states() == [state]

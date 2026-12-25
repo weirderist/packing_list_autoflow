@@ -136,6 +136,9 @@ def test_load(tmp_path):
     path.write_bytes(b"not a photo")
     with pytest.raises(PhotoError):
         load(path)
+    Image.new("RGB", (1, 1)).save(path)
+    with pytest.raises(PhotoError, match="too small"):
+        load(path)
 
 
 def slanted_total(touch: bool, fold: bool = False) -> np.ndarray:

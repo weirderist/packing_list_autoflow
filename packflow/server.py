@@ -35,7 +35,7 @@ log = logging.getLogger("packflow")
 UI = Path(__file__).parent / "ui"
 FILES = {"/": "index.html", "/app.css": "app.css", "/app.js": "app.js", "/icon.svg": "icon.svg"}
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml",
-         ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
+         ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".jfif": "image/jpeg", ".png": "image/png"}
 LARGEST_PHOTO = 40 * 1024 * 1024
 LISTED = 200                  # sheets that need attention, on the first page
 SHORT = 10                    # sheets there that need nothing

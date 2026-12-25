@@ -112,7 +112,7 @@ def test_sheets_that_do_not_fit_the_order_are_skipped_and_the_next_one_goes_in(e
     short = copy.deepcopy(sheet()); short.rows = short.rows[:3]; short.total = 228
     got = run(settings, unknown, other_style, no_ship, colours, replace(two_styles, style="T40S15-ABC-NERO3-51"), short, sheet())
     assert [g.state for g in got] == ["no_order"] + ["skipped"] * 5 + ["entered"], got
-    for outcome, words in zip(got, ["is not in the ERP", "style on the sheet", "by sea or by air", "colours RED, GREEN in the ERP. The sheet says BLUE", "none has exactly the style of the sheet", "Size 40: 0 packed, 190 ordered"]):
+    for outcome, words in zip(got, ["is not in the ERP", "style on the sheet", "by sea or by air", "colours RED, GREEN in the ERP. The sheet says BLUE", "none has exactly the style of the sheet: 123457000-DEMO-T40S15-ABC-NERO1-51, 123457000-DEMO-T40S15-ABC-NERO2-51. Compare", "Size 40: 0 packed, 190 ordered"]):
         assert words in outcome.reason
     assert erp.save_requests == 1
 
@@ -371,6 +371,28 @@ def test_one_number_with_several_styles_is_chosen_by_the_exact_style(erp, settin
     assert got.state == "entered" and "NERO2" in erp.saved[1]["ref"] and erp.save_requests == 2
     again = run(settings, two, confirmed=asked.questions, known={**known, got.erp_no: "BLUE"})
     assert again.state == "already" and got.erp_no in again.reason and erp.save_requests == 2
+
+
+def there(erp, no, job, ref, style):
+    erp.saved.append({"no": no, "job": job, "ref": ref, "style": style, "order": "x", "supplier": "DEMO GARMENTS", "quantity": 75, "rows": []})
+
+
+@pytest.mark.parametrize("style", ["", "NERO1-51 NEW", "T40S15-ABC-NERO1-51-A"])
+def test_an_entry_whose_style_is_written_differently_may_be_the_sheet_itself(erp, settings, style):
+    """Every entry without exactly the style of the sheet was taken for another style of the number, and the list was entered twice."""
+    there(erp, "OLD-7", "DEMO-JOB-00004", "123457000-DEMO-T40S15-ABC-NERO1-51", style)
+    one = Sheet("T40S15-ABC-NERO1-51", "123457000", "100200", "BLUE", "SEA", 75, [Row(1, 3, "36", 3, 25, 75, 6000, 5000)])
+    got = run(settings, one, confirmed=("Order 123457000 has several styles in the ERP: T40S15-ABC-NERO1-51, T40S15-ABC-NERO2-51. Does the paper say T40S15-ABC-NERO1-51?",))
+    assert got.state == ("skipped" if style else "already") and "already in the ERP" in got.reason and "OLD-7" in got.reason and erp.save_requests == 0, got
+
+
+def test_an_entry_of_unknown_colour_is_asked_about_also_beside_a_known_one(erp, settings):
+    """One of two entries had exactly the style of the sheet, and the other one was forgotten."""
+    there(erp, "OLD-1", "DEMO-JOB-00003", "123456900-DEMO-T30S15-ABC-IRIS-553", "T30S15-ABC-IRIS-553")
+    there(erp, "OLD-2", "DEMO-JOB-00003", "123456900-DEMO-T30S15-ABC-IRIS-553", "T30S15-ABC-IRIS-553 NEW")
+    green = Sheet("T30S15-ABC-IRIS-553", "123456900", "100200", "GREEN", "SEA", 40, [Row(1, 1, "36", 1, 20, 20, 6000, 5000), Row(2, 2, "38", 1, 20, 20, 6000, 5000)])
+    got = run(settings, green, known={"OLD-1": "RED"})
+    assert got.state == "skipped" and any("OLD-2" in q for q in got.questions) and erp.save_requests == 0, got
 
 
 def test_an_order_with_6_digits_is_entered_after_the_question_about_its_look_alikes(erp, settings):

@@ -9,7 +9,7 @@ from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
-from .sheet import Row, Sheet, colour_key
+from .sheet import Row, Sheet, colour_key, same_style
 
 # waiting -> reading -> ready -> entering -> saving -> entered, or practised (practice mode, nothing saved),
 # skipped (a person must correct it), retake (new photo needed), no_order (the ERP does not know the order), already (entered before),
@@ -178,12 +178,13 @@ class Store:
         """Another sheet with the same picture that is in work or in the ERP."""
         return self._twin("hash", value, record, IN_WORK, practice)
 
-    def same_order(self, record: dict, practice: bool) -> dict | None:
-        """Another sheet of this order in the same colour. Every colour is a packing list of its own."""
+    def same_order(self, record: dict, practice: bool, exact: bool = False) -> dict | None:
+        """Another sheet of this order in the same colour. Every colour is a packing list of its own. `exact`: every style of this number too."""
         colour = lambda r: colour_key(r["sheet"]["colour"]) if r["sheet"] else ""
         mine = colour(record)
         return next((t for t in self._twins("order_no", record["order_no"], record, ("entering", "saving"), practice)
-                     if not mine or colour(t) in ("", mine)), None)
+                     if (not mine or colour(t) in ("", mine))
+                     and not (exact and record["sheet"] and t["sheet"] and not same_style(record["sheet"]["style"], t["sheet"]["style"], True))), None)
 
     def same_orders(self, record: dict, practice: bool) -> list[dict]:
         """The other sheets of this order that are in work or entered, in any colour."""

@@ -10,6 +10,11 @@ from test_relay_client import FakeRelay, picture, put
 from tests.fakes import HEAD, World, lists, until
 
 A, B = "100000001", "100000002"
+# A fault of the page itself is caught and shown as a message, "Cannot read properties of undefined", so "pageerror" never sees it.
+BROKEN = """addEventListener("DOMContentLoaded", () => new MutationObserver(() => {
+  const text = document.getElementById("message")?.textContent || "";
+  if (/undefined|is not a function|is not defined|of null|\\[object/.test(text)) window.broken(text);
+}).observe(document.body, { childList: true, subtree: true, characterData: true }));"""
 
 
 @pytest.fixture
@@ -25,6 +30,8 @@ def page(tmp_path, monkeypatch):
         page = browser.new_page(viewport={"width": 1366, "height": 768})
         page.faults = []
         page.on("pageerror", lambda e: page.faults.append(str(e)))
+        page.expose_function("broken", page.faults.append)
+        page.add_init_script(BROKEN)
         page.goto(f"http://127.0.0.1:{web.server_port}/?key={app.add_key()}")
         page.world, page.folder = world, tmp_path
         yield page
@@ -165,7 +172,7 @@ def test_an_order_with_6_digits_is_compared_and_its_look_alikes_are_named(page):
     expect(asked).to_have_text("Order 100010: the ERP has the same style in 100020, 100030 too. Does the paper say 100010?")
     page.wait_for_timeout(420)
     page.keyboard.press("Enter")                                                     # Enter alone never answers this
-    page.wait_for_timeout(420)
+    page.wait_for_timeout(1500)                                                      # it is shown again, and takes no click for 0.4 seconds
     expect(asked).to_have_text("Order 100010: the ERP has the same style in 100020, 100030 too. Does the paper say 100010?")
     page.get_by_role("button", name="Yes. This is on the paper.").click()
     expect(page.locator(".reasons")).to_contain_text("Everything fits.")
@@ -380,6 +387,7 @@ def test_close_asks_during_a_batch_and_then_closes_the_window(page):
     expect(page.get_by_role("button", name="Pause all")).to_be_visible()       # nothing has ended
     page.evaluate("window.close = () => { document.title = 'closed'; }")
     page.get_by_role("button", name="Close", exact=True).click()
+    expect(page.locator("#ask")).to_be_visible()                                # before the batch ends: then there is nothing to ask
     gate.set()
     page.locator("#ask").get_by_role("button", name="Close").click()
     expect(page.get_by_text("The program is closed. You can close this window.")).to_be_visible(timeout=20000)
@@ -609,8 +617,37 @@ def test_what_a_person_must_look_up_is_never_answered_by_enter(page):
     expect(page.locator(".ask h3")).to_have_text("Size 44/46: 60 packed, 80 ordered")
     page.wait_for_timeout(420)
     page.keyboard.press("Enter")
-    page.wait_for_timeout(420)
+    page.wait_for_timeout(1500)
     expect(page.locator(".ask h3")).to_have_text("Size 44/46: 60 packed, 80 ordered")
+    page.get_by_role("button", name="This is right. We counted again.").click()
+    expect(page.locator(".reasons")).to_contain_text("Everything fits.")
+    page.get_by_role("button", name="Check and enter").click()
+    until(lambda: page.world.saved == [A])
+
+
+@pytest.mark.parametrize("before", ["", "unclear"])
+def test_an_unusual_weight_of_one_line_is_asked_and_answered(page, before):
+    """The page broke when nothing but such a weight was left on a line: the old question stayed, and "This is right" never helped."""
+    if before:                                                                       # another line is asked first: its question stayed for ever
+        plain = page.world.read_photo
+
+        def read_photo(path, orders=None):
+            got = plain(path, orders)
+            got.sheet.rows[0].doubts = ["size"]
+            return got
+        page.world.read_photo = read_photo
+    login(page, practice=False)
+    page.set_input_files("#files", [photo(page, "a.jpg", A + " odd")])
+    page.get_by_role("button", name="Start", exact=True).click()
+    page.get_by_role("button", name="Open sheet 1").click()
+    if before:
+        expect(page.locator(".ask h3")).to_have_text("Cartons 1 to 3. Not clear: the size")
+        page.wait_for_timeout(420)
+        page.get_by_role("button", name="This is right").click()
+    expect(page.locator(".ask h3")).to_have_text("Carton 4. Something does not fit")
+    expect(page.locator(".ask .misfit")).to_contain_text("net 2.000 is not usual for 6 pieces")
+    expect(page.get_by_role("button", name="I changed a number")).to_be_visible()
+    page.wait_for_timeout(420)
     page.get_by_role("button", name="This is right. We counted again.").click()
     expect(page.locator(".reasons")).to_contain_text("Everything fits.")
     page.get_by_role("button", name="Check and enter").click()

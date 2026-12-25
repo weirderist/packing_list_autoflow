@@ -133,10 +133,10 @@ class Session:
         self._confirmed: set[str] = set()        # what a person has answered for in this sheet
         self._twin = ""                          # the question about other orders of the same style
         self._before: list[Entry] = []           # entries of this order that were in the ERP before
-        self._own: list[Entry] = []              # those of them that are of the style of the sheet, or may be
-        self._held: SkipSheet | None = None      # entered already, unless this number stands for several styles
+        self._own: list[Entry] = []              # those of them that are not of another style of this number
+        self._same: list[Entry] = []             # and those of them that this program entered in the colour of the sheet
         self._exact = False                      # the style must match exactly, see known.by_style
-        self._unknown: list[str] = []            # those of them whose colour we do not know
+        self._unknown: list[Entry] = []          # those of them whose colour we do not know
         self._ids: dict[tuple[int, ...], list[str]] = {}       # size -> the ERP's own numbers of our colour and that size
         self._in_use = False                     # the ERP says that this login is open somewhere else, and does not let us in
         self._took_over = False                  # this time we have answered "Relogin?" with yes
@@ -289,7 +289,7 @@ class Session:
                 mine = [h for h in hits if among(h[1])] if among else []
                 if len(mine) != 1:
                     raise SkipSheet(f"The ERP has {len(hits)} different entries for {search}, " + ("and this style stands there more than once. Enter this one by hand" if mine or not among
-                                    else "and none has exactly the style of the sheet. Compare the style with the paper"))
+                                    else f"and none has exactly the style of the sheet: {', '.join(t for _, t in hits[:4])}. Compare the style with the paper"))
                 hits = mine
             if hits:
                 options.nth(hits[0][0]).click()
@@ -436,13 +436,11 @@ class Session:
         """The entries of this order that the ERP has already. Several colours of one order are packing lists of their own."""
         self._before = [_entry(r) for r in self._saved_rows(sheet.order)]
         known = {no: colour_key(colour) for no, colour in (known or {}).items() if colour_key(colour)}
-        exact = [e for e in self._before if same_style(sheet.style, e.style, True)]
-        self._own, self._held = exact or self._before, None
-        if same := [e for e in self._own if e.no in known and known[e.no] == colour_key(sheet.colour)]:
-            if exact:
-                raise _already(sheet, same)
-            self._held = _already(sheet, same)          # the style is read a little differently, or the number has several: _open_order() sees which
-        self._unknown = [str(e) for e in self._own if e.no not in known]
+        self._own, self._unknown = self._before, [e for e in self._before if e.no not in known]
+        self._same = [e for e in self._before if e.no in known and known[e.no] == colour_key(sheet.colour)]
+        if exact := [e for e in self._same if same_style(sheet.style, e.style, True)]:
+            raise _already(sheet, exact)
+        # Any other of them has its style written a little differently, or the number has several styles: _open_order() sees which.
 
     def look_up(self, sheet: Sheet, known: Mapping[str, str] | None = None) -> Outcome | None:
         """Is this packing list in the ERP already? For a sheet that is not clear enough to be typed. None: not sure. Only looks, nothing can be saved."""
@@ -492,14 +490,17 @@ class Session:
             self._choose("RefNo", sheet.order, lambda t: bool(re.match(rf"{sheet.order}(?!\d)", t)), SkipSheet(not_found(sheet, {}), state="no_order"),
                          lambda t: same_style(sheet.style, style_of(re.sub(r"^\d+\W+", "", t)), True))
         except SkipSheet as e:
-            raise (self._held if self._held and e.state == "no_order" else e) from None
+            raise (_already(sheet, self._same) if self._same and e.state == "no_order" else e) from None
         orders = orders_of(self._js("choices", "RefNo") or [])
         self._twin, self._exact = twins(sheet, orders), by_style(sheet.order, orders)
-        if len(orders.get(sheet.order, ())) > 1:                        # the packing lists of its other styles are not this one
-            self._own = [e for e in self._own if same_style(sheet.style, e.style, True)]
-            self._unknown = [text for text in self._unknown if text in {str(e) for e in self._own}]
-        elif self._held:
-            raise self._held
+        if sheet.order not in orders:
+            raise SkipSheet(f"The ERP writes the reference of order {sheet.order} in a way that the program does not know. Enter this one by hand")
+        styles = [style_of(s) for s in orders[sheet.order]]
+        if len(styles) > 1:                                             # only an entry that is surely of another of its styles is not this packing list
+            other = [e for e in self._before if not same_style(sheet.style, e.style, True) and any(same_style(s, e.style, True) for s in styles)]
+            self._own, self._same, self._unknown = ([e for e in some if e not in other] for some in (self._own, self._same, self._unknown))
+        if self._same:
+            raise _already(sheet, self._same)
         self._press("LIST")
         try:
             table = self._wait(lambda: (t := self._js("read", FOUND)) and t["rows"] and t, "the order after LIST")
@@ -556,7 +557,7 @@ class Session:
                 raise SkipSheet(f"This order has the colours {', '.join(colours)} in the ERP. The colour on the sheet could not be read clearly. Write it as the ERP has it")
             elif wrong:
                 raise SkipSheet(wrong)
-            asks += [q for q in colour_questions(sheet, colours, self._unknown) if q not in self._confirmed]
+            asks += [q for q in colour_questions(sheet, colours, [str(e) for e in self._unknown]) if q not in self._confirmed]
             grid = [r for r in grid if r["color"] == mine]
         ordered: dict[tuple[int, ...], int] = {}
         for r in grid:

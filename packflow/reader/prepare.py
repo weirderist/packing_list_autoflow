@@ -45,6 +45,8 @@ def load(path: str | Path) -> np.ndarray:
             img = np.asarray(ImageOps.exif_transpose(f).convert("RGB"))[:, :, ::-1]
     except Exception as e:
         raise PhotoError("This file is not a photo that can be opened. Send it again as a JPG or PNG.") from e
+    if min(img.shape[:2]) < 100:
+        raise PhotoError("The photo is too small. Send the original photo, not a small copy.")
     scale = LONG_SIDE / max(img.shape[:2])
     if scale < 1:
         img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
