@@ -409,3 +409,4 @@ def test_when_the_whole_sheet_is_compared_after_the_questions(lines, open_lines,
     rows = [vars(Row(i, i, "36", 1, 20, 20, 6000, 5000, ["size"] if i <= open_lines else [])) for i in range(1, lines + 1)]
     record = {"sheet": {"rows": rows, "doubts": doubts, "total": 20 * lines}, "by_hand": "", "problems": [], "confirmed": []}
     assert correct.whole(record) == whole and correct.whole({**record, "by_hand": "{}"})
+    assert correct.whole({**record, "problems": [{"code": "box_count", "text": "The paper says 5 cartons of 40x30x40", "row": None}]})

@@ -86,6 +86,8 @@ def whole(record: dict) -> bool:
         return True                                                     # typed by a person, or corrected before: they see what they send
     sheet = to_sheet(record)
     asked = {i for i, r in enumerate(sheet.rows) if r.doubts} | {p["row"] for p in record["problems"] if p["row"] is not None}
+    if any(p["code"] == "box_count" for p in record["problems"]):       # the paper counts other boxes than the lines: a line may be missing
+        return True
     return bool({*ABOUT_LINES} & {*sheet.doubts}) or len(asked) > max(MANY, len(sheet.rows) // 3)
 
 
