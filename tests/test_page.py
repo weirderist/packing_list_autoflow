@@ -48,6 +48,11 @@ def login(page, practice=True, look_first=False):
     page.get_by_role("button", name="Batch", exact=True).click()
 
 
+def enter_twice(page):
+    """Two presses one right after the other, however slow the PC is."""
+    page.evaluate("for (let i = 0; i < 2; i++) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))")
+
+
 def as_table(page):
     page.get_by_role("button", name="Show the whole sheet").click()
 
@@ -425,10 +430,8 @@ def test_enter_ticks_a_line_and_goes_to_the_next(page):
     page.get_by_role("button", name="Open sheet 1").click()
     ticked = lambda: [n for n in range(1, 15) if page.get_by_label(f"Line {n} compared").is_checked()]
     page.get_by_label("Line 3 net").click()
-    page.keyboard.press("Enter")
+    enter_twice(page)                                                   # the next line was not compared yet
     expect(page.get_by_label("Line 4 compared")).to_be_focused()
-    assert ticked() == [3]
-    page.keyboard.press("Enter")                                        # hit twice: the next line was not compared yet
     assert ticked() == [3]
     page.wait_for_timeout(420)
     page.keyboard.down("Enter")
@@ -453,11 +456,15 @@ def test_only_what_is_not_clear_is_asked_and_then_the_whole_sheet_is_shown(page)
     expect(page.get_by_label("Order", exact=True)).to_be_focused()
     assert page.locator(".ask input").count() == 1
     page.wait_for_timeout(420)
-    page.keyboard.press("Enter")
+    page.evaluate("""() => {                                                            // the next key press comes in the moment the next question is there
+      const press = () => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      new MutationObserver((_, seen) => { seen.disconnect(); press(); window.again = true; }).observe(document.querySelector(".ask"), { childList: true });
+      press(); press();
+    }""")
     expect(asked).to_have_text("Carton 4. Not clear: the net weight")
-    page.keyboard.press("Enter")                                                     # hit twice: this line was not compared yet
-    page.wait_for_timeout(420)
-    expect(asked).to_have_text("Carton 4. Not clear: the net weight")
+    page.wait_for_function("window.again")
+    page.wait_for_timeout(600)
+    expect(asked).to_have_text("Carton 4. Not clear: the net weight")                # this line was not compared yet
     expect(page.get_by_text("Last question")).to_be_visible()
     expect(page.get_by_label("Net kg")).to_be_focused()
     page.get_by_label("Net kg").fill("4.500")                                        # does not fit: it stays, with the reason
@@ -501,7 +508,9 @@ def test_nothing_is_cut_off_in_a_small_window(page, size, kind):
     page.set_viewport_size({"width": size[0], "height": size[1]})
     page.get_by_role("button", name="Open sheet 1").click()
     if kind == "fourteen":                                              # first as a question, then as a table
-        expect(page.get_by_role("button", name="This is right")).to_be_in_viewport()
+        right = page.get_by_role("button", name="This is right")
+        expect(right).to_be_visible()
+        assert right.bounding_box()["y"] + right.bounding_box()["height"] <= size[1]
         seen = page.evaluate("[document.documentElement.scrollWidth, Math.max(...[...document.querySelectorAll('.ask *')].filter(e => !e.closest('.cut')).map(e => e.getBoundingClientRect().right))]")
         assert seen[0] <= size[0] and seen[1] <= size[0] - 15, seen
         as_table(page)
