@@ -21,8 +21,8 @@ ROWS = 300
 
 def _to_ask(record: dict, sheet: Sheet) -> list[str]:
     """The unclear entries of the heading that only a person can settle. The order number leads to the style in the ERP, and to the colour when there is one:
-    checks.check() does not ask about them either."""
-    needed = {"style": not sheet.style, "colour": any(UNREAD_COLOUR in p["text"] for p in record.get("problems") or ()), "article number": False}
+    checks.check() does not ask about them either. Without 9 digits in the number the style must match exactly, so it is asked."""
+    needed = {"style": not sheet.style or len(sheet.order) != 9, "colour": any(UNREAD_COLOUR in p["text"] for p in record.get("problems") or ()), "article number": False}
     return [d for d in sheet.doubts if d not in ABOUT_LINES and needed.get(d, True)]
 
 

@@ -595,6 +595,11 @@ def _header(lines: list[tuple[int, Written]], sheet: Sheet, head: dict[str, floa
             loose.append((value, sure))
             if not seen:
                 top.append(loose[-1])
+    # "O.NO 100010" is the order, but the reader also takes "A.NO" of the article for it. So only when the article stands elsewhere and no other order does.
+    short = [(x, m[1]) for x in loose if (m := re.fullmatch(r"[O0]\W*N[O0]?\W*(\d[\d ]{3,14})", x[0]))]
+    if "order" not in seen and "article" in seen and len(short) == 1:
+        loose.remove(short[0][0])
+        seen["order"] = [(short[0][1], short[0][0][1])]
     # What stands above the style and the order is a name, a date or a scrap of the page before. Not when it may be a box size: that would be missed.
     if {"style", "order", "colour"} <= {*seen}:
         loose = [x for x in loose if x not in top or re.search(r"(?<!\d)\d\d\D{1,3}\d\d(?!\d)", x[0].replace("O", "0"))]
@@ -602,9 +607,15 @@ def _header(lines: list[tuple[int, Written]], sheet: Sheet, head: dict[str, floa
     if "colour" not in seen and len(loose) == 1 and ":" not in loose[0][0] and not re.search(r"\d", loose[0][0]) and (
             len(loose[0][0]) > 3 or len(loose[0][0]) == 3 and min(distance(loose[0][0], mode) for mode in ("SEA", "AIR")) > 1):
         seen["colour"] = [loose.pop()]
+    # "Style" stands on a line of its own above "No: 13500100": some buyers have styles of 7 or 8 digits.
+    numbers = [(x, m[1]) for x in loose if (m := re.fullmatch(r"(?:[A-Z0-9]{1,2}[ .:\-]+)?(\d{7,8})", x[0]))]
+    if not any(v for v, _ in seen.get("style", ())) and len(numbers) == 1:
+        loose.remove(numbers[0][0])
+        seen["style"] = [(numbers[0][1], numbers[0][0][1])]
+        _doubt(sheet.doubts, HEAD["style"])
     # A line that looks like a style, whose label cannot be read. The style is only taken with a doubt: the ERP step compares it with the style of the
     # order, so anything else stops the sheet there.
-    styles = [x for x in loose if _like_a_style(x[0])]
+    styles = [x for x in loose if _like_a_style(x[0]) and not re.search("S[I1][Z2]E|[T7][O0][T7]?AL|TTL", x[0])]        # not the names of the columns, badly read
     if "style" not in seen and len(styles) == 1:
         loose.remove(styles[0])
         seen["style"] = [(re.sub(r"^[^:]{2,10}:", "", styles[0][0]).strip(" .-"), styles[0][1])]

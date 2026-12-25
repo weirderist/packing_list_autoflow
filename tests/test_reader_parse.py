@@ -385,3 +385,10 @@ def test_a_box_size_that_can_be_two_things_is_asked(line):
 def test_what_belongs_to_the_heading(text, heading):
     from packflow.reader.parse import is_heading
     assert is_heading(text) == heading
+
+
+def test_a_buyer_with_short_order_numbers_and_styles_of_digits():
+    head = ("STYLE", "NO: 13500100", "O.NO: 100010", "COLOUR: BLUE", "AR.NO: 100200", "SHIP: SEA", "BOX: 40x30x40")
+    sheet = parse([Written("header", t, (0.95,) * len(t)) for t in head]).sheet
+    assert (sheet.style, sheet.order, sheet.article, sheet.colour) == ("13500100", "100010", "100200", "BLUE")
+    assert {"style", "order number"} <= {*sheet.doubts}                   # a person compares both

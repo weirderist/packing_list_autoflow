@@ -111,8 +111,14 @@ def _without_edges(flat: np.ndarray) -> np.ndarray:
     side = ((x + a > 0.98 * w) | (x < 0.02 * w)) & (b > 0.15 * h) & (a < 0.06 * w)
     side |= ((y + b > 0.98 * h) | (y < 0.02 * h)) & (a > 0.15 * w) & (b < 0.06 * h)
     side[0] = False
+    gone = side[parts].astype(np.uint8)
+    # Digits written right up to the edge of the paper hang together with it only because the gaps were closed above. They stay.
+    _, strokes, small, _ = cv2.connectedComponentsWithStats(dark & gone)
+    digit = (small[:, 2] >= 0.01 * w) & (small[:, 2] < 0.12 * w) & (small[:, 3] >= 0.008 * h) & (small[:, 3] < 0.05 * h) & (small[:, 3] < 3 * small[:, 2])
+    digit[0] = False
+    keep = cv2.dilate(digit[strokes].astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
     out = flat.copy()
-    out[cv2.dilate(side[parts].astype(np.uint8), np.ones((7, 7), np.uint8)) > 0] = 245
+    out[(cv2.dilate(gone, np.ones((7, 7), np.uint8)) > 0) & ~keep] = 245
     return out
 
 
