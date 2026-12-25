@@ -155,6 +155,13 @@ def unanswered(problems: list[Problem], confirmed: Iterable[str], sheet: Sheet |
     return [p for p in problems if answer_to(p, sheet) not in said]
 
 
+def only_sizes(sheet: Sheet, problems: Iterable) -> bool:
+    """Nothing is open but the size of some lines, each read the same by both readers but not clearly: the order in the ERP may prove them (plan.sizes_proven)."""
+    rows = [p["row"] if isinstance(p, dict) else p.row for p in problems]
+    codes = {p["code"] if isinstance(p, dict) else p.code for p in problems}
+    return bool(rows) and codes == {"unclear"} and all(i is not None and sheet.rows[i].doubts == ["size"] and size_numbers(sheet.rows[i].size) for i in rows)
+
+
 def size_numbers(size: str) -> list[int]:
     return [int(p) for p in size.split("/") if p.isdigit()]
 

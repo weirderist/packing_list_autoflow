@@ -3,6 +3,7 @@ Needs Chrome. All values are made up."""
 from __future__ import annotations
 
 import copy
+import time
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -18,6 +19,11 @@ from tests.test_erp import sheet
 
 ALL = "."
 BY_HAND = {"no": "DEMO-IPL-09999", "job": "DEMO-JOB-00001", "ref": "123456700-T10554-ABC-R0SE-551", "style": "T10554-ABC-R0SE-551", "order": "DEMO-ION-00001", "supplier": "DEMO GARMENTS", "quantity": 426, "rows": []}
+
+
+A, B, C = "123456700", "123456800", "123457100"
+SHEETS = {A: sheet(), C: replace(sheet(), order=C, style="T50S15-ABC-LOTUS-51"),
+          B: replace(sheet(), order=B, style="T20S15-ABC-LILY-552(154)", colour="RED-BLACK", total=90, rows=[Row(1, 3, "44/46", 3, 20, 60, 6000, 5000), Row(4, 4, "48/50", 1, 30, 30, 9000, 8000)])}
 
 
 @pytest.fixture
@@ -109,11 +115,30 @@ def test_a_line_that_breaks_while_signing_in_is_no_wrong_password(erp, session, 
     assert session.enter(sheet()).state == "entered" and erp.save_requests == 1
 
 
-# --- the whole program: a batch goes on by itself ---------------------------------------------------------------------------------
+# --- quick, but never too quick ------------------------------------------------------------------------------------------------
 
-A, B, C = "123456700", "123456800", "123457100"
-SHEETS = {A: sheet(), C: replace(sheet(), order=C, style="T50S15-ABC-LOTUS-51"),
-          B: replace(sheet(), order=B, style="T20S15-ABC-LILY-552(154)", colour="RED-BLACK", total=90, rows=[Row(1, 3, "44/46", 3, 20, 60, 6000, 5000), Row(4, 4, "48/50", 1, 30, 30, 9000, 8000)])}
+def test_the_list_read_after_a_save_serves_the_next_sheet_and_hides_nothing(erp, session):
+    """The list is loaded once between two sheets, not twice. It still shows only the last order then: an entry that a person made for the next one has to be found all the same."""
+    by_hand = dict(BY_HAND, job="DEMO-JOB-00005", ref="123457100-T50S15-ABC-LOTUS-51", style="T50S15-ABC-LOTUS-51")
+    erp.saved.append(by_hand)
+    loads = []
+    session.page.on("request", lambda r: loads.append(r.url) if r.url.endswith("JobPackingListMainIndex") else None)
+    assert session.enter(SHEETS[A]).state == "entered"
+    before = len(loads)
+    got = session.enter(SHEETS[C])
+    assert "already" in got.reason and len(loads) == before and erp.save_requests == 1
+    assert session.enter(SHEETS[B]).state == "entered" and erp.save_requests == 2
+
+
+@pytest.mark.parametrize("delay", [10, 1200])
+def test_it_waits_for_the_answers_and_not_for_a_time(erp, session, delay):
+    erp.delay_ms, session.patience = delay, 10
+    begin = time.monotonic()
+    assert [session.enter(SHEETS[o]).state for o in (A, B)] == ["entered"] * 2 and erp.save_requests == 2
+    assert time.monotonic() - begin < (16 if delay < 100 else 60)
+
+
+# --- the whole program: a batch goes on by itself ---------------------------------------------------------------------------------
 
 
 @pytest.fixture

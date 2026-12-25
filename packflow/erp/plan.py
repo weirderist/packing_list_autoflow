@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from difflib import SequenceMatcher
+from itertools import product
 
 from ..checks import box_for
 from ..sheet import Row, Sheet, colour_key, same_style
@@ -39,6 +40,22 @@ def quantity_problems(sheet: Sheet, ordered: dict[tuple[int, ...], int], percent
         elif abs(have - want) > max(2, math.ceil(want * percent / 100)):
             out.append(f"Size {name}: {have} packed, {want} ordered")
     return sorted(out)
+
+
+def sizes_proven(sheet: Sheet, ordered: dict[tuple[int, ...], int], percent: int) -> bool:
+    """The size of a line could not be read clearly. The order proves it when every size is packed as it was ordered, and when that is no longer so with
+    the line under any other size of the order. A line with few pieces proves nothing: then a person is asked."""
+    unclear = [i for i, r in enumerate(sheet.rows) if "size" in r.doubts]
+    if quantity_problems(sheet, ordered, percent) or len(ordered) ** len(unclear) > 5000:
+        return False
+    own = tuple(size_key(sheet.rows[i].size) for i in unclear)
+    for sizes in product(ordered, repeat=len(unclear)):
+        rows = list(sheet.rows)
+        for i, size in zip(unclear, sizes):
+            rows[i] = replace(rows[i], size="/".join(map(str, size)))
+        if sizes != own and not quantity_problems(replace(sheet, rows=rows), ordered, percent):
+            return False
+    return True
 
 
 def our_colour(sheet: Sheet, colours: list[str]) -> tuple[str, str]:

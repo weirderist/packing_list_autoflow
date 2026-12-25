@@ -6,6 +6,7 @@ that would change something in the ERP goes through `_gate`: it lets one save th
 from __future__ import annotations
 
 import json
+import math
 import re
 import time
 import urllib.request
@@ -18,11 +19,11 @@ from urllib.parse import urlsplit
 from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import sync_playwright
 
-from ..checks import cartons_of, check, impossible, same_colour, too_heavy, unanswered
+from ..checks import cartons_of, check, impossible, only_sizes, same_colour, too_heavy, unanswered
 from ..known import Entry, Known, by_style, compare, neighbour, not_found, style_of, twins
 from ..older import no_old_windows_bar, own_browser, together
 from ..sheet import Sheet, colour_key
-from .plan import NOT_ORDERED, TYPED, colour_questions, lines_for, nearest_colour, orders_of, other_colour, our_colour, quantity_problems, same_style, size_key, totals_for, wrong_in_request
+from .plan import NOT_ORDERED, TYPED, colour_questions, lines_for, nearest_colour, orders_of, other_colour, our_colour, quantity_problems, same_style, sizes_proven, size_key, totals_for, wrong_in_request
 
 TOOLS = (Path(__file__).with_name("page_tools.js")).read_text(encoding="utf-8")
 LIST_PATH = "/JobPackingListMain/JobPackingListMainIndex"
@@ -36,8 +37,10 @@ IN_USE_TEXT = ("Failed to log in: someone else is using the same credentials. If
                "and try again")
 FAILED = re.compile(r"did not show|does not keep|calculates|could not be prepared|look different|lines for order|did not say|did not react")       # a step went wrong, not the sheet
 DATA = ("document", "xhr", "fetch")                    # requests that bring what the ERP shows, not its pictures and colours
+FRESH = 5                                              # seconds for which the list that was just read again after a save counts as new for the next sheet
 SILENT = 1.5                                           # seconds after which a request without an answer counts as lost, when a step has waited in vain
 BROKE = "The connection to the ERP broke off. Check the internet connection"
+SIZES = "The size of a line could not be read clearly, and the order in the ERP does not prove it"
 CAME_NOT = re.compile(r"nothing left to pack|does not offer")               # reasons that an answer which got lost gives too
 CLOSED = "The ERP window was closed. No sheet is lost. Press Resume to go on"
 # Says what this window is, so that nobody closes it. It cannot be clicked, and it is hidden from everything that looks for words on the page.
@@ -158,6 +161,7 @@ class Session:
         self.picture = b""                       # the ERP page at the step that failed, for reports.py
         self._pictures = pictures                # False: no report will be sent, so no time is spent on it
         self._asked: dict[object, float] = {}    # requests that the ERP has not answered yet -> since when
+        self._list_at = -math.inf                # when a saved sheet was found in the list, while that list is still open
         self._lost = False                       # one was lost on the way since the page was opened
         self.leave: Callable[[], bool] = lambda: False       # the person closes the program: do not go on waiting for the ERP
         self.frame = None        # where we work: the page itself, or the frame inside it that shows one entry
@@ -276,7 +280,7 @@ class Session:
             self._stop_if_closing()
             if time.monotonic() > end:
                 raise SkipSheet(f"The ERP did not show {what}")
-            self.page.wait_for_timeout(100)
+            self.page.wait_for_timeout(40)
 
     def _photograph(self) -> None:
         """What the ERP shows now, for a problem report. Never with a password box in sight, at most a few seconds, and it changes nothing."""
@@ -327,8 +331,7 @@ class Session:
             hits, options = [], self.frame.locator("li.select2-results__option:visible")
             if box := self._open_choices(label):
                 box.fill(search)
-                self.page.wait_for_timeout(400)
-                hits = [(i, t.strip()) for i, t in enumerate(options.all_inner_texts()) if fits(t.strip())]
+                hits = self._quiet(lambda: [(i, t.strip()) for i, t in enumerate(options.all_inner_texts()) if fits(t.strip())], 0.4)
             if len(hits) > 1:
                 mine = [h for h in hits if among(h[1])] if among else []
                 if len(mine) != 1:
@@ -344,6 +347,17 @@ class Session:
             if time.monotonic() > end:
                 raise missing if isinstance(missing, SkipSheet) else SkipSheet(missing)
             self.page.wait_for_timeout(500)
+
+    def _quiet(self, look: Callable[[], list], most: float) -> list:
+        """What `look` finds, as soon as it finds something and it stays the same for a moment while no answer of the ERP is awaited. `most`: seconds, then what is there counts."""
+        end, seen, same = time.monotonic() + most, None, 0
+        while True:
+            self.page.wait_for_timeout(50)
+            now = look()
+            same = same + 1 if now == seen else 0
+            seen = now
+            if time.monotonic() > end or now and same >= 2 and not self._asked:
+                return now
 
     def _open_choices(self, label: str):
         """The search box of a drop-down, or None if the page has not finished building the drop-down yet."""
@@ -363,7 +377,7 @@ class Session:
     # --- login and the list ---------------------------------------------------------------------------------------
     def _open(self, url: str) -> None:
         """Tries for a while. A weak connection, or a page that is still moving on from the login, makes the first try fail."""
-        self.frame = self.page.main_frame
+        self.frame, self._list_at = self.page.main_frame, -math.inf
         self.page.unroute(CHANGES)                 # a gate switches off the browser's cache, so it is there only while an entry is open
         end = time.monotonic() + 3 * self.patience
         while True:
@@ -439,42 +453,43 @@ class Session:
         self._settled_rows()
         if search := self._find("control", "Search"):           # the list may have several pages
             search.fill(order)
-            self.page.wait_for_timeout(300)
-        return [r for r in self._settled_rows(empty_is_fine=bool(search)) if re.match(rf"{order}(?!\d)", r["refno"])]
+            self.page.wait_for_timeout(150)
+        return [r for r in self._settled_rows(empty_is_fine=bool(search), only=order if search else "") if re.match(rf"{order}(?!\d)", r["refno"])]
 
-    def _settled_rows(self, empty_is_fine: bool = False) -> list[dict[str, str]]:
+    def _settled_rows(self, empty_is_fine: bool = False, only: str = "") -> list[dict[str, str]]:
         self._wait(lambda: self._js("read", LIST), "the list of packing lists")
         seen, since = None, time.monotonic()
         while True:
             table = self._js("read", LIST) or {"head": [], "rows": []}
             if table["rows"] != seen:
                 seen, since = table["rows"], time.monotonic()
-            if time.monotonic() - since > (0.7 if seen or empty_is_fine else self.patience):
+            # Quick only when no answer of the ERP is awaited and, after a search, when the list shows nothing but what was searched for.
+            done = not self._asked and seen and all(only in " ".join(r) for r in seen)
+            if time.monotonic() - since > (0.3 if done else 0.7 if seen or empty_is_fine else self.patience):
                 if not seen and not empty_is_fine and self._broke():        # its lines did not come: an order that is entered already would be overlooked
                     raise StopBatch(BROKE, passing=True, broke=True)
                 return [dict(zip(table["head"], r)) for r in seen]
-            self.page.wait_for_timeout(150)
+            self.page.wait_for_timeout(60)
 
     # --- one sheet --------------------------------------------------------------------------------------------------
     def enter(self, sheet: Sheet, saving: Callable[[], None] | None = None, confirmed: Sequence[str] = (), known: Mapping[str, str] | None = None) -> Outcome:
         """`confirmed`: the exact texts of unusual things that a person has looked at and found right.
         `known`: entries of this order that this program made, and their colours."""
         self._confirmed = set(confirmed)
-        problems = [p.text for p in unanswered(check(sheet), confirmed, sheet) or too_heavy(sheet) or impossible(sheet)]
+        open_ = unanswered(check(sheet), confirmed, sheet)
+        problems = [p.text for p in ([] if only_sizes(sheet, open_) else open_) or too_heavy(sheet) or impossible(sheet)]      # the sizes: see _fill
         if problems:
             return Outcome("skipped", problems[0])
         self.messages.clear()
         self.picture = b""
         try:
-            self._open_list()
-            self._look_before(sheet, known)
-            self._open_order(sheet)
+            self._begin(sheet, known)
             self._order_info(sheet)
             self._fill(sheet)
             if said := self._said():
                 raise SkipSheet(f'The ERP said: "{said}"')
             if self.practice:
-                self._open(self.origin + LIST_PATH)
+                self._open_list()
                 return Outcome("practised", "Everything fitted. Practice mode is on, so nothing was saved")
         except SkipSheet as e:
             if (e.state == "no_order" or FAILED.search(str(e)) or CAME_NOT.search(str(e))) and self._broke():      # the page did not get what it asked for: no fault of the sheet
@@ -496,6 +511,20 @@ class Session:
         if saving:
             saving()
         return self._save(sheet)
+
+    def _begin(self, sheet: Sheet, known: Mapping[str, str] | None) -> None:
+        """From the list to the entry of this order."""
+        if time.monotonic() - self._list_at <= FRESH:                # the list is still open from the look after the last save
+            try:
+                self._look_before(sheet, known)
+                return self._open_order(sheet)
+            except (SkipSheet, BrowserError) as e:                   # perhaps the login has ended since then: once more, with a new list
+                if self.page.is_closed() or getattr(e, "state", "") == "already":
+                    raise
+                self.messages.clear()
+        self._open_list()
+        self._look_before(sheet, known)
+        self._open_order(sheet)
 
     def _look_before(self, sheet: Sheet, known: Mapping[str, str] | None) -> None:
         """The entries of this order that the ERP has already. Several colours of one order are packing lists of their own."""
@@ -545,10 +574,11 @@ class Session:
             self.page.wait_for_timeout(200)
         if len(now) < 2 and self._broke():
             raise StopBatch(BROKE, passing=True, broke=True)
-        self._open(self.origin + LIST_PATH)
+        self._open_list()
         return Known(orders_of(now), entries)
 
     def _open_add(self) -> None:
+        self._list_at = -math.inf
         self._press("ADD NEW")
         self._wait(lambda: self._js("scope", "Add PackingList", "LIST"), 'the window "Add PackingList"')
 
@@ -635,6 +665,8 @@ class Session:
             if size_key(r["size"]) in ordered:
                 raise SkipSheet(f"The ERP lists size {r['size']} twice. Enter it by hand")
             ordered[size_key(r["size"])] = int(_number(r["qty"]) or 0)
+        if any("size" in r.doubts for r in sheet.rows) and not sizes_proven(sheet, ordered, self.s.difference_percent):
+            raise SkipSheet(SIZES)
         wrong = quantity_problems(sheet, ordered, self.s.difference_percent)
         if self._near and self._near not in self._confirmed and (wrong or len(colours) == 1 and asks):
             twin = [self._near]
@@ -751,6 +783,7 @@ class Session:
         except (SkipSheet, StopBatch, BrowserError):
             return Outcome("unsure", "SAVE was pressed, but the ERP list could not be read afterwards. Look in the ERP")
         if match := [r for r in rows if _number(r["quantity"]) == pieces]:
+            self._list_at = time.monotonic()
             return Outcome("entered", "", match[-1]["jobpackno"], supplier=match[-1].get("supplier", ""))
         if rows:
             return Outcome("unsure", f"The ERP shows {_number(rows[-1]['quantity']):.0f} pieces for this order, the sheet has {pieces}. Look in the ERP", rows[-1]["jobpackno"])

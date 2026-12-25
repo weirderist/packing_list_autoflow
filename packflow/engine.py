@@ -31,6 +31,7 @@ OTHER_FORM = "No line could be read for certain. The sheet may not be written in
 LOOK_FIRST = "Everything was read clearly. Compare the sheet with the photo once, then send it"
 FRESH = 6 * 3600             # seconds for which the ERP's lists of orders and entries are good
 AGAIN = 300             # seconds until a batch that could not reach the ERP, or found the login in use, tries again by itself
+SIZES = "The size of a line could not be read clearly"           # how the ERP part begins when the order does not prove it
 BREAKS = 3              # so often the line to the ERP may break at one sheet, then it is set aside and the others go on
 RECENT = 600                 # the same while a sheet waits for its order, or before a person is told that the ERP does not have it
 INBOX = "inbox"              # the group of a batch that is arriving through the Inbox folder
@@ -579,7 +580,7 @@ class Engine:
             good = False
         with self.changed:
             problems = ([reason(chosen.scrub(text))] if text else []) + left
-            self.store.move(sheet, ["looking"], state or ("skipped" if left else "ready"), problems=problems)
+            self.store.move(sheet, ["looking"], state or ("ready" if self._to_erp(mine, left, not chosen.look_first and not record["by_hand"]) else "skipped"), problems=problems)
             self.changed.notify_all()
         reports.sheet_ended(self.store.sheet(sheet), self._picture())
         return good
@@ -705,6 +706,8 @@ class Engine:
             problems = [reason(chosen.scrub(text))] if text and state in ("skipped", "unsure", "already", "no_order") else []
             if asks and state == "skipped" and not self.cancelled:
                 problems = [{"code": "quantity" if t.startswith("Size ") else "same_colour" if checks.SAME_COLOUR.fullmatch(t) else "order_twin" if checks.TWIN.fullmatch(t) else "colour", "text": t, "row": None} for t in asks]
+            if state in ("skipped", "ready"):                                   # sizes that the order did not prove are asked now, with what else there is
+                problems = record["problems"] + ([] if text.startswith(SIZES) or state == "ready" else problems)
             self.store.move(sheet, ["entering", "saving"], state or "waiting", problems=problems, erp_no=erp_no or "", supplier=supplier)
             if state != "ready":
                 self._breaks.pop(sheet, None)
@@ -801,11 +804,12 @@ class Engine:
             problems.insert(0, reason(OTHER_FORM))
         if chosen.look_first and not problems:
             problems.append(reason(LOOK_FIRST))
-        state, after = self._next_for(record, sheet, problems, chosen.practice)
+        state, after = self._next_for(record, sheet, problems, chosen.practice, by_erp=not chosen.look_first)
         return state, {**values, **after}
 
-    def _next_for(self, record: dict, sheet: Sheet, problems: list[dict], practice: bool) -> tuple[str, dict]:
-        """What comes after reading. When the order number is clear, an order that is entered already or that the ERP does not know is found out first."""
+    def _next_for(self, record: dict, sheet: Sheet, problems: list[dict], practice: bool, by_erp: bool = False) -> tuple[str, dict]:
+        """What comes after reading. When the order number is clear, an order that is entered already or that the ERP does not know is found out first.
+        `by_erp`: a sheet of which only sizes are open is typed all the same: the ERP part goes on only when the order proves them, else a person is asked."""
         if problems and sure_number(sheet):
             mine = {**record, "order_no": sheet.order, "sheet": asdict(sheet)}
             for twin in self.store.same_orders(mine, practice):
@@ -813,7 +817,10 @@ class Engine:
                     return "already", {"problems": [reason(f"Order {sheet.order} {_where(twin)}")]}
         if self.known.orders and sure_number(sheet) and (sheet.order not in self.known.orders or problems and sheet.order in self.known.entries):
             return "looking", {"problems": problems}
-        return ("skipped" if problems else "ready"), {"problems": problems}
+        return ("ready" if self._to_erp(sheet, problems, by_erp) else "skipped"), {"problems": problems}
+
+    def _to_erp(self, sheet: Sheet, problems: list[dict], by_erp: bool) -> bool:
+        return not problems or by_erp and self._parts.lists_orders and sure_number(sheet) and checks.only_sizes(sheet, problems)
 
 
 def _same_list(one: dict, other: dict, exact: bool = False) -> bool:
