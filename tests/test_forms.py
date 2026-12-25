@@ -203,15 +203,15 @@ def read(monkeypatch):
 HEAD = [("STYLE NO", "T10S54-ABC-ROSE-551"), ("ORDER NO", "990000001"), ("COLOUR", "BLUE"), ("SHIP", "SEA"), ("BOX", "CRT-40x30x40-"), ("BOX", "CRT-40x30x20-")]
 
 
-def test_a_form_becomes_a_sheet_and_a_person_compares_every_line(read):
+def test_a_form_becomes_a_sheet_and_a_person_compares_it_once(read):
     sheet, places = read(A, head=HEAD)
     assert [(r.first, r.last, r.size, r.cartons, r.pieces, r.total, r.gross, r.net) for r in sheet.rows] == [
         (1, 2, "36", 2, 37, 74, 9200, 8200), (3, 6, "38", 4, 35, 140, 9000, 8000), (7, 7, "38", 1, 23, 23, 6300, 5300), (8, 15, "40", 8, 35, 280, 9200, 8200),
         (16, 16, "40", 1, 11, 11, 3300, 2600), (17, 18, "42", 2, 30, 60, 8600, 7600)]
     assert (sheet.order, sheet.ship, sheet.box, sheet.total) == ("990000001", "SEA", "40x30x40, 40x30x20", 588) and len(places) == 6
-    assert sheet.doubts == [PRINTED] and [p.text for p in check(sheet)] == ["This is a printed form. Compare every line with the photo"]
-    record = {"sheet": {**sheet.__dict__, "rows": [r.__dict__ for r in sheet.rows]}, "confirmed": []}
-    assert all(row["unclear"] and not row["seen"] for row in correct.as_form(record)["rows"])
+    assert sheet.doubts == [PRINTED] and [p.text for p in check(sheet)] == ["This is a printed form. Compare the whole sheet with the photo once"]
+    record = {"sheet": {**sheet.__dict__, "rows": [r.__dict__ for r in sheet.rows]}, "confirmed": [], "problems": [], "by_hand": ""}
+    assert not any(row["unclear"] for row in correct.as_form(record)["rows"]) and correct.whole(record)
 
 
 def test_a_form_with_a_column_for_each_size(read):

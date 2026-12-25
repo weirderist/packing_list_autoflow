@@ -32,7 +32,8 @@ def as_form(record: dict) -> dict:
     if not record["sheet"]:
         return {"rows": [], "total": "", "unclear": [], "confirmed": [], "seen": False, "every": "", **dict.fromkeys(TOP, "")}
     sheet = to_sheet(record)
-    every = "" if not {*ABOUT_LINES} & {*sheet.doubts} else "blank" if BLANK in sheet.doubts else "form" if PRINTED in sheet.doubts else "unsure"
+    # A printed form needs no tick on each line: its unclear lines are asked, then the whole table is compared once, see whole().
+    every = "" if not ({*ABOUT_LINES} - {PRINTED}) & {*sheet.doubts} else "blank" if BLANK in sheet.doubts else "unsure"
     kg = lambda grams: checks.kg(grams) if grams else ""
     rows = [{"first": str(r.first), "last": str(r.last), "size": r.size, "pieces": str(r.pieces or ""), "net": kg(r.net), "gross": kg(r.gross),
              "doubts": r.doubts, "unclear": bool(every or r.doubts), "seen": False, "line": i} for i, r in enumerate(sheet.rows)]

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from packflow import engine
 from packflow.known import Entry, Known, compare
 from packflow.reader import ReaderError
-from packflow.sheet import BLANK, MISSED, Row, Sheet
+from packflow.sheet import BLANK, MISSED, PRINTED, Row, Sheet
 
 HEAD = b"\xff\xd8\xff "
 
@@ -35,6 +35,7 @@ class World:
         self.loaded = 0
         self.typed = []                 # every sheet that reached the ERP, with what the person had confirmed
         self.asks = ()                  # what the ERP part finds unusual
+        self.refuses = []               # why it refuses the next sheets, without a question
         self.known = None               # the ERP's orders and entries; None: this ERP has no lists
         self.copied = 0                 # how often the lists were copied
         self.colours = 1                # of every order
@@ -72,6 +73,8 @@ class World:
             sheet.doubts = [BLANK] if what == "blank" else ["order number", "style"]
         if what == "odd":                           # nothing unclear, but one weight that is not usual
             sheet.rows, sheet.total = [Row(1, 3, "44/46", 3, 20, 60, 6000, 5000), Row(4, 4, "44/46", 1, 6, 6, 3000, 2000)], 66
+        if what == "printed":                       # a printed form, one line of it is not clear
+            sheet.doubts, sheet.rows[1].doubts = [PRINTED], ["net weight"]
         if what == "weak":                          # six of fourteen lines are not clear
             sheet.rows = [Row(i, i, "44/46", 1, 20, 20, 6000, 5000, ["net weight"] if i % 2 == 0 and i < 13 else []) for i in range(1, 15)]
             sheet.total, sheet.box = 280, "40x30x40, 40x30x20"
@@ -117,6 +120,8 @@ class World:
                 if sheet.order == "100000666":
                     raise RuntimeError(f"broke before the save, typed {chosen.password}")
                 world.typed.append((sheet, list(confirmed)))
+                if world.refuses:
+                    return SimpleNamespace(state="skipped", reason=world.refuses.pop(0), erp_no="", questions=())
                 asks = tuple(t for t in world.asks if t not in confirmed)
                 if asks:
                     return SimpleNamespace(state="skipped", reason="; ".join(asks), erp_no="", questions=asks)

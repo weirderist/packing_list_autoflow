@@ -1,5 +1,6 @@
 """The page itself, clicked in a headless Chrome."""
 import json
+import re
 import threading
 
 import pytest
@@ -597,6 +598,20 @@ def test_a_sheet_with_many_open_lines_is_compared_as_a_whole_after_the_questions
     until(lambda: page.world.saved == [A])
 
 
+def test_a_printed_form_asks_its_unclear_line_and_then_shows_the_whole_table_once(page):
+    login(page, practice=False)
+    page.set_input_files("#files", [photo(page, "a.jpg", A + " printed")])
+    page.get_by_role("button", name="Start", exact=True).click()
+    page.get_by_role("button", name="Open sheet 1").click()
+    expect(page.locator(".ask h3")).to_have_text("Carton 4. Not clear: the net weight")
+    page.wait_for_timeout(450)
+    page.get_by_role("button", name="This is right").click()
+    expect(page.locator(".reasons")).to_contain_text("Everything fits. Compare the whole sheet with the photo once")
+    assert page.world.saved == [] and page.locator("table.values input[type=checkbox]").count() <= 1       # no tick on each line
+    page.get_by_role("button", name="Check and enter").click()
+    until(lambda: page.world.saved == [A])
+
+
 def test_a_line_that_may_be_missing_is_asked_at_the_end_of_the_page(page):
     login(page, practice=False)
     page.set_input_files("#files", [photo(page, "a.jpg", A + " lost"), photo(page, "b.jpg", B + " lost")])
@@ -886,3 +901,68 @@ def test_a_list_of_another_colour_as_a_question(page):
     click_answer(page, "Yes. That list is another colour.")
     until(lambda: page.world.saved == [A])
     assert OTHER_LIST in page.world.typed[-1][1]
+
+
+def test_what_the_erp_refused_is_marked_until_it_is_changed(page):
+    """The sheet went in by itself and came back. The table said "Everything fits." beside the refusal, and no entry was marked."""
+    page.world.refuses = ["The style on the sheet (T10-ABC-DEMO-100) is not the style of this order in the ERP (T10-ABC-DEMO-200)"]
+    login(page, practice=False)
+    page.set_input_files("#files", [photo(page, "a.jpg", A)])
+    page.get_by_role("button", name="Start", exact=True).click()
+    page.get_by_role("button", name="Open sheet 1").click()
+    style = page.get_by_label("Style", exact=True)
+    expect(page.locator(".reasons li")).to_have_text([re.compile("^The style on the sheet")])
+    expect(style).to_have_class("unclear")
+    expect(page.get_by_label("Order", exact=True)).to_have_class("unclear")
+    expect(page.get_by_label("Colour", exact=True)).not_to_have_class("unclear")
+    style.fill("T10-ABC-DEMO-200")
+    expect(page.locator(".reasons")).to_contain_text("Everything fits.")
+    expect(style).not_to_have_class("unclear")
+    page.get_by_role("button", name="Check and enter").click()
+    until(lambda: page.world.saved == [A])
+    assert page.world.typed[-1][0].style == "T10-ABC-DEMO-200"
+
+
+def test_a_hasty_enter_on_the_last_question_sends_one_sheet_and_answers_nothing_of_the_next(page):
+    login(page, practice=False)
+    page.set_input_files("#files", [photo(page, "a.jpg", A + " unclear"), photo(page, "b.jpg", B + " unclear")])
+    page.get_by_role("button", name="Start", exact=True).click()
+    expect(page.get_by_role("button", name="Open sheet 2")).to_be_visible()
+    page.get_by_role("button", name="Open sheet 1").click()
+    asked = page.locator(".ask h3")
+    expect(asked).to_have_text("Carton 4. Not clear: the net weight and the gross weight")
+    page.wait_for_timeout(420)
+    for _ in range(4):                                                               # hit again and again, also in the moment the next sheet is there
+        enter_twice(page)
+        page.wait_for_timeout(60)
+    expect(page.get_by_role("heading", name="Sheet 2")).to_be_visible()
+    until(lambda: page.world.saved == [A])
+    page.wait_for_timeout(600)
+    expect(asked).to_have_text("Carton 4. Not clear: the net weight and the gross weight")
+    assert page.world.saved == [A]
+    page.reload()                                                                    # nothing of it was answered: it is asked again
+    page.get_by_role("button", name="Open sheet 2").click()
+    expect(asked).to_be_visible()
+    page.wait_for_timeout(420)
+    page.keyboard.press("Enter")
+    until(lambda: page.world.saved == [A, B])
+
+
+def test_the_last_answer_while_everything_is_paused_waits_for_resume(page):
+    login(page, practice=False)
+    gate = page.world.hold("type", B)
+    page.set_input_files("#files", [photo(page, "a.jpg", A + " unclear"), photo(page, "b.jpg", B)])
+    page.get_by_role("button", name="Start", exact=True).click()
+    until(lambda: ("type", B) in page.world.reached)                                 # the clear sheet goes in alone while the other one waits for a person
+    page.get_by_role("button", name="Pause all").click()
+    page.get_by_role("button", name="Open sheet 1").click()
+    expect(page.locator(".ask h3")).to_be_visible()
+    page.wait_for_timeout(420)
+    page.locator(".ask .main").click()
+    expect(page.get_by_text("Sheet 1 is in the queue. It is typed into the ERP when you press Resume all.")).to_be_visible()
+    gate.set()
+    until(lambda: page.world.saved == [B])
+    page.wait_for_timeout(500)
+    assert page.world.saved == [B]
+    page.get_by_role("button", name="Resume all").click()
+    until(lambda: page.world.saved == [B, A])

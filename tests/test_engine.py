@@ -8,6 +8,7 @@ import pytest
 from packflow import correct, engine, inbox, paths, settings
 from packflow.inbox import Refused
 from packflow.known import Entry, Known
+from packflow.sheet import BLANK, MISSED, PRINTED
 from packflow.store import Store
 from tests.fakes import HEAD, World, lists, until
 
@@ -770,3 +771,37 @@ def test_an_unclear_save_is_not_found_in_the_list_of_another_style(run):
         with r.engine.changed:
             r.engine._settle_by_lists()
         assert r.states() == [state]
+
+
+@pytest.mark.parametrize("what, words", [
+    ("line below", "another line below carton 4"), ("corrections", "corrections"), ("no total", "page total is missing"), ("total unclear", "page total could not be read clearly"), ("box count", "The paper says 5 cartons"),
+    ("new box", "The full carton is 70x30x40"), ("one box", "box size says"), ("heading", "heading could not be read"), ("order", "order number could not be read"), ("ship", "Sea or Air"), ("blank", "no ruled lines"),
+    ("form", "printed form"), ("second", "second reading"), ("cartons", "number of cartons"), ("odd", "is not usual")])
+def test_nobody_looks_at_a_clear_sheet_so_every_doubt_stops_it(run, what, words):
+    """Until 0.9.6 a person compared every sheet once. Since 0.9.7 whatever that look would have found must stop the sheet by itself."""
+    r = run()
+    plain = r.world.read_photo
+
+    def read(path, orders=None):
+        got = plain(path, orders)
+        sheet = got.sheet
+        sheet.doubts = {"line below": [MISSED + "4"], "corrections": ["corrections"], "total unclear": ["page total"], "heading": ["heading"], "order": ["order number"], "blank": [BLANK], "form": [PRINTED],
+                        "second": ["second reading"], "cartons": ["number of cartons"]}.get(what, [])
+        if what == "no total":
+            sheet.total = None
+        elif what == "box count":
+            sheet.box, sheet.by_box = "40x30x40, 40x30x20", {"40x30x40": 5}
+        elif what == "new box":
+            sheet.box = "70x30x40"
+        elif what == "one box":
+            sheet.box, sheet.rows[1].net = "60x30x40", 8300
+        elif what == "ship":
+            sheet.ship = ""
+        elif what == "odd":
+            sheet.rows[1].size, sheet.rows[1].pieces, sheet.rows[1].total, sheet.total = "44/46", 6, 6, 66
+        return got
+    r.world.read_photo = read
+    r.go(A)
+    r.wait()
+    assert r.states() == ["skipped"] and r.world.saved == r.world.typed == []
+    assert any(words in p["text"] for p in r.store.sheets(1)[0]["problems"]), r.store.sheets(1)[0]["problems"]

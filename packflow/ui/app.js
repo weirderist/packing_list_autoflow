@@ -480,7 +480,7 @@ function nextSheet(s, from) {
 }
 
 // Why every line has to be compared, also those that were read clearly.
-const EVERY = { form: "This is a printed form", blank: "This paper has no ruled lines", unsure: "Something on this page was not clear" };
+const EVERY = { blank: "This paper has no ruled lines", unsure: "Something on this page was not clear" };
 const YES = { colour: "Yes. I looked in the ERP.", same_colour: "Yes. It is the same colour.", order_twin: "Yes. This is on the paper.", new_box: "Yes. This is the size of the box." };
 const yesTo = p => p.text.includes(" is already in the ERP: ") ? "Yes. That list is another colour." : YES[p.code] || "This is right. We counted again.";
 // The corrected sheet goes to the ERP, and the next one to correct is opened. `refused`: what to do when something still does not fit.
@@ -496,6 +496,7 @@ const enterSheet = (s, form, key, from, refused) => act("correct?id=" + s.id, JS
 });
 // What the ERP refused has no rule of its own in the table. The entry that it is about is marked until somebody changes it.
 const REFUSED = [[/^The style on the sheet|but with the style/, ["order", "style"]], [/the style of the sheet/, ["style"]], [/ is not in the ERP/, ["order"]], [/^This order has the colours|colour on the sheet/, ["colour"]]];
+const NO_SIZE = /Size (\S+) is not in this order/g;
 const refusedOf = s => [...new Set(s.problems.filter(p => !p.code).flatMap(p => REFUSED.filter(([text]) => text.test(p.text)).flatMap(([, fields]) => fields)))];
 const SHOWN = 3;                // messages above the table, so that the table itself stays in view
 function correctScreen(s, title, from) {
@@ -503,6 +504,7 @@ function correctScreen(s, title, from) {
   if (!drafts.has(key)) drafts.set(key, structuredClone(s.form));
   if (asks(s) && !tables.has(key)) return askScreen(s, title, from, key);
   const form = drafts.get(key), photo = photoOf(s), refused = refusedOf(s), same = name => form[name] === s.form[name];
+  const sizes = new Set(s.problems.filter(p => !p.code).flatMap(p => [...p.text.matchAll(NO_SIZE)].map(m => m[1])));
   const list = el("ul", { class: "reasons" }), body = el("tbody", {}), sums = el("p", { class: "sums" });
   const send = button("Check and enter", async () => {
     clearTimeout(timer);
@@ -566,11 +568,12 @@ function correctScreen(s, title, from) {
         look();
       } }), "Entered anyway"))));
     if (short) list.append(el("li", {}, button(`Show ${rest.length - SHOWN} more`, () => { all = true; judge(answer); }, "small")));
-    const stays = !open.length && refused.length > 0 && refused.every(same);         // nothing was changed since the ERP refused it
+    const wrongSize = r => sizes.has(r.size.trim()), stays = !open.length && (refused.length > 0 && refused.every(same) || form.rows.some(wrongSize));         // nothing was changed since the ERP refused it
     if (!open.length && !stays) list.append(el("li", { class: "good" }, tables.get(key) ? "Everything fits. Compare the whole sheet with the photo once: is every line there, also the last one? Then send it." : "Everything fits."));
     anyway.hidden = !answer.anyway.over.length;
     list.classList.toggle("fits", !open.length && !stays);
     for (const name of refused) document.querySelector(`.facts .${name} input`)?.classList.toggle("unclear", same(name));
+    if (sizes.size) [...body.rows].forEach((row, i) => row.querySelector(".size").classList.toggle("unclear", wrongSize(form.rows[i])));
     list.classList.toggle("calm", open.length > 0 && open.every(p => p.code === "compare") && !told.length);
     topNote?.classList.toggle("done", form.seen);
     [...body.rows].forEach((row, i) => {
@@ -679,7 +682,7 @@ function questions(form, open, key) {
       red: look ? (row.doubts || []).flatMap(d => UNCLEAR[d] || []) : [], yes: look && (() => { row.seen = true; }) });
   }
   if (below.length && !answered.has(key + "end")) {
-    const lost = below.find(d => LOST.test(d)), rest = below.filter(d => d !== lost);
+    const lost = below.find(d => LOST.test(d)), rest = below.filter(d => !LOST.test(d));
     out.push({ at: "end", text: "End of the page" + (rest.length ? `. Not clear: the ${names(rest)}` : ""), fields: ["total"], red: ["total"], problems: [], yes: () => seen("end"),
       lost: lost && `There may be another line below ${lost.match(LOST)[1]}. Is there one in the photo?` });
   }
@@ -720,7 +723,8 @@ function askScreen(s, title, from, key) {
       if (before) say("");                                               // what was said about the question before
       if (!open.length) return answer.whole || !before ? table(true) : await enterSheet(s, form, key, from, () => table(true));
       show(open);
-      if (before && before.text === now.text && now.problems.length) say(now.problems[0].text, true);
+      if (before && before.text === now.text && now.problems.length) say(now.problems[0].text
+        + (!now.problems[0].confirm && answer.anyway.over.length ? ". If the paper says exactly this, click Show the whole sheet, then Enter anyway." : ""), true);
     } catch (error) { say(fault(error), true); } finally { busy = false; }
   }
   // A key that is held down or hit twice, or a double click, must not answer the next question too.
@@ -749,7 +753,7 @@ function askScreen(s, title, from, key) {
         form.confirmed = [...form.confirmed, counted[0].text];
         look(q);
       }, "main big") : button(q.lost ? "No line is missing" : q.yes ? "This is right" : "Check again", yes, "main big"),
-        q.lost && button("A line is missing", () => { addLine(form); table(false); }), only && button(q.fields?.includes("colour") ? "I changed the colour" : "I changed a number", yes), button("Show the whole sheet", () => table(false))),
+        q.lost && button("A line is missing", () => { addLine(form); table(false); }), only && button(q.fields?.includes("colour") ? "I changed the colour" : "I changed a number", yes), button("Show the whole sheet", () => { say(""); table(false); })),
       el("p", { class: "hint" }, q.yes ? "Compare the numbers with the photo. Put wrong ones right, then press Enter." : only ? "Look into the carton or at the paper. Click the button only when it is true." : "Put it right, then press Enter.")].filter(Boolean));
     card.onkeydown = event => {
       if (event.key !== "Enter" || event.target.type === "button") return;

@@ -16,7 +16,7 @@ SEEN = {(1100, (60, 30, 40)), (900, (60, 30, 20))}      # other boxes that the o
 # Unclear letters here do not stop a sheet: the ERP step compares the style with the order's own style, asks for the colour when
 # the order has more than one, and the article number is typed nowhere.
 ERP_DECIDES = ("style", "colour", "article number")
-WHOLE = {BLANK: "The paper has no ruled lines. Compare every line with the photo", PRINTED: "This is a printed form. Compare every line with the photo"}
+WHOLE = {BLANK: "The paper has no ruled lines. Compare every line with the photo", PRINTED: "This is a printed form. Compare the whole sheet with the photo once"}
 HEAVIEST = 12000       # grams per carton; the ERP refuses more and sets the weight to 0
 # Unusual, but it can be true: a person who has looked into the carton may say so. "paper": the paper contradicts itself on this line.
 # "colour": what only a look into the ERP can tell.

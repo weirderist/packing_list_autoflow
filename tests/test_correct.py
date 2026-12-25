@@ -79,7 +79,7 @@ def test_unclear_lines_count_only_after_a_person_compared_them():
     assert all(r["unclear"] for r in correct.as_form(record(sheet))["rows"])
 
 
-@pytest.mark.parametrize("reason, name", [(BLANK, "blank"), (PRINTED, "form"), ("second reading", "unsure"), ("carton lines", "unsure"), ("corrections", "unsure")])
+@pytest.mark.parametrize("reason, name", [(BLANK, "blank"), ("second reading", "unsure"), ("carton lines", "unsure"), ("corrections", "unsure")])
 def test_every_line_is_compared_but_only_the_unclear_one_is_called_unclear(reason, name):
     sheet = good(A)
     sheet.doubts, sheet.rows[1].doubts = [reason], ["net weight"]
@@ -94,6 +94,15 @@ def test_every_line_is_compared_but_only_the_unclear_one_is_called_unclear(reaso
     assert correct.judge(rec, said)[0] is None                                             # and an answer in words is no tick
     form["rows"][0]["seen"] = True
     assert correct.judge(rec, form)[1]["ok"]
+
+
+def test_of_a_printed_form_only_the_unclear_lines_are_asked_and_then_the_whole_table_once():
+    sheet = good(A)
+    sheet.doubts, sheet.rows[1].doubts = [PRINTED], ["net weight"]
+    rec, form = record(sheet), correct.as_form(record(sheet))
+    assert form["every"] == "" and [r["unclear"] for r in form["rows"]] == [False, True] and form["unclear"] == [] and correct.whole(rec)
+    form["rows"][1]["seen"] = True
+    assert correct.judge(rec, form)[1]["ok"] and correct.judge(rec, form)[1]["whole"]
 
 
 def test_a_line_that_contradicts_itself_on_the_paper_stays_a_question():
