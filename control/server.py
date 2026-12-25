@@ -91,10 +91,12 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": "This report is not there or is damaged."}, 409)
 
     def do_POST(self) -> None:
+        length = self.headers.get("Content-Length", "0")
+        data = self.rfile.read(min(int(length), 1_000_000)) if length.isascii() and length.isdigit() else b""        # read also when it is refused, or Windows cuts the answer off
         if not self._allowed(writing=True):
             return self._send(403)
         try:
-            body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 1_000_000)) or b"{}")
+            body = json.loads(data or b"{}")
             if self.path == "/api/sync":
                 self.server.box.sync()
                 self._json(self.server.box.state())
