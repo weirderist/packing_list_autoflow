@@ -700,6 +700,7 @@ def _header(lines: list[tuple[int, Written]], sheet: Sheet, head: dict[str, floa
         if name in ("order", "article"):
             if name == "article":                       # a word behind the number is a remark
                 found = [(re.sub(r"^(\d{6}) +\(?[A-Z][A-Z ]+\)?$", r"\1", v), s) for v, s in found]
+            found = [(re.sub(r"^[^0-9]{0,2}N[O0][ .:,\-]+(?=\d{4})", "", v), s) for v, s in found]                  # "ORDO NO-100010": the label was taken as "ORDO"
             values = {re.sub(r"[ .,:\-]", "", v).replace("O", "0").replace("I", "1") for v, _ in found}
             value = min(values)
             clear = len(values) == 1 and bool(re.fullmatch(r"\d{9}" if name == "order" else r"\d{6}", value))

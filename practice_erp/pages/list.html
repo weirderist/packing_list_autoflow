@@ -17,7 +17,7 @@ function draw() { const q = document.getElementById("q").value.toLowerCase();   
 async function load() { await wait(DELAY + {{LATE}}); saved = await (await fetch("/api/saved")).json(); draw() }
 async function openAdd() { modal.classList.add("show"); await wait(DELAY); orders = await (await fetch("/api/orders")).json(); const ref = document.getElementById("ref");
   if (ref.options.length < 2) { ref.append(...orders.map(o => el("option", {value: o.job, textContent: o.ref}))); select2(ref); await wait(250); ref.nextElementSibling.remove(); select2(ref) } }
-async function company() { await wait({{COMPANY}}); await fetch("/api/orders"); document.getElementById("company").append(el("option", {textContent: "DEMO COMPANY"})) }
+async function company() { await wait({{COMPANY}}); await fetch("/api/company"); document.getElementById("company").append(el("option", {textContent: "DEMO COMPANY"})) }
 async function listOrders() { const from = document.getElementById("company").value; await wait(DELAY); const o = from && orders.find(o => o.job === document.getElementById("ref").value), t = document.getElementById("found"); t.hidden = false;
   t.tBodies[0].replaceChildren(...(o && o.lines.some(l => l.qty) ? [row(o.supplier, o.order, o.ref, o.job, o.style, String(o.lines.reduce((a, l) => a + l.qty, 0)), el("button", {className: "btn green round", textContent: "+", title: "Add", onclick: () => openEntry(`/JobPackingListAdd/JobPackingListAddIndex?JobNo=${o.job}&JobPackID=0&Mode=Add`)}))] : [])) }
 const modal = document.getElementById("modal"); load(); company();

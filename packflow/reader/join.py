@@ -124,8 +124,13 @@ def _join_heading(out: Sheet, first: Sequence[Parsed], second: Sequence[Parsed],
     if not out.box or HEAD["box"] in out.doubts:                        # each reader sees the digits of the usual boxes, one of its looks has them all right, and nobody saw any other box
         seen = [[b for p in family for b in p.boxes] for family in (first, second)]
         texts = {text for some in seen for text, _ in some}
-        if len(texts) == 1 and all(any(cost == 0 for _, cost in some) for some in seen) and all({*p.sheet.box.split(", ")} - {""} <= USUAL for p in (*first, *second)):
+        usual = all({*p.sheet.box.split(", ")} - {""} <= USUAL for p in (*first, *second))
+        most = Counter(p.sheet.box for p in (*first, *second) if p.sheet.box).most_common(1)
+        if len(texts) == 1 and all(any(cost == 0 for _, cost in some) for some in seen) and usual:
             out.box = texts.pop()
+            out.doubts = [d for d in out.doubts if d != HEAD["box"]]
+        elif usual and most and all(sum(p.sheet.box == most[0][0] for p in family) >= 4 for family in (first, second)) and all({*p.sheet.box.split(", ")} - {""} <= {*most[0][0].split(", ")} for p in (*first, *second)):
+            out.box = most[0][0]                                        # the same in four looks of each reader, and no look has anything else
             out.doubts = [d for d in out.doubts if d != HEAD["box"]]
     for size in out.box.split(", "):                                    # so many cartons of that size, when both readers saw the same number most of the time
         one, two = (Counter(p.sheet.by_box[size] for p in family if size in p.sheet.by_box) for family in (first, second))
@@ -506,7 +511,7 @@ def _rows(first: Sequence[Parsed], second: Sequence[Parsed], limit: float, limit
     # A weight that does not fit the other lines may just as well be right, and the pieces misread: 51 was read as 59 by both.
     weak = [k for i, (k, (x, y)) in enumerate(agreed.items()) if k not in voted and ("pieces" in others[k] or strange[i] > D.ODD or not all(_both(x.margins[f], y.margins[f], SUMS) for f in ("cartons", "pieces", "total")))]
     for k, found in votes.items():
-        rows[k].votes = found                                           # for over.py: a number that was written over needs more of them
+        if found: rows[k].votes = found                                           # for over.py: a number that was written over needs more of them
     return rows, all(sum(pair[i].cost for pair in agreed.values()) <= limits.page for i in (0, 1)), weak
 
 

@@ -45,6 +45,10 @@ def each_stage(kinds: Sequence[str], see: See, pairs: int = 1, development: bool
                 kinds[i] = "names"                                  # the names of the columns say nothing, however else they are read
             if kinds[i] == "total" and kinds.count("total") > 1 and all(beside_the_total(text.text) for _, text in both):
                 kinds[i] = "names"                                  # the number beside the word is the total
+                if all(len(text.text.strip()) > 4 for _, text in both) and kinds[i + 1:i + 2] == ["total"]:
+                    for j in range(i + 2, len(kinds)):              # and what stands below them is none: "40x30x40 - 44 box"
+                        if kinds[j] == "total":
+                            kinds[j] = "note"
             for k, (table, text) in enumerate(both):
                 lines[k][i], tables[k][i] = Written(kinds[i], text.text, text.confidence) if kinds[i] != "names" else Written("names", ""), table
         return bool(found)

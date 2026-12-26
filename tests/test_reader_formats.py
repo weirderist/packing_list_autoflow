@@ -67,6 +67,17 @@ def test_nine_digits_are_the_order_however_its_label_is_read():
     assert got.sheet.order == "990000001" and got.head["order"] > 0.9
 
 
+def test_the_no_behind_a_badly_read_label_is_no_part_of_the_number():
+    assert head(f"STYLE: {STYLE}", "ORDO NO-100010", "ART: 100200").sheet.order == "100010"
+
+
+def test_the_same_boxes_in_four_looks_of_each_reader():
+    lines = (f"STYLE: {STYLE}", "ORDER: 990000001", "ART: 100200", "COL: BLUE", "SHIP: SEA")
+    weak = head(*lines, "BOX: 40x30x40 140x30x20", sure=0.6)
+    assert "box size" not in join([weak] * 8).doubts and "box size" in join([weak] * 6).doubts
+    assert "box size" in join([weak] * 8 + [head(*lines, "BOX: 60x30x40, 60x30x20", sure=0.6)] * 2).doubts
+
+
 @pytest.mark.parametrize("text", ["BOX: 40x30x40 140x30x20", "3000:4Ox30:40,40x30x 20", "300 O40x3040 40x30x20"])
 def test_both_usual_boxes_are_known_by_their_digits(text):
     sheet = join([head(f"STYLE: {STYLE}", "ORDER: 990000001", "ART: 100200", "COL: BLUE", "SHIP: SEA", t) for t in (text, "BOX: 40x30x40, 40x30x20")])

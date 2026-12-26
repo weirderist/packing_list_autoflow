@@ -495,7 +495,8 @@ def test_what_only_a_person_can_fix_pauses_the_batch(run):
     r.world.login_fails = "The ERP did not accept the password"
     r.go(A)
     r.wait("paused")
-    assert r.engine.stopped_by == "The ERP did not accept the password" and r.states() == ["ready"]
+    until(lambda: r.states() == ["ready"])                              # signing in begins while the photo is still read
+    assert r.engine.stopped_by == "The ERP did not accept the password"
     r.world.login_fails = ""
     r.engine.resume()
     r.wait()

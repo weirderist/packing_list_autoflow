@@ -171,9 +171,12 @@ def _missed_line(places: list[tuple[float, float]], lines: list, first: dict) ->
 
     def known(top: float, bottom: float) -> bool:
         here = [i for i, line in enumerate(lines) if line.kind in ("total", "note") and top <= line.box[1] + line.box[3] / 2 < bottom and i in first]
+        digits = lambda text: re.sub(r"\D", "", text.upper().replace("O", "0"))
+        if any(re.search("4030[24]0", d) and len(d) <= 10 for i in here for d in (digits(text.text) for _, text in first[i])):
+            return True                                                 # "40x30x40 - 44 box": carton lines have more numbers behind that
         if len(here) == 2:                                              # "TOTAL = 476" in two pieces: the word, and the number beside it
             number = [i for i in here if not all(beside_the_total(text.text) and len(text.text.strip()) > 1 for _, text in first[i])]
-            return len(number) == 1 and all(re.fullmatch(r"\W*\d{2,4}\W*", text.text) for _, text in first[number[0]])
+            return len(number) == 1 and all(re.fullmatch(r"\W*\d{2,4}(?: +\w{2,6})?\W*", text.text) for _, text in first[number[0]])
         return len(here) == 1 and all(settle([Written("note", text.text)])[0].kind in ("total", "count", "ship", "word", "header") for _, text in first[here[0]])
     return any(not known(*place) for place in places)
 

@@ -134,6 +134,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.page("list.html")
         if path == "/JobPackingListAdd/JobPackingListAddIndex":
             return self.page("add.html")
+        if path == "/api/company":
+            return self.send("[]", "application/json")
         if path == "/api/orders":
             return self.send(json.dumps(list(self.server.orders.values())), "application/json")
         if path == "/api/saved":
