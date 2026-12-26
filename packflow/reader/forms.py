@@ -187,7 +187,9 @@ def before_bracket(crop: np.ndarray) -> np.ndarray | None:
         return None
     # The bracket leans: its slope is seen above the digits, and everything is cut along it down to its foot.
     n, parts, stats, _ = cv2.connectedComponentsWithStats(cv2.morphologyEx(dark, cv2.MORPH_CLOSE, np.ones((7, 5), np.uint8)))
-    tall = max((i for i in range(1, n) if stats[i, 0] <= stem[-1] and stats[i, 0] + stats[i, 2] >= stem[0]), key=lambda i: stats[i, 3])
+    tall = max((i for i in range(1, n) if stats[i, 0] <= stem[-1] and stats[i, 0] + stats[i, 2] >= stem[0]), key=lambda i: stats[i, 3], default=0)
+    if not tall:                                                        # two digits, one above the other, looked like one high stroke
+        return None
     rows = range(stats[tall, 1] + stats[tall, 3] // 7, stats[tall, 1] + stats[tall, 3] // 2)
     at = [(y, float(np.median(np.flatnonzero(parts[y] == tall)))) for y in rows if (parts[y] == tall).any()]
     slope, start = np.polyfit(*zip(*at), 1) if len(at) > 5 else (0.0, float(stem[0]))
