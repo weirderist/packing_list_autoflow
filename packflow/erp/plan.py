@@ -27,8 +27,9 @@ def orders_of(references: list[str]) -> dict[str, list[str]]:
 NOT_ORDERED = "is not in this order"         # nobody can confirm this one: the ERP has no line for it
 
 
-def quantity_problems(sheet: Sheet, ordered: dict[tuple[int, ...], int], percent: int) -> list[str]:
-    """Packed against ordered, size by size. A few pieces are always allowed, or small sizes could never pass."""
+def quantity_problems(sheet: Sheet, ordered: dict[tuple[int, ...], int], percent: int, part: bool = False) -> list[str]:
+    """Packed against ordered, size by size. A few pieces are always allowed, or small sizes could never pass. `part`: one of several deliveries of the order, so less is
+    nothing to ask about."""
     packed: dict[tuple[int, ...], int] = {}
     for r in sheet.rows:
         packed[size_key(r.size)] = packed.get(size_key(r.size), 0) + r.total
@@ -37,7 +38,7 @@ def quantity_problems(sheet: Sheet, ordered: dict[tuple[int, ...], int], percent
         name, have, want = "/".join(map(str, key)), packed.get(key, 0), ordered.get(key)
         if want is None:
             out.append(f"Size {name} {NOT_ORDERED}")
-        elif abs(have - want) > max(2, math.ceil(want * percent / 100)):
+        elif (have - want if part else abs(have - want)) > max(2, math.ceil(want * percent / 100)):
             out.append(f"Size {name}: {have} packed, {want} ordered")
     return sorted(out)
 

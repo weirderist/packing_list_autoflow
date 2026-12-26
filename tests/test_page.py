@@ -409,7 +409,7 @@ def test_the_status_shows_what_is_done_and_what_needs_a_person(page):
 
     status.get_by_role("button", name="Entered today").click()
     expect(page.get_by_role("heading", name="Entered today")).to_be_visible()
-    expect(page.get_by_role("cell", name=B)).to_be_visible()
+    expect(page.get_by_role("cell", name=B, exact=True)).to_be_visible()
     page.get_by_role("button", name="Back").click()
     page.world.known = lists(f"{A} {B} 100000003 100000004")
     page.get_by_role("button", name="Look again").click()                                # the office has made the order in the meantime
@@ -439,7 +439,7 @@ def test_finished_sheets_are_cleared_from_the_main_screen_and_stay_in_history(pa
     expect(status.get_by_role("button", name="Clear finished")).to_have_count(0)
     expect(page.get_by_role("heading", name="Batch 1")).to_have_count(0)
     expect(page.get_by_role("heading", name="Already entered before")).to_have_count(0)
-    expect(page.get_by_role("cell", name=B)).to_have_count(0)
+    expect(page.get_by_role("cell", name=B, exact=True)).to_have_count(0)
 
     page.get_by_role("button", name="History").click()
     page.get_by_role("button", name="Open", exact=True).click()

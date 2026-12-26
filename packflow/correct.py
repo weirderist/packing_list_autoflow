@@ -29,9 +29,10 @@ def _to_ask(record: dict, sheet: Sheet) -> list[str]:
 def sizes_for_erp(record: dict) -> set[int]:
     """Lines of which only the size is open, on a sheet that has another question too. Nobody has to answer these: once the others are answered the sheet goes to the ERP, and its order
     proves the sizes (plan.sizes_proven) or not. Only then a person is asked, and also when nothing else is open: then the ERP has said that it does not prove them."""
-    if whole(record) or not sure_number(sheet := to_sheet(record)):
-        return set()
+    sheet = to_sheet(record) if record["sheet"] else Sheet()
     sizes = {i for i, r in enumerate(sheet.rows) if r.doubts == ["size"] and checks.size_numbers(r.size)}
+    if not sizes or whole(record) or not sure_number(sheet):
+        return set()
     other = any(p["row"] not in sizes for p in record["problems"]) or _to_ask(record, sheet) or any(r.doubts for i, r in enumerate(sheet.rows) if i not in sizes)
     return sizes if other else set()
 
@@ -170,6 +171,9 @@ def _asked_by_erp(record: dict, sheet: Sheet) -> list[Problem]:
     for text in dict.fromkeys([*record["confirmed"], *(p["text"] for p in record["problems"] if p["code"] in ("quantity", "colour"))]):
         if found := re.match(r"Size (\S+): (\d+) packed", text):
             if sum(r.total for r in sheet.rows if checks.size_numbers(r.size) == checks.size_numbers(found[1])) == int(found[2]):
+                out.append(Problem("quantity", text))
+        elif text.startswith(f"All packing lists of order {sheet.order} together: "):
+            if sum(r.total for r in sheet.rows) == sum(r.total for r in to_sheet(record).rows):       # else the ERP part counts again
                 out.append(Problem("quantity", text))
         elif text.startswith(f"Order {sheet.order} ") and text.endswith(f" {sheet.colour}?"):
             out.append(Problem("colour", text))

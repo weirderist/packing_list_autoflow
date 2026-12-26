@@ -161,11 +161,21 @@ def test_another_packing_list_of_an_order_needs_a_yes_for_each_that_is_there(erp
     with Session(settings, practice=False, headless=True, patience=6) as s:
         one = s.enter(sheet()).erp_no
         assert s.enter(more).state == "already" and erp.save_requests == 1
+        asked = s.enter(more, confirmed=yes(one))                                                   # the order is packed already: another list of it is hardly true
+        assert asked.state == "skipped" and asked.questions == ("All packing lists of order 123456700 together: 853 packed, 410 ordered",) and erp.save_requests == 1
+        for line in next(o for o in erp.orders.values() if o["ref"].startswith("123456700"))["lines"]:
+            line["qty"] *= 2                                                                        # each list is half of the order: nothing to ask about its sizes
         two = s.enter(more, confirmed=yes(one))
         assert two.state == "entered" and two.erp_no != one and [r["quantity"] for r in erp.saved] == [426, 427]
         again = s.enter(more, confirmed=yes(one))
         assert again.state == "already" and two.erp_no in again.reason and erp.save_requests == 2
         assert s.look_up(more).state == "already"                                                  # an answer is about one sheet
+
+
+def test_of_a_delivery_only_what_is_too_much_is_asked():
+    ordered = {(36,): 150, (38,): 290, (40,): 190}
+    assert quantity_problems(sheet(), ordered, 10) == ["Size 36: 78 packed, 150 ordered", "Size 38: 150 packed, 290 ordered"] and quantity_problems(sheet(), ordered, 10, part=True) == []
+    assert quantity_problems(sheet(), {**ordered, (40,): 150}, 10, part=True) == ["Size 40: 198 packed, 150 ordered"]
 
 
 def test_two_lists_with_one_number_are_told_apart(erp, settings):
@@ -175,6 +185,7 @@ def test_two_lists_with_one_number_are_told_apart(erp, settings):
     with Session(settings, practice=False, headless=True, patience=6) as s:
         assert "123457300-DEMO" in s.printout(erp.saved[0]["no"], "123457300", 426) and "123457300" not in s.printout(erp.saved[0]["no"], sheet().order, 426)
         erp.saved.append(dict(erp.saved[0]))
+        s._list_at = float("-inf")                                                                 # opened anew; the list that is still open is used for the next page
         with pytest.raises(SkipSheet, match="more than one"):
             s.printout(erp.saved[0]["no"], sheet().order, 426)
 

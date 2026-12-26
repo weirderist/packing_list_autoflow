@@ -326,7 +326,7 @@ def _same_size_in(rows: list[Row], looks: Sequence[Parsed], k: int) -> bool:
     nothing. Do all looks with the right numbers show one size, and clearly for both readers?"""
     row = lambda p: p.sheet.rows[k]
     numbers = max((n := Counter((row(p).first, row(p).last) for p in looks)), key=n.get)
-    right = [[p for p in family if p.ink[k].margins and (row(p).first, row(p).last) == numbers] for family in (looks[::2], looks[1::2])]
+    right = [[p for p in family if p.ink[k].margins and NAMES["size"] not in (*p.ink[k].unknown, *p.ink[k].assumed) and (row(p).first, row(p).last) == numbers] for family in (looks[::2], looks[1::2])]
     if any(len(some) < 3 or 2 * len(some) < len(looks) // 2 for some in right) or _may_be_size(rows, k, {row(p).size for some in right for p in some}):
         return False
     right = [[p for p in some if row(p).size == rows[k].size] for some in right]
@@ -515,7 +515,7 @@ def _may_be_size(rows: list[Row], k: int, sizes: set[str]) -> bool:
     low = next((n for n in page[:k][::-1] if n != page[k]), [0])         # not a line of the same size: a mark for "as above" takes the size of this one, whatever it is
     high = next((n for n in page[k + 1:] if n != page[k]), [99])
     small = any(len(n) == 1 and n[0] < 10 for n in page)
-    return any(size != rows[k].size and (small or D._usual(size)) and (not rising or not number(size) or low <= number(size) <= high) for size in sizes)
+    return any(size != rows[k].size and (not number(size) or (small or D._usual(size)) and (not rising or low <= number(size) <= high)) for size in sizes)          # a look that does not know it counts
 
 
 def _no_look_differs(looks: Sequence[Parsed], k: int, x: Ink, y: Ink) -> bool:

@@ -924,7 +924,7 @@ class Engine:
                 state, text = ("waiting", "") if self.store.batch_state(record["batch"]) == "cancelled" else ("skipped", "Skipped by you")
             problems = [reason(chosen.scrub(text))] if text and state in ("skipped", "unsure", "already", "no_order") else []
             if asks and state == "skipped" and not self.cancelled:
-                problems = [{"code": "quantity" if t.startswith("Size ") else "same_colour" if checks.SAME_COLOUR.fullmatch(t) else "order_twin" if checks.TWIN.fullmatch(t) else "colour", "text": t, "row": None} for t in asks]
+                problems = [{"code": "quantity" if t.startswith(("Size ", "All packing lists ")) else "same_colour" if checks.SAME_COLOUR.fullmatch(t) else "order_twin" if checks.TWIN.fullmatch(t) else "colour", "text": t, "row": None} for t in asks]
             if state in ("skipped", "ready"):                                   # sizes that the order did not prove are asked now, with what else there is
                 problems = record["problems"] + ([] if text.startswith(SIZES) or state == "ready" else problems)
             self.store.move(sheet, ["entering", "saving"], state or "waiting", problems=problems, erp_no=erp_no or "", supplier=supplier)

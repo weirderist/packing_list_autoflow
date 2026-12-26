@@ -1183,6 +1183,21 @@ def test_a_practised_delivery_keeps_the_answer_when_it_is_entered_for_real(run):
     assert r.states() == ["entered"] and r.world.typed[-1][1] == [checks.NEW_LIST + "PK-9"]
 
 
+def test_that_all_deliveries_are_more_than_the_order_is_asked_and_can_be_answered(run):
+    r = run()
+    text = f"All packing lists of order {A} together: 190 packed, 100 ordered"
+    r.world.asks = (text,)
+    r.go(A)
+    r.wait()
+    record = r.store.sheets(1)[0]
+    assert [(p["code"], p["text"]) for p in record["problems"]] == [("quantity", text)]
+    form = correct.as_form(record)
+    assert not r.engine.correct(record["id"], form)["ok"]                                         # not without an answer
+    assert r.engine.correct(record["id"], {**form, "confirmed": [text]})["ok"]
+    r.wait()
+    assert r.states() == ["entered"] and r.world.typed[-1][1] == [text]
+
+
 def test_an_answer_about_a_line_does_not_lose_that_it_is_another_delivery(run):
     r = run()
     r.world.refuses = [f"Order {A} is already in the ERP: PK-9, 90 pieces"]

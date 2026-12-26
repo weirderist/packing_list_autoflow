@@ -921,8 +921,14 @@ class Session:
             raise SkipSheet("The style on the paper could not be read, and the quantities do not prove the order. Compare the order number and the style with the paper")
         if any("size" in r.doubts for r in sheet.rows) and not sizes_proven(sheet, ordered, self.s.difference_percent):
             raise SkipSheet(SIZES)
-        wrong = quantity_problems(sheet, ordered, self.s.difference_percent)
-        if self._near and self._near not in self._confirmed and (wrong or len(colours) == 1 and asks):
+        others = [e for e in self._before if NEW_LIST + e.no in self._confirmed]                  # this sheet is another delivery besides these
+        wrong, whole = quantity_problems(sheet, ordered, self.s.difference_percent, part=bool(others)), not others
+        if others and len(colours) == 1:                                        # all deliveries together against the order. With several colours nobody knows which list is of which
+            packed, want = sum(e.pieces for e in others) + sum(r.total for r in sheet.rows), sum(ordered.values())
+            whole = abs(packed - want) * 100 <= self.s.difference_percent * want
+            if packed > want and not whole:
+                wrong.append(f"All packing lists of order {sheet.order} together: {packed} packed, {want} ordered")
+        if self._near and self._near not in self._confirmed and (wrong or not whole or len(colours) == 1 and asks):
             twin = [self._near]
         left = twin + asks + [w for w in wrong if w not in self._confirmed or w.endswith(NOT_ORDERED)]
         if NO_QUESTIONS in self._confirmed:
