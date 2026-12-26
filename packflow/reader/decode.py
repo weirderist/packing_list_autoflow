@@ -1021,7 +1021,7 @@ def _decoded(lines: list[Written], tables: Sequence[np.ndarray], limits: Limits,
     if page.total_margin < limits.margin:
         _doubt(sheet.doubts, TOTAL)
     for line, prob in zip(lines, tables):
-        if line.kind == "count" and numbers(prob, "cartons")[0].get(page.rows[-1].last, math.inf) > limits.line:
+        if line.kind == "count" and min(numbers(prob, what)[0].get(page.rows[-1].last, math.inf) for what in ("cartons", "pieces")) > limits.line:       # "29" alone, or "29 ctn"
             _doubt(sheet.doubts, NAMES["cartons"])
     strange, box = against_the_others(page.rows), against_its_box(page.rows)
     odd = uneven(page.rows, strange)

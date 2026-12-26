@@ -150,6 +150,7 @@ async function refresh() {
     if (here.name === "history") data = await api("batches");
     if (here.name === "batch") data = await api("batch?id=" + here.id);
     if (here.name === "sheet") data = await api("sheet?id=" + here.id);
+    if (here.name === "print") data = await api("print?id=" + here.id);
     if (here.name === "list") data = await api("list?state=" + here.id);
     if (here.name === "phones") data = state.phone;
     if (here.name === "update") data = state.update;
@@ -158,6 +159,7 @@ async function refresh() {
     $("practice").hidden = !state.practice;
     $("beta").hidden = !state.version.startsWith("0.");
     $("beta").textContent = "Beta " + state.version;
+    updateBar(state.update);
     for (const name of ["main", "history", "phones", "settings", "update"]) $("nav-" + name).classList.toggle("here", name === here.name);
     const text = data && JSON.stringify(["main", "sheet"].includes(here.name) ? data : [data, state.practice, state.mode, state.wanted]);
     if (data === null || text === drawn || pressed) return;
@@ -174,7 +176,7 @@ async function refresh() {
 
 const SCREENS = {
   main(s) {
-    draw(updateBar(s.update), ...practisedPanel(s), s.mode !== "idle" ? runPanel(s) : s.missing.length ? firstPanel(s) : idlePanel(s), ...phoneNotes(s.phone), ...statusPart(s),
+    draw(...practisedPanel(s), s.mode !== "idle" ? runPanel(s) : s.missing.length ? firstPanel(s) : idlePanel(s), ...phoneNotes(s.phone), ...statusPart(s),
       s.inbox.other.length > 0 && el("p", { class: "notice" }, "Not used, because only JPG and PNG photos can be read: " + s.inbox.other.join(", ")),
       ...queueTable(s), ...attentionTable(s.attention), ...noOrderTable(s.no_order), ...alreadyTable(s), ...(s.batch ? lastBatch(s.batch, s.mode) : []));
   },
@@ -186,6 +188,11 @@ const SCREENS = {
       el("td", {}, BATCH[b.state]),
       el("td", { class: "act" }, el("span", { class: "buttons" }, button("Open", () => go("batch", b.id), "small"), csvLink(b.id, "small")))));
     draw(el("div", { class: "title" }, el("h2", {}, "History")),
+      data.entered.length > 0 && el("h3", {}, "Entered packing lists"),
+      data.entered.length > 0 && table(["Entered", "Order", "Style", "#Pieces", "ERP number", ""], data.entered.map(s => el("tr", {}, el("td", {}, when(s.when)), el("td", { class: "order" }, s.order), el("td", {}, s.style),
+        el("td", { class: "number" }, s.pieces ?? ""), el("td", {}, inErp(s)), el("td", { class: "act" }, el("span", { class: "buttons" }, printButton(s), button("Open", openSheet(s), "small", { "aria-label": `Open order ${s.order}` })))))),
+      data.entered.length > 0 && data.batches.reduce((n, b) => n + (b.counts.entered || 0), 0) > data.entered.length && el("p", { class: "older" }, "For an older one, open its batch below."),
+      data.entered.length > 0 && el("h3", {}, "Batches"),
       rows.length ? table(["#Batch", "Arrived", "#Entered", "#Practised", "#Already entered", "#Needs attention", "#All sheets", "State", ""], rows)
         : el("p", {}, "No batches yet."));
   },
@@ -199,6 +206,7 @@ const SCREENS = {
       ...(!data.sheets.length ? [el("p", {}, "No sheets.")] : TROUBLE.includes(place.id) ? attentionTable(data.sheets) : place.id === "no_order" ? noOrderTable(data.sheets) : [doneTable(data.sheets)]));
   },
   sheet: sheetScreen,
+  print: printScreen,
   phones: phonesScreen,
   update: updateScreen,
   settings: settingsScreen,
@@ -381,13 +389,30 @@ function alreadyTable(s) {
 }
 
 // The ERP number, and whose list it is: signed in as another supplier nobody finds it.
+// --- the page that the ERP prints
+
+const printButton = s => s.state === "entered" && s.erp_no && button("Print", () => go("print", s.id, place), "small", { "aria-label": `Print packing list ${s.erp_no} of order ${s.order}` });
+
+function printScreen(p) {
+  const back = place.from || { name: "history" }, get = () => act("print_get?id=" + p.id);
+  if (!p.got && !p.asked && !p.said && !place.asked) { place.asked = true; get(); }          // nobody has to ask twice
+  const waits = p.asked || !p.got && !p.said;
+  const frame = p.stamp > 0 && el("iframe", { class: "print", title: `Packing list ${p.erp_no}`, src: `/api/print_page?id=${p.id}&at=${p.stamp}` });
+  if (frame) frame.setAttribute("sandbox", "allow-same-origin allow-modals");
+  const lines = [waits ? "It is fetched from the ERP. This takes up to a minute." + (state.mode === "running" || state.mode === "finishing" ? " A batch is open, so it can take longer." : "") : p.said && el("strong", { class: "bad" }, p.said + "."),
+    p.got && `As it was in the ERP ${when(p.got)}. If it was changed in the ERP after that, press Get it again.`];
+  draw(el("div", { class: "title" }, el("div", {}, el("h2", {}, `Packing list ${p.erp_no}`), el("p", {}, `Order ${p.order}`), lines.filter(Boolean).map(t => el("p", { role: "status" }, t))),
+    el("div", { class: "buttons" }, frame && button("Print", () => { frame.contentWindow.focus(); frame.contentWindow.print(); }, "main big"),
+      button(p.got ? "Get it again" : "Try again", get, "", { disabled: waits }), button("Back", () => go(back.name, back.id, back.from)))), frame);
+}
+
 const inErp = s => s.erp_no + (s.erp_no && s.supplier ? `, under ${s.supplier}` : "");
 
 function doneTable(sheets) {
   const why = sheets.some(s => s.reason);
   return table(["#Batch", "#Sheet", "Order", "Style", "#Pieces", why ? "Why" : "ERP number", ""], sheets.map(s => el("tr", {}, el("td", { class: "number" }, s.batch), el("td", { class: "number" }, s.pos),
     el("td", { class: "order" }, s.order || s.name), el("td", {}, s.style), el("td", { class: "number" }, s.pieces ?? ""), el("td", {}, why ? s.reason : inErp(s)),
-    el("td", { class: "act" }, button("Open", openSheet(s), "small", { "aria-label": `Open sheet ${s.pos} of batch ${s.batch}` })))));
+    el("td", { class: "act" }, el("span", { class: "buttons" }, printButton(s), button("Open", openSheet(s), "small", { "aria-label": `Open sheet ${s.pos} of batch ${s.batch}` }))))));
 }
 
 function restTable(b, shown = OPEN) {
@@ -398,7 +423,7 @@ function restTable(b, shown = OPEN) {
       el("td", { class: "number" }, s.pieces ?? ""), el("td", {}, inErp(s)),
       el("td", { class: "act" }, ["waiting", "looking", "ready"].includes(s.state)
         ? button("Skip", () => act("skip?id=" + s.id), "small", { "aria-label": `Skip sheet ${s.pos}` })
-        : button("Open", openSheet(s), "small", { "aria-label": `Open sheet ${s.pos} of batch ${s.batch}` }))))));
+        : el("span", { class: "buttons" }, printButton(s), button("Open", openSheet(s), "small", { "aria-label": `Open sheet ${s.pos} of batch ${s.batch}` })))))));
 }
 
 function table(heads, rows, kind = "") {
@@ -429,6 +454,7 @@ function sheetScreen(s) {
     button("Remove from list", () => act("remove?id=" + s.id, "", leave)),
     button("Try again", () => act("retry?id=" + s.id, "", () => go("main"))),
     button("Choose a new photo", () => pickNewPhoto(s.id)));
+  if (s.state === "entered" && s.erp_no) actions.push(button("Print", () => go("print", s.id, place), "main"));
   const next = s.form && !before && nextSheet(s, back);
   if (next) actions.push(button("Next sheet", () => go("sheet", next.id, back)));
   actions.push(button("Back", leave));
@@ -848,12 +874,20 @@ async function newCode(path) {
 
 // --- update
 
-function updateBar(u) {        // on the first page, so that nobody goes on with an old version for days
-  return u.installed && u.step === "available" && el("section", { class: "panel update" },
-    el("div", { class: "grow" }, el("h2", {}, `Version ${u.version} is out. Please update.`),
-      el("p", {}, u.busy ? "Update when the batch is finished." : "It takes a few minutes. Your lists, photos and settings stay.")),
-    el("div", { class: "buttons" }, button("Update now", () => { go("update"); installing = true; act("update_get"); }, "main", { disabled: u.busy })));
+// On top of every screen, also when the page is scrolled down, so that nobody goes on with an old version for days. Only the screen Update itself does not need it.
+function updateBar(u) {
+  const bar = $("newer"), [head, text, work] = bar.children, late = u.step === "ready" || u.step === "failed" && u.version;
+  bar.hidden = !(u.installed && (u.step === "available" || late) && place.name !== "update");
+  if (bar.hidden) return;
+  head.textContent = u.step === "ready" ? `Version ${u.version} is ready.` : `Version ${u.version} is out. Please update.`;
+  text.textContent = u.busy ? "Possible as soon as the batch is finished." : u.step === "ready" ? "The program must start again." : "It takes a few minutes. Your lists, photos and settings stay.";
+  work.disabled = u.busy;
 }
+$("newer").querySelector("button").addEventListener("click", () => {
+  const step = state.update.step;
+  go("update");
+  if (step === "available") { installing = true; act("update_get"); }
+});
 
 let installing = false;         // the person pressed Install and stayed on this screen, so the last step needs no other press
 

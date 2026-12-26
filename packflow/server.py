@@ -35,6 +35,8 @@ from .store import OPEN, Store, to_sheet
 log = logging.getLogger("packflow")
 UI = Path(__file__).parent / "ui"
 FILES = {"/": "index.html", "/app.css": "app.css", "/app.js": "app.js", "/icon.svg": "icon.svg"}
+ENTERED = 30                                   # packing lists on the screen History; the older ones are in their batches
+PRINT_ONLY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml",
          ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".jfif": "image/jpeg", ".png": "image/png"}
 LARGEST_PHOTO = 40 * 1024 * 1024
@@ -162,6 +164,19 @@ class App:
         if not record or record["state"] == "removed":
             raise Refused("This sheet is not in the list")
         return record
+
+    def printout(self, number: int) -> dict:
+        """The page that the ERP prints: is it here, how old is it, and if it is not here, why."""
+        file = paths.printout(number)
+        got = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(file.stat().st_mtime)) if file.is_file() else ""
+        return {**_short(self._record(number)), "got": got, "stamp": file.stat().st_mtime_ns if got else 0, **self.engine.printing(number)}
+
+    def print_page(self, number: int) -> Path:
+        self._record(number)
+        file = paths.printout(number)
+        if not file.is_file():
+            raise Refused("This page is not here yet")
+        return file
 
     def table(self, number: int) -> bytes:
         """A batch as a CSV file that Excel opens."""
@@ -313,7 +328,7 @@ class Handler(BaseHTTPRequestHandler):
     def _get(self, app: App, path: str, ask: dict):
         number = int(ask.get("id", 0))
         if path == "/api/state": return app.state()
-        elif path == "/api/batches": return {"batches": app.store.batches()}
+        elif path == "/api/batches": return {"batches": app.store.batches(), "entered": [{**_short(s), "when": s["updated"]} for s in app.store.entered(ENTERED)]}
         elif path == "/api/batch": return app.batch(number)
         elif path == "/api/sheet": return app.sheet(number)
         elif path == "/api/list": return {"sheets": [_short(s) for s in app.store.listed(ask.get("state", ""), 500)]}
@@ -321,6 +336,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path in ("/api/photo", "/api/page"):
             file = app.picture(number, page=path == "/api/page")
             return self._send(200, file.read_bytes(), TYPES[file.suffix.lower()])
+        elif path == "/api/print": return app.printout(number)
+        elif path == "/api/print_page":            # as the ERP made it: no script of it runs, and it asks nobody for anything
+            return self._send(200, app.print_page(number).read_bytes(), TYPES[".html"], {"Content-Security-Policy": PRINT_ONLY})
         elif path == "/api/phone_code": return self._send(200, app.phones.picture(), "image/png")
         elif path == "/api/csv":
             return self._send(200, app.table(number), "text/csv; charset=utf-8", {"Content-Disposition": f'attachment; filename="batch {number}.csv"'})
@@ -344,6 +362,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/remove": engine.remove(number)
         elif path == "/api/in_erp": engine.found_in_erp(number, True)
         elif path == "/api/not_in_erp": engine.found_in_erp(number, False)
+        elif path == "/api/print_get": engine.print_again(number)
         elif path == "/api/for_real": app.for_real(number, "practice_off" in ask)
         elif path == "/api/add": engine.add(ask.get("group", "")[:64], ask.get("name", ""), body)
         elif path == "/api/added": return {"batch": engine.all_added(ask.get("group", "")[:64])}

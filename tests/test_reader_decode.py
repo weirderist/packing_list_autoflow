@@ -413,6 +413,15 @@ def test_a_strange_weight_needs_clearer_ink():
     assert D._need("pieces", D.LIMITS, strange=2.0) == D.LIMITS.margin and D._need("size", D.LIMITS, strange=2.0) == D.LIMITS.size
 
 
+@pytest.mark.parametrize("count, asked", [("10", False), ("10 CTN", False), ("11", True), ("70", True)])
+def test_the_number_of_cartons_below_the_table_may_stand_alone(count, asked):
+    """26 Dec: "29" stood there without a word, the last carton was 29, and the number of cartons was asked."""
+    texts = [("header", t) for t in HEADER] + [("carton", t) for t in ROWS] + [("total", str(TOTAL)), ("count", count)]
+    tables = [table(t) for _, t in texts]
+    page = D.decode_page([Written(kind, b.text, tuple(b.confidence)) for (kind, _), b in zip(texts, (decode(p) for p in tables))], tables)
+    assert ("number of cartons" in page.sheet.doubts) == asked and page.sheet.total == TOTAL
+
+
 def test_a_line_with_countless_readings_blurs_only_itself():
     """Line 3 can be read in more ways than the search keeps. The other lines are as clear as without it."""
     text = ROWS[2]

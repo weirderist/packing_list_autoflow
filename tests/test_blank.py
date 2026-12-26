@@ -178,6 +178,20 @@ def test_a_sheet_without_ruled_lines_is_compared_as_a_whole_only_when_its_rows_c
     assert sheet.doubts == [BLANK] and sheet.rows[0].doubts == ["line"]
 
 
+@pytest.mark.parametrize("change, asked", [(None, False), ("pieces", True), ("number", True), ("total", True), ("weight", True), ("doubt", True), ("other", True)])
+def test_a_row_that_another_one_comes_close_to_is_no_question_when_every_row_is_complete(change, asked):
+    """26 Dec: every look of both readers saw every digit of the line, all 12 lines and the total fitted, and it was asked."""
+    rows = [Row(n, n, "36", 1, 20 + n, 20 + n, 5000 + 200 * n, 4000 + 200 * n) for n in range(1, 7)]
+    sheet = Sheet("T10S54-ABC-ROSE-551", "990000001", "", "BLUE", "SEA", sum(r.total for r in rows), rows)
+    if change == "pieces": rows[5].pieces += 1
+    if change == "number": rows[5].first = rows[5].last = 8
+    if change == "total": sheet.total += 1
+    if change == "weight": rows[2].gross, rows[2].net = 8600, 7600
+    if change == "doubt": rows[2].doubts = ["net weight"]
+    if change == "other": rows[5].doubts = ["line"]
+    assert reader._in_its_place(sheet, 2) != asked
+
+
 def test_the_table_of_such_a_sheet_asks_about_every_line():
     rows = [{"first": 1, "last": 1, "size": "36", "cartons": 1, "pieces": 33, "total": 33, "gross": 7500, "net": 6500, "doubts": []}]
     form = correct.as_form({"sheet": {"rows": rows, "doubts": [BLANK], "total": 33}, "confirmed": []})

@@ -54,6 +54,7 @@ class PracticeErp(ThreadingHTTPServer):
         self.login_tries = 0
         self.failures = 5
         self.in_use = self.stubborn = False         # `stubborn`: signing in again does not help either
+        self.taken = 0                              # so many pages find out, a moment after they are there, that somebody else signed in with this login
         self.relogins = 0
         self.logouts = 0
         self.cut, self.cuts, self.mute, self.broken = "", 0, False, []
@@ -105,12 +106,26 @@ class Handler(BaseHTTPRequestHandler):
 
     def page(self, name: str):
         shell = (PAGES / "shell.html").read_text(encoding="utf-8")
+        if self.server.taken and self.path != "/DefaultPage/DefaultPage":
+            self.server.taken -= 1
+            self.server.sessions.clear()
+            self.server.in_use = True
+            shell = shell.replace("</body>", '<script>setTimeout(() => { location = "/Login/LoginIndex"; alert("Your Session has expired") }, 350)</script></body>')
         self.send(shell.replace("{{BODY}}", (PAGES / name).read_text(encoding="utf-8")).replace("{{PASSWORD}}", self.server.password)
                   .replace("{{DELAY}}", str(self.server.delay_ms))
                   .replace("{{SPOIL}}", "1" if "spoil" in self.server.mode else "0").replace("{{WRONGSIZE}}", "1" if "wrong_size" in self.server.mode else "0")
                   .replace("{{EMBED}}", "true" if "embed" in self.server.mode else "false")
                   .replace("{{INTERNAL}}", "hidden" if "one_kind" in self.server.mode else "").replace("{{COMPANY}}", "2500" if "late_company" in self.server.mode else "0")
                   .replace("{{LATE}}", "1000" if "late_list" in self.server.mode else "0"))
+
+    def report(self, ask: dict):
+        """What the ERP prints. "no_print": the page opens and stays empty; "wrong_print": it shows another number of pieces."""
+        s = next((s for s in self.server.saved if s["no"] == ask["JobPackID"][0] and s["job"] == ask["JobNo"][0]), None)
+        if s is None or "no_print" in self.server.mode:
+            return self.send("<!doctype html><title></title><button>Print</button>")
+        rows = "".join(f"<tr><td>{r['from']}-{r['to']}</td><td>{r['size']}</td><td>{r['pcs']}</td><td>{r['nw']}</td><td>{r['gw']}</td></tr>" for r in s["rows"])
+        self.send((PAGES / "report.html").read_text(encoding="utf-8").replace("{{REF}}", s["ref"]).replace("{{STYLE}}", s["style"]).replace("{{ROWS}}", rows)
+                  .replace("{{TOTAL}}", str(s["quantity"] + ("wrong_print" in self.server.mode))).replace("{{DELAY}}", str(3 * self.server.delay_ms)))
 
     def do_GET(self):
         if self.lost():
@@ -135,6 +150,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.page("list.html")
         if path == "/JobPackingListAdd/JobPackingListAddIndex":
             return self.page("add.html")
+        if path == "/Reports/JobPackingListReport.aspx":
+            return self.report(parse_qs(urlparse(self.path).query))
+        if path == "/Reports/logo.svg":
+            return self.send('<svg xmlns="http://www.w3.org/2000/svg" width="60" height="20"><rect width="60" height="20" fill="#a33"/></svg>', "image/svg+xml")
         if path == "/api/company":
             return self.send("[]", "application/json")
         if path == "/api/orders":

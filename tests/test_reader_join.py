@@ -292,6 +292,16 @@ def test_cartons_counted_by_box_need_both_readers():
     assert join([read(many), read(many)]).by_box == {"40x30x40": 188}
 
 
+def test_two_box_sizes_with_no_gap_behind_the_count_need_the_other_reader():
+    """26 Dec: "40x30x40=25  40x30x20=4". One reader saw no gap there, "=2540x30x20", which may be two things. The other saw all of it."""
+    close, clear, other = "BOX 40x30x40=2540x30x20=4", "BOX 40x30x40=25 40x30x20=4", "BOX 40x30x40=25 60x30x20=4"
+    sheet = join([read({4: close}), read({4: clear})])
+    assert sheet.box == "40x30x40, 40x30x20" and "box size" not in sheet.doubts and sheet.by_box == {"40x30x20": 4}
+    for second in (other, "BOX 40x30x40=25 40x3", "BOX 40x30x40"):
+        assert "box size" in join([read({4: close}), read({4: second})]).doubts, second
+    assert "box size" in join([read({4: "BOX 40x30x40=1860x30x20=4"}), read({4: clear})]).doubts
+
+
 def ship_looks(*pairs):
     """Readings of several looks; each is what the first and what the second reader see on the line of the ship mode: a text, and how sure its last three letters are."""
     out = []
@@ -312,6 +322,15 @@ def test_the_ship_mode_counts_when_only_its_label_is_hard_to_read():
     assert sheet.ship == "SEA" and not sheet.doubts
     air = join(ship_looks((("SHIPMENT BY:AIR", 0.9), ("SHION NT:AIR", 0.9)), (("SHIP:AIR", 0.9), ("SHIP: AIR", 0.9))))
     assert air.ship == "AIR" and not air.doubts
+
+
+def test_the_ship_mode_counts_when_a_reader_saw_it_clearly_once_and_three_times_in_all():
+    """26 Dec: "SHIP - SEA" was asked. One reader saw SEA with 0.76, 1.0 and 0.69 beside a label that it could not read well, the other saw it clearly each time."""
+    slip = lambda sure, word="SEA": (f"SHION NT:{word}", sure)
+    assert not join(ship_looks((slip(0.76), CLEAR), (slip(0.95), CLEAR), (slip(0.69), CLEAR))).doubts
+    for third in (slip(0.4), slip(0.4, "AIR")):
+        assert "ship mode" in join(ship_looks((slip(0.76), CLEAR), (slip(0.95), CLEAR), (third, CLEAR))).doubts
+    assert "ship mode" in join(ship_looks(*[(slip(0.76), CLEAR)] * 3)).doubts
 
 
 @pytest.mark.parametrize("second", [

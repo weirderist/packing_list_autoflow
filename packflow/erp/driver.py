@@ -5,6 +5,7 @@ that would change something in the ERP goes through `_gate`: it lets one save th
 """
 from __future__ import annotations
 
+import html
 import json
 import logging
 import math
@@ -30,7 +31,17 @@ TOOLS = (Path(__file__).with_name("page_tools.js")).read_text(encoding="utf-8")
 LIST_PATH = "/JobPackingListMain/JobPackingListMainIndex"
 ADD_PATH = "/JobPackingListAdd/"
 log = logging.getLogger("packflow")
+# The ERP says "Your Session has expired" in the same moment in which it goes to its login page. Such a message could not be answered any more, and the page stood still for ever
+# behind it. So its messages never open a box: they come to us as a line of the console.
+SAID = "packflow-said:"
+NO_BOX = f"window.alert = text => console.info({SAID!r} + text);"
 LIST = ["JobPackNo", "RefNo", "Quantity"]
+PRINT = "JobPacking List PrintOut"                      # the window after Print in the list: options, and Submit
+# No size of the paper: then the browser lets the person choose portrait or landscape, as the ERP's own page does. What is wider than the paper is made smaller by the browser.
+PRINTED = '''<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>%(no)s</title><style>@page{margin:10mm}html,body{margin:0;background:#fff}.paper{display:table;margin:0 auto;padding:0 6px 0 3px}
+%(style)s</style></head><body><div class="paper">%(body)s</div></body></html>
+'''
 FOUND = ["Ref No", "Job No", "Balance"]
 VIEWPORT = {"width": 1500, "height": 850}
 GRID = ["CTN From", "CTN To", "Size", "PCS/CTN", "NO CTN"]
@@ -46,6 +57,7 @@ SIZES = "The size of a line could not be read clearly, and the order in the ERP 
 KINDS, ROUNDS = ("External", "Internal"), 2        # the two kinds of orders in the window "Add PackingList", and how often both are tried before an order counts as packed
 LISTS = 4                       # so often LIST is pressed before an empty table is believed; each time a second longer
 CAME_NOT = re.compile(r"nothing left to pack|does not offer")               # reasons that an answer which got lost gives too
+TAKEN = "The ERP signed this program out, because somebody signed in with the same login on another PC. Nothing was saved"
 CLOSED = "The ERP window was closed. No sheet is lost. Press Resume to go on"
 # Says what this window is, so that nobody closes it. It cannot be clicked, and it is hidden from everything that looks for words on the page.
 LABEL = """if (window.top === window) addEventListener("DOMContentLoaded", () => {
@@ -167,6 +179,7 @@ class Session:
         self._pictures = pictures                # False: no report will be sent, so no time is spent on it
         self._asked: dict[object, float] = {}    # requests that the ERP has not answered yet -> since when
         self._scripts: dict[object, float] = {}  # the same for the scripts of its pages: without them a page never fills
+        self._at_work = False                    # a page of the ERP is open that only somebody who is signed in sees
         self._list_at = -math.inf                # when a saved sheet was found in the list, while that list is still open
         self._refused = False                    # one was answered with an error: an empty list proves nothing then
         self._lost = False                       # one was lost on the way since the page was opened
@@ -187,12 +200,14 @@ class Session:
         except BrowserError as e:
             self._pw.stop()
             raise StopBatch("Chrome could not be started. Choose Edge in Settings, or close other ERP windows of this program") from e
+        self._ctx.add_init_script(NO_BOX)
         self._ctx.add_init_script(TOOLS)
         self._ctx.add_init_script(LABEL % json.dumps("Packing List Autoflow is working in this window. Please do not close it."
                                                      + (" Practice mode: nothing is saved." if self.practice else "")))
         self.page = self._ctx.pages[0] if self._ctx.pages else self._ctx.new_page()
         self.page.set_default_timeout(self.patience * 1000)
         self.page.on("dialog", self._on_message)
+        self.page.on("console", self._on_console)
         self.page.on("response", self._on_response)
         self.page.on("request", self._on_request)
         self.page.on("requestfinished", lambda request: (self._asked.pop(request, None), self._scripts.pop(request, None)))
@@ -241,7 +256,22 @@ class Session:
         except (OSError, ValueError):
             pass
 
+    def _on_console(self, line) -> None:
+        if line.text.startswith(SAID):
+            text = line.text[len(SAID):]
+            if IN_USE.search(text):
+                self._in_use = True
+            else:
+                self.messages.append(text)
+
     def _on_message(self, box) -> None:
+        """Questions of the ERP; what it only says comes to _on_console. An error must never leave here: Playwright then waits for ever, and with it the whole program."""
+        try:
+            self._answer_message(box)
+        except BrowserError as e:
+            log.info("a message of the ERP was gone before the answer: %s", str(e).splitlines()[0])
+
+    def _answer_message(self, box) -> None:
         if IN_USE.search(box.message):
             # The owner's decision: always sign in again, which closes the other session. Everybody has a login of their own, so it is
             # nearly always the person's own window that was closed without signing out. Once for each time we sign in.
@@ -297,6 +327,29 @@ class Session:
         """A request was lost, or waits for its answer for too long. Asked only when a step has failed or a list is empty: then the page says nothing about the sheet."""
         return self._lost or any(time.monotonic() - since > SILENT for since in (*self._asked.values(), *self._scripts.values()))
 
+    def _out(self) -> bool:
+        """Does the ERP show its login page in the middle of the work? Each of its pages asks after a moment whether this login is still ours, and leaves when it is not."""
+        return self._at_work and not self.page.is_closed() and any("/login/" in f.url.lower() for f in self.page.frames)
+
+    def _again(self, work: Callable[[], object], after_save: bool = False):
+        """Until SAVE nothing is lost when the ERP signs us out: sign in again and do it once more. `after_save`: `work` only looks."""
+        self._may_save = self._sent = self._sent and after_save
+        for last in (False, True):
+            try:
+                return work()
+            except (SkipSheet, StopBatch, BrowserError) as e:
+                if (self._may_save or self._sent) and not after_save:
+                    raise
+                end = time.monotonic() + 3 * isinstance(e, BrowserError)            # the page that we asked is gone, and the login page is not there yet
+                while not (out := self._out()) and time.monotonic() < end and not self.page.is_closed():
+                    time.sleep(0.05) if self.leave() else self.page.wait_for_timeout(50)
+                if not out:
+                    raise
+                if last:
+                    raise StopBatch(TAKEN, passing=True) from e
+                log.info("signed out by the ERP, signing in again: %s", e)
+                self.messages.clear()
+
     def _said(self) -> str:
         """What the ERP told us, in its message window or in a browser message."""
         try:
@@ -316,6 +369,8 @@ class Session:
             if got:
                 return got
             self._stop_if_closing()
+            if self._out():
+                raise StopBatch(TAKEN, passing=True)
             if time.monotonic() > end:
                 raise SkipSheet(f"The ERP did not show {what}")
             self.page.wait_for_timeout(40)
@@ -415,7 +470,7 @@ class Session:
     # --- login and the list ---------------------------------------------------------------------------------------
     def _open(self, url: str) -> None:
         """Tries for a while. A weak connection, or a page that is still moving on from the login, makes the first try fail."""
-        self.frame, self._list_at = self.page.main_frame, -math.inf
+        self.frame, self._list_at, self._at_work = self.page.main_frame, -math.inf, False
         self.page.unroute(CHANGES)                 # a gate switches off the browser's cache, so it is there only while an entry is open
         end = time.monotonic() + 3 * self.patience
         while True:
@@ -475,7 +530,7 @@ class Session:
             self._open(self.origin + LIST_PATH)
             try:
                 if self._wait(lambda: "list" if self._find("button", "ADD NEW") else "login" if self._password_box().count() else None, "the list") == "list":
-                    self._inside = True
+                    self._inside = self._at_work = True
                     self._cookies = "; ".join(f"{c['name']}={c['value']}" for c in self.page.context.cookies(self.origin))
                     return
             except SkipSheet:
@@ -506,6 +561,8 @@ class Session:
         self._wait(lambda: self._js("read", LIST), "the list of packing lists")
         seen, since = None, time.monotonic()
         while True:
+            if self._out():                                             # that page has no list either, and must not look like an empty one
+                raise StopBatch(TAKEN, passing=True)
             table = self._js("read", LIST) or {"head": [], "rows": []}
             if table["rows"] != seen:
                 seen, since = table["rows"], time.monotonic()
@@ -516,6 +573,71 @@ class Session:
                     raise StopBatch(BROKE, passing=True, broke=True)
                 return [dict(zip(table["head"], r)) for r in seen]
             self.page.wait_for_timeout(60)
+
+    def printout(self, no: str, order: str, pieces: int) -> str:
+        """The page that the ERP prints for an entered packing list, as one file that needs nothing else. Only looks. By number, order and pieces together: the ERP gave one number to two
+        lists whose windows were open at the same time (00248 on 26 Dec 2026, of two orders and two suppliers)."""
+        self.messages.clear()
+        try:
+            return self._again(lambda: self._printout(no, order, pieces))
+        except StopIteration:
+            raise SkipSheet("The ERP's list changed at this moment. Try it again") from None
+        except BrowserError as e:
+            if self.page.is_closed():
+                raise StopBatch(CLOSED) from e
+            if self._broke():
+                raise StopBatch(BROKE, passing=True, broke=True) from e
+            raise SkipSheet("The ERP did not show the page for printing. Try it again") from e
+
+    def _printout(self, no: str, order: str, pieces: int) -> str:
+        look = lambda: [r for r in self._saved_rows(order) if (r["jobpackno"], _entry(r).pieces) == (no, pieces)]
+        open_before, self._list_at = self._list_at, -math.inf           # its small window may lie over the list when something goes wrong
+        mine = look() if open_before > -math.inf and self._at_list() else []         # the list is open since the last save: opening it again takes 15 seconds in the real ERP
+        if len(mine) != 1:
+            self._open_list()
+            mine = look()
+        if len(mine) != 1:
+            raise SkipSheet(f"The ERP's list shows {'more than one' if mine else 'no'} packing list {no} of order {order} with {pieces} pieces. " + (
+                "Print it in the ERP" if mine else "Perhaps it was changed or deleted there, or it belongs to another login"))
+        table = self._js("read", LIST)
+        at = next(i for i, r in enumerate(table["rows"]) if dict(zip(table["head"], r)) == mine[0])
+        self._wait(lambda: self._click(self._find("cell", LIST, at, "Action", '[title="Print"]')), "the Print button of the list")
+        self._wait(lambda: self._js("scope", PRINT, "Submit"), "the window for printing")
+        with self._ctx.expect_page(timeout=1000 * self.patience) as came:
+            self._press("Submit")                                       # nothing is ticked there, as when a person prints
+        page = came.value
+        try:
+            made = self._as_file(page, no, order, pieces)
+        finally:
+            page.close()
+        self._press("Cancel")                                           # the small window; the list below it stays open for the next one
+        self._wait(lambda: not self._js("scope", PRINT, "Submit"), "the list again", 3)
+        self._js("scope", "", "")
+        self._list_at = max(open_before, time.monotonic() - FRESH - 1)  # good for the next page to print, too old for the next sheet to enter
+        return made
+
+    def _at_list(self) -> bool:
+        return not self.page.is_closed() and self.frame is self.page.main_frame and LIST_PATH.lower() in self.page.url.lower() and bool(self._find("button", "ADD NEW"))
+
+    def _as_file(self, page, no: str, order: str, pieces: int) -> str:
+        end, last = time.monotonic() + self.patience, None
+        while True:
+            try:
+                found = page.evaluate("order => window.__pf ? __pf.printed(order) : null", order)
+            except BrowserError:                                        # it is still moving
+                if page.is_closed():
+                    raise
+                found = None
+            if found and found == last:
+                break
+            last = found
+            self._stop_if_closing()
+            if time.monotonic() > end:
+                raise SkipSheet("The ERP did not show the page for printing. Try it again")
+            page.wait_for_timeout(250)
+        if not re.search(rf"(?<!\d){pieces}(?!\d)", found["text"]):
+            raise SkipSheet(f"The ERP's page for printing does not show our {pieces} pieces. Look at this packing list in the ERP")
+        return PRINTED % {"no": html.escape(no), **found}
 
     # --- one sheet --------------------------------------------------------------------------------------------------
     def enter(self, sheet: Sheet, saving: Callable[[], None] | None = None, confirmed: Sequence[str] = (), known: Mapping[str, str] | None = None) -> Outcome:
@@ -529,17 +651,8 @@ class Session:
         self.messages.clear()
         self.picture = b""
         try:
-            self._begin(sheet, known)
-            self._mark("entry page")
-            self._order_info(sheet)
-            self._mark("ship mode")
-            self._fill(sheet)
-            self._mark("typing")
-            if said := self._said():
-                raise SkipSheet(f'The ERP said: "{said}"')
+            self._again(lambda: self._prepare(sheet, known))
             if self.practice:
-                self._open_list()
-                self._mark("list again")
                 self._log_steps("practice", sheet)
                 return Outcome("practised", "Everything fitted. Practice mode is on, so nothing was saved")
         except SkipSheet as e:
@@ -567,6 +680,20 @@ class Session:
         self._mark("save")
         self._log_steps("entry", sheet)
         return got
+
+    def _prepare(self, sheet: Sheet, known: Mapping[str, str] | None) -> None:
+        """Everything before SAVE."""
+        self._begin(sheet, known)
+        self._mark("entry page")
+        self._order_info(sheet)
+        self._mark("ship mode")
+        self._fill(sheet)
+        self._mark("typing")
+        if said := self._said():
+            raise SkipSheet(f'The ERP said: "{said}"')
+        if self.practice:
+            self._open_list()
+            self._mark("list again")
 
     def _mark(self, name: str) -> None:
         self._marks.append((name, time.monotonic()))
@@ -605,7 +732,7 @@ class Session:
         """Is this packing list in the ERP already? For a sheet that is not clear enough to be typed. None: not sure. Only looks, nothing can be saved."""
         self.messages.clear()
         self.picture = b""
-        try:
+        def look() -> None:
             self._open_list()
             self._look_before(sheet, known)
             if self._own:
@@ -614,6 +741,8 @@ class Session:
                 self._wait(self._grid, "the carton lines")
                 if len({r["color"] for r in self._grid()}) == 1:
                     raise _already(sheet, self._own, self._exact) if self._own else SkipSheet("")
+        try:
+            self._again(look)
         except SkipSheet as e:
             return Outcome(e.state, str(e)) if e.known else None
         except BrowserError as e:
@@ -624,7 +753,7 @@ class Session:
     def known(self) -> Known:
         """Every order that the ERP knows, with its styles, and every packing list in it. Only looks: nothing is typed or chosen."""
         try:
-            return self._known()
+            return self._again(self._known)
         except BrowserError as e:
             if self.page.is_closed():                                   # by a person, or because the program stops
                 raise StopBatch(CLOSED) from e
@@ -904,9 +1033,11 @@ class Session:
         if status != "SUCCESS":
             self._photograph()
         pieces = sum(r.total for r in sheet.rows)
-        try:
+        def look() -> list[dict[str, str]]:
             self._open_list()
-            rows = [r for r in self._saved_rows(sheet.order) if r["jobpackno"] not in {e.no for e in self._before}]
+            return [r for r in self._saved_rows(sheet.order) if r["jobpackno"] not in {e.no for e in self._before}]
+        try:
+            rows = self._again(look, after_save=True)
         except (SkipSheet, StopBatch, BrowserError):
             return Outcome("unsure", "SAVE was pressed, but the ERP list could not be read afterwards. Look in the ERP")
         if match := [r for r in rows if _number(r["quantity"]) == pieces]:

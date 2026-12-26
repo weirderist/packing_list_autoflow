@@ -35,6 +35,7 @@ SIZES = "The size of a line could not be read clearly"           # how the ERP p
 BREAKS = 3              # so often the line to the ERP may break at one sheet, then it is set aside and the others go on
 RECENT = 600                 # the same while a sheet waits for its order, or before a person is told that the ERP does not have it
 INBOX = "inbox"              # the group of a batch that is arriving through the Inbox folder
+PRINTS = 60                  # seconds after a batch for the pages that the ERP prints; what is left is fetched when somebody wants it
 ASIDE = 90                   # seconds for which the ERP window stays signed in, out of the way, while a person answers what was not clear
 QUIET = 90                   # seconds without another photo of a batch that is still arriving; then it is complete
 # A phone gives the photos that were chosen together the same first 16 digits, then how many there are and which one this is.
@@ -51,6 +52,8 @@ class Parts:
     stop_batch: type[Exception]
     load_models: Callable[[], object] = lambda: None      # raises ReaderError
     lists_orders: bool = False                            # the session has known() and look_up(), and read_photo takes the orders
+    no_print: type[Exception] = ValueError                 # printout() raises it when the ERP has no such page, with a plain reason
+    prints: Callable[[settings.Settings], object] | None = None        # as `session`, but nobody sees its window: for a packing list that is printed later. None: nothing is fetched for printing
 
 
 class Cancelled(Exception):
@@ -65,10 +68,12 @@ def load_parts() -> Parts:
         raise Refused("The photo reader is not available yet") from None
     try:
         from .erp import ErpSettings, Session, StopBatch
+        from .erp.driver import SkipSheet
     except ImportError:
         log.exception("erp")
         raise Refused("The ERP connection is not available yet") from None
-    return Parts(read_photo, lambda chosen: Session(for_erp(ErpSettings, chosen), chosen.practice, pictures=bool(chosen.phone_address)), StopBatch, load_models, lists_orders=True)
+    return Parts(read_photo, lambda chosen: Session(for_erp(ErpSettings, chosen), chosen.practice, pictures=bool(chosen.phone_address)), StopBatch, load_models, lists_orders=True, no_print=SkipSheet,
+                 prints=lambda chosen: Session(for_erp(ErpSettings, chosen), True, headless=True))
 
 
 def for_erp(kind: type, chosen: settings.Settings):
@@ -101,6 +106,9 @@ class Engine:
         self.cancelled = False           # the person skipped it before SAVE
         self.known = Known()             # the ERP's orders and entries. The orders settle numbers that are not clear on the paper
         self._known_from = None, 0.0     # the address they came from, and when
+        self._to_print: list[int] = []           # entered sheets whose page for the printer somebody waits for
+        self._print_said: dict[int, str] = {}    # why there is none
+        self._entered: list[int] = []            # entered since the ERP was opened
         self.reading = False             # a photo is being read, also for a moment after Stop
         self.changed = threading.Condition(threading.RLock())
         store.recover()
@@ -507,6 +515,14 @@ class Engine:
                             step = "leave"
                             break
                         self.changed.wait(left)
+                if step == "rest" and self.mode == "finishing" and session is not None:
+                    self._fetch_prints(session, chosen)
+                if step == "print":
+                    if aside and self._load_settings() != chosen:       # another login by now
+                        self._close_session(session)
+                        session, aside, self._opened = None, 0.0, False
+                    self._print_later(session, chosen)
+                    continue
                 if step == "rest" and self.mode == "finishing" and session is not None and self._answers_wanted() and self._put_aside(session):
                     aside = time.monotonic() + ASIDE
                     self._settle()
@@ -549,6 +565,102 @@ class Engine:
         """A sheet of this batch goes in as soon as a person has answered."""
         return any(s["sheet"] for s in self.store.in_state("skipped", batch=self.batch))
 
+    # --- the page that the ERP prints for an entered packing list
+
+    def print_again(self, sheet: int) -> None:
+        """A person wants this page, or how it is in the ERP now. The ERP is asked by the typing thread, between two sheets."""
+        with self.changed:
+            record = self.store.sheet(sheet)
+            if not record or record["state"] != "entered" or not record["erp_no"]:
+                raise Refused("Only a packing list that this program entered can be printed here")
+            if self.mode == "closed":
+                raise Refused("The program is closing")
+            if missing := self._load_settings().missing():
+                raise Refused(f"Missing in Settings: {', '.join(missing)}")
+            if self._parts is None:
+                self._parts = self._load_parts()
+            if self._parts.prints is None:
+                raise Refused("This is not possible here")
+            if sheet not in self._to_print:
+                self._to_print.append(sheet)
+                self._print_said.pop(sheet, None)
+            self.changed.notify_all()
+
+    def printing(self, sheet: int) -> dict:
+        with self.changed:
+            return {"asked": sheet in self._to_print, "said": self._print_said.get(sheet, "")}
+
+    def _fetch_prints(self, session, chosen: settings.Settings) -> None:
+        """The pages of what was just entered, while the list of the ERP is still open: then Print works at once, also without the internet.
+        When this does not work nothing is lost: the page is fetched when somebody wants it."""
+        end = time.monotonic() + PRINTS
+        while self._entered and self._parts.prints is not None:
+            with self.changed:
+                if self.mode != "finishing" or time.monotonic() > end or self._coming() is not None:
+                    break
+            sheet = self._entered.pop()                                 # the latest first
+            if not self._fetch_print(session, sheet, chosen):
+                break
+        self._entered.clear()
+
+    def _fetch_print(self, session, sheet: int, chosen: settings.Settings) -> bool:
+        """False: the ERP does not answer now."""
+        record = self.store.sheet(sheet)
+        if not record or record["state"] != "entered":
+            return True
+        try:
+            page = session.printout(record["erp_no"], record["order_no"], sum(r.total for r in to_sheet(record).rows))
+            file = paths.printout(sheet)
+            fresh = file.with_suffix(".new")
+            fresh.write_text(page, encoding="utf-8")
+            os.replace(fresh, file)                                     # never half a page
+            self._print_said.pop(sheet, None)
+            return True
+        except self._parts.no_print as no:
+            log.info("no page for printing: %s", chosen.scrub(str(no)))
+            self._print_said[sheet] = chosen.scrub(str(no))
+            return True
+        except self._parts.stop_batch as stop:
+            log.info("no page for printing: %s", chosen.scrub(str(stop)))
+            self._print_said[sheet] = chosen.scrub(str(stop))
+        except Exception:
+            log.exception("the page for printing")
+            self._print_said[sheet] = "The ERP did not give the page for printing. Try it again"
+        return False
+
+    def _print_later(self, session, chosen) -> None:
+        """In the ERP window that is open, or in one that nobody sees and that is closed again."""
+        own, said = session is None, ""
+        try:
+            if own:
+                chosen = self._load_settings()
+                session = self._parts.prints(chosen)
+                session.leave = self._ended.is_set
+                session = session.__enter__()
+            while self._to_print and self.mode != "closed":
+                sheet = self._to_print[0]
+                good = self._fetch_print(session, sheet, chosen)
+                with self.changed:
+                    self._to_print.pop(0)
+                    self.changed.notify_all()
+                if not good:                                            # it would be the same for the others
+                    said = self._print_said.get(sheet, "")
+                    break
+        except self._parts.stop_batch as stop:
+            log.info("no ERP for printing: %s", chosen.scrub(str(stop)))
+            said = chosen.scrub(str(stop))
+        except Exception:
+            log.exception("opening the ERP for printing")
+            said = "The ERP could not be opened. Check the internet and the ERP address"
+        finally:
+            if own and session is not None:
+                self._close_session(session)
+            with self.changed:
+                for sheet in self._to_print:
+                    self._print_said[sheet] = said or "The ERP did not give the page for printing. Try it again"
+                self._to_print.clear()
+                self.changed.notify_all()
+
     def _put_aside(self, session) -> bool:
         try:
             session.aside()
@@ -570,9 +682,10 @@ class Engine:
 
     def _look_up_orders(self, session, chosen: settings.Settings) -> bool:
         """False: the batch was halted. Without the lists every sheet is read and typed as before, so nothing stops when they cannot be had."""
-        found = Known()
+        found, at = Known(), time.monotonic()
         try:
             found = session.known()
+            at = time.monotonic()
             self._breaks.pop(0, None)
             self._at_login = 0
         except self._parts.stop_batch as stop:
@@ -583,10 +696,11 @@ class Engine:
             found = self.known
         except Exception:
             log.exception("the lists of orders and entries")
+            at = time.monotonic() - FRESH + RECENT                      # ask again soon
             if self._known_from[0] == chosen.erp_url:                   # never "the ERP has no orders" only because it could not be asked
                 found = self.known
         with self.changed:
-            self.known, self._known_from = found, (chosen.erp_url, time.monotonic())
+            self.known, self._known_from = found, (chosen.erp_url, at)
             self._looked_for |= self._unclear()
             log.info("the ERP knows %d orders and has entries for %d", len(found.orders), len(found.entries))
             self._keep_orders(chosen.erp_url)
@@ -662,6 +776,8 @@ class Engine:
         have to wait for that. "rest": close the ERP, then settle. "quit": end."""
         if self.mode == "closed":
             return "quit"
+        if self._to_print and (self.mode in ("idle", "paused") or self.mode == "running" and self._opened):
+            return "print"
         if self.mode in ("idle", "paused"):
             return None
         if self._orders_due():
@@ -795,6 +911,8 @@ class Engine:
             if state in ("skipped", "ready"):                                   # sizes that the order did not prove are asked now, with what else there is
                 problems = record["problems"] + ([] if text.startswith(SIZES) or state == "ready" else problems)
             self.store.move(sheet, ["entering", "saving"], state or "waiting", problems=problems, erp_no=erp_no or "", supplier=supplier)
+            if state == "entered":
+                self._entered.append(sheet)
             if state != "ready":
                 self._breaks.pop(sheet, None)
             if state == "unsure":

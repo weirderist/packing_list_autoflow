@@ -6,9 +6,9 @@ import threading
 import pytest
 from playwright.sync_api import expect, sync_playwright
 
-from packflow import checks, inbox, phones, server, settings
+from packflow import checks, inbox, paths, phones, server, settings
 from test_relay_client import FakeRelay, picture, put
-from tests.fakes import HEAD, World, lists, until
+from tests.fakes import HEAD, NoPrint, World, lists, until
 
 A, B = "100000001", "100000002"
 # A fault of the page itself is caught and shown as a message, "Cannot read properties of undefined", so "pageerror" never sees it.
@@ -932,3 +932,45 @@ def test_the_last_answer_while_everything_is_paused_waits_for_resume(page):
     assert page.world.saved == [B]
     page.get_by_role("button", name="Resume all").click()
     until(lambda: page.world.saved == [B, A])
+
+
+def test_an_entered_packing_list_is_printed_from_history(page, tmp_path):
+    """Owner, 26 Dec: the paper that the ERP prints, one click away."""
+    page.world.prints = True
+    login(page, practice=False)
+    for n, order in enumerate((A, B)):
+        (paths.inbox() / f"p{n}.jpg").write_bytes(HEAD + order.encode())
+    page.get_by_role("button", name="Start", exact=True).click()
+    until(lambda: page.world.saved == [A, B])
+    page.get_by_role("button", name="History", exact=True).click()
+    page.get_by_role("button", name=f"Print packing list PK-1 of order {A}").first.click()
+    paper = page.frame_locator("iframe.print")
+    expect(paper.get_by_text(f"INSPECTION {A}")).to_be_visible(timeout=10000)
+    expect(page.get_by_text("As it was in the ERP today")).to_be_visible()
+    page.evaluate("() => { document.querySelector('iframe.print').contentWindow.print = () => { window.was_printed = (window.was_printed || 0) + 1 } }")
+    page.get_by_role("button", name="Print", exact=True).click()
+    assert page.evaluate("window.was_printed") == 1
+    page.screenshot(path=str(tmp_path / "print.png"))
+    asked = len(page.world.printed)
+    page.get_by_role("button", name="Get it again").click()
+    expect(paper.get_by_text(f"copy {asked + 1}")).to_be_visible(timeout=10000)
+    page.get_by_role("button", name="Back", exact=True).click()
+    expect(page.get_by_role("heading", name="Entered packing lists")).to_be_visible()
+    page.screenshot(path=str(tmp_path / "history.png"))
+    page.get_by_role("button", name="Open", exact=True).last.click()                          # the batch has the button too
+    expect(page.get_by_role("button", name=f"Print packing list PK-2 of order {B}")).to_be_visible()
+
+
+def test_a_page_that_is_not_here_yet_is_fetched_by_itself_and_a_refusal_is_said(page):
+    login(page, practice=False)
+    page.world.prints, page.world.no_print = True, NoPrint("The ERP's list shows no packing list PK-1")
+    (paths.inbox() / "p.jpg").write_bytes(HEAD + A.encode())
+    page.get_by_role("button", name="Start", exact=True).click()
+    until(lambda: page.world.printed)
+    page.get_by_role("button", name="History", exact=True).click()
+    page.get_by_role("button", name=f"Print packing list PK-1 of order {A}").first.click()
+    expect(page.get_by_text("The ERP's list shows no packing list PK-1.")).to_be_visible()
+    expect(page.get_by_role("button", name="Print", exact=True)).to_have_count(0)
+    page.world.no_print = None
+    page.get_by_role("button", name="Try again").click()
+    expect(page.frame_locator("iframe.print").get_by_text(f"INSPECTION {A}")).to_be_visible(timeout=10000)

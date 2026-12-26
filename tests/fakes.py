@@ -18,6 +18,10 @@ def good(order: str) -> Sheet:
     return Sheet("T10-ABC-DEMO-100", order, "100200", "BLUE", "SEA", 90, rows)
 
 
+class NoPrint(Exception):
+    pass
+
+
 class StopBatch(Exception):
     passing = False
 
@@ -44,6 +48,9 @@ class World:
         self.moves = []                 # what became of the ERP's windows: put aside, taken back, closed
         self.signed_in = 0              # how often before a sheet was there
         self.window_gone = False        # somebody closed it while it was aside
+        self.prints = False             # this ERP gives the page for the printer
+        self.printed = []               # what was asked for: number, order, pieces, and in whose window
+        self.no_print = None            # what printout() raises
 
     def hold(self, place, order):
         self.gates[place, order] = threading.Event()
@@ -89,7 +96,7 @@ class World:
             sheet.ship = ""
         return SimpleNamespace(sheet=sheet, retake=None, page=path, row_boxes=[(10, 20, 300, 40), (10, 70, 300, 40)])
 
-    def session(self, chosen):
+    def session(self, chosen, hidden=False):
         world = self
 
         class Session:
@@ -129,6 +136,13 @@ class World:
                 own, text = compare(sheet, world.known.entries[sheet.order])
                 return SimpleNamespace(state="already" if own else "skipped", reason=text)
 
+            def printout(self, no, order, pieces):
+                world._at("print", order)
+                world.printed.append((no, order, pieces, "practice" if chosen.practice else "own" if hidden else "batch"))
+                if world.no_print:
+                    raise world.no_print
+                return f"<!doctype html><title>{no}</title><table><tr><td>INSPECTION {order}</td><td>{pieces}</td><td>copy {len(world.printed)}</td></tr></table>"
+
             def enter(self, sheet, saving=None, confirmed=(), known=None):
                 world._at("type", sheet.order)
                 if sheet.order == "100000666":
@@ -153,7 +167,8 @@ class World:
         return Session()
 
     def parts(self):
-        return engine.Parts(self.read_photo, self.session, StopBatch, self.load_models, lists_orders=self.known is not None)
+        return engine.Parts(self.read_photo, self.session, StopBatch, self.load_models, lists_orders=self.known is not None,
+                            no_print=NoPrint, prints=(lambda chosen: self.session(chosen, hidden=True)) if self.prints else None)
 
     def load_models(self):
         if self.no_reader:

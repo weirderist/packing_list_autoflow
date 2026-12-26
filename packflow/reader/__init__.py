@@ -248,7 +248,8 @@ def read_page(page, models: list, development: bool = False, orders: dict[str, l
     if not page.lined:                                                  # nothing printed proves the rows: where two come close, a person compares them
         near = [k for k, i in enumerate(sources) if place(i) in page.unsure]
         for k in near:
-            _doubt(sheet.rows[k].doubts, LINE)
+            if not _in_its_place(sheet, k):
+                _doubt(sheet.rows[k].doubts, LINE)
         if 3 * len(near) > len(sheet.rows):
             sheet.doubts.append(BLANK)
     if sheet.rows and _missed_line(shared["missed"], lines, first):
@@ -257,6 +258,20 @@ def read_page(page, models: list, development: bool = False, orders: dict[str, l
     if page.places:                                                     # show where the rows really are
         return sheet, [page.places[place(i)] for i in sources]
     return sheet, [tuple(int(n) for n in lines[i].box) for i in sources]
+
+
+def _in_its_place(sheet: Sheet, k: int) -> bool:
+    """A row that another one comes close to: does its second half belong to that one? No, when every row of the page is complete: the halves go down the page in the same order,
+    so there is only one way to join them. Complete means that both readers are sure of this row, all carton numbers go on from 1, every product and the page total fit, and the
+    weight of this row goes with its pieces."""
+    from .decode import ODD, against_the_others
+    from .parse import LINE, TOTAL
+    rows = sheet.rows
+    if len(rows) < 4 or rows[k].doubts or TOTAL in sheet.doubts or not sheet.total or sheet.total != sum(r.total for r in rows):
+        return False
+    if any(LINE in r.doubts or r.total != r.cartons * r.pieces or r.first != (rows[i - 1].last + 1 if i else 1) or r.last != r.first + r.cartons - 1 for i, r in enumerate(rows)):
+        return False
+    return against_the_others(rows, [i for i, r in enumerate(rows) if not r.doubts])[k] <= ODD
 
 
 def _missed_line(places: list[tuple[float, float]], lines: list, first: dict) -> bool:

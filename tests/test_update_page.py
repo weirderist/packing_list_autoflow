@@ -69,13 +69,13 @@ def small(tmp_path, version="2.0.0", **more):
     return pack(make_version(tmp_path / "made" / version, version, **more), tmp_path / f"{version}.zip")
 
 
-def test_a_bar_on_the_first_page_reminds_of_a_new_version(page, releases, folder, tmp_path, monkeypatch):
+def test_a_bar_on_every_screen_reminds_of_a_new_version(page, releases, folder, tmp_path, monkeypatch):
     """The program looks by itself. Without internet, and without a new version, nobody sees anything."""
     updater, bar = page.world.app.updater, page.get_by_text("is out. Please update.")
     updater.remind()                                                                    # there is no release at all
     until(lambda: updater.state()["step"] == "newest")
     page.wait_for_timeout(300)
-    expect(bar).to_have_count(0)
+    expect(bar).to_be_hidden()
     updater.remind()                                                                    # not again so soon
     updater._remind_at, online = 0, updater._open
     monkeypatch.setattr(updater, "_open", lambda *a, **k: (_ for _ in ()).throw(OSError("no internet")))
@@ -86,8 +86,21 @@ def test_a_bar_on_the_first_page_reminds_of_a_new_version(page, releases, folder
     monkeypatch.setattr(updater, "_open", online)
     releases.publish("2.0.0", small(tmp_path))
     updater.remind()
-    expect(page.get_by_role("heading", name="Version 2.0.0 is out. Please update.")).to_be_visible(timeout=10000)
+    expect(bar).to_be_visible(timeout=10000)
     page.screenshot(path=str(tmp_path / "bar.png"))
+    for screen in ("Settings", "History", "Phones"):
+        press(page, screen)
+        expect(bar).to_be_visible()
+    press(page, "Settings")
+    page.set_viewport_size({"width": 1000, "height": 420})
+    page.evaluate("scrollTo(0, 5000)")
+    expect(bar).to_be_in_viewport()                                                     # also far down on a long screen
+    page.evaluate("say('Settings saved.')")
+    at = [page.locator(what).bounding_box() for what in ("#newer", "#message")]
+    assert at[0]["y"] + at[0]["height"] <= at[1]["y"] + 1                               # and a message is never behind it
+    press(page, "Update")
+    expect(bar).to_be_hidden()
+    press(page, "Batch")
     press(page, "Update now")                                                           # no other press is needed
     until(lambda: (folder / "current.txt").read_text() == "2.0.0" or updater.state()["step"] in ("ready", "failed"), 60)
     assert updater.state()["step"] != "failed"

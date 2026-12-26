@@ -6,14 +6,16 @@
 <label>Style</label><select><option>--Select Style--</option></select><label>OrderNo</label><select><option>--Select Order No--</option></select><label>Processor</label><select><option>--Select Supplier--</option></select><label>RefNo</label><span><select id="ref"><option value="">--Select Ref No--</option></select></span></div>
 <p><button class="btn green" onclick="listOrders()">LIST</button></p><table id="found" hidden><thead><tr><th>Supplier</th><th>Order No</th><th>Ref No</th><th>Job No</th><th>Style</th><th>Balance</th><th>ACTION</th></tr></thead><tbody></tbody></table>
 <p><button class="btn red" onclick="modal.classList.remove('show')">CLOSE</button></p></div></div>
+<div class="modal" id="print"><div><h3>JobPacking List PrintOut</h3><p><label><input type="checkbox">All</label></p>
+<p><button class="btn green" onclick="window.open('/Reports/JobPackingListReport.aspx?' + printing)">Submit</button> <button class="btn red" onclick="document.getElementById('print').classList.remove('show')">Cancel</button></p></div></div>
 <script>
-let saved = [], orders = [];
+let saved = [], orders = [], printing = "";
 function openEntry(url) { if (!{{EMBED}}) return location = url;
   document.body.append(el("div", {id: "embed", style: "position:fixed;inset:0;z-index:99999;background:#fff"}, el("iframe", {src: url + "&embed=1", style: "border:0;width:100%;height:100%"}))) }
 window.closeEntry = () => { document.getElementById("embed").remove(); document.getElementById("modal").classList.remove("show"); load() };
 const row = (...cells) => el("tr", {}, ...cells.map(c => el("td", {}, c)));
 function draw() { const q = document.getElementById("q").value.toLowerCase();      // shows ten at a time, like a page of the real list
-  document.querySelector("#saved tbody").replaceChildren(...saved.filter(s => JSON.stringify(s).toLowerCase().includes(q)).slice(0, 10).map(s => row(s.no, "01-01-2026", s.job, s.style, s.order, s.ref, s.supplier, s.quantity.toFixed(3), el("button", {className: "round", title: "View", textContent: "o", onclick: () => openEntry(`/JobPackingListAdd/JobPackingListAddIndex?JobNo=${s.job}&JobPackID=${s.no}&Mode=View`)})))) }
+  document.querySelector("#saved tbody").replaceChildren(...saved.filter(s => JSON.stringify(s).toLowerCase().includes(q)).slice(0, 10).map(s => row(s.no, "01-01-2026", s.job, s.style, s.order, s.ref, s.supplier, s.quantity.toFixed(3), el("span", {}, el("button", {className: "round", title: "View", textContent: "o", onclick: () => openEntry(`/JobPackingListAdd/JobPackingListAddIndex?JobNo=${s.job}&JobPackID=${s.no}&Mode=View`)}), " ", el("button", {className: "round", title: "Print", textContent: "p", onclick: () => { printing = `JobPackID=${s.no}&JobNo=${s.job}`; document.getElementById("print").classList.add("show") }}))))) }
 async function load() { await wait(DELAY + {{LATE}}); saved = await (await fetch("/api/saved")).json(); draw() }
 async function openAdd() { modal.classList.add("show"); await wait(DELAY); orders = await (await fetch("/api/orders")).json(); const ref = document.getElementById("ref");
   if (ref.options.length < 2) { ref.append(...orders.map(o => el("option", {value: o.job, textContent: o.ref}))); select2(ref); await wait(250); ref.nextElementSibling.remove(); select2(ref) } }

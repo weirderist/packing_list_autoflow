@@ -98,6 +98,37 @@
     return [...root().querySelectorAll("input[type=radio]")].find(r => seen(word(r)) && tight(word(r).textContent) === tight(text)) || null;
   }
   const chosen = text => { const r = radio(text); return r ? r.checked : null };
+  // The report that the ERP prints, by itself: how it looks now, with its pictures inside, without scripts, links and names. null while it is not there.
+  const LOOK = ["display", "box-sizing", "vertical-align", "text-align", "white-space", "word-break", "overflow-wrap", "font-family", "font-size", "font-weight", "font-style", "line-height", "color", "background-color",
+    "border-collapse", "border-spacing", "table-layout", ...["top", "right", "bottom", "left"].flatMap(s => [`padding-${s}`, `margin-${s}`, `border-${s}-width`, `border-${s}-style`, `border-${s}-color`])];
+  async function printed(order) {
+    const has = e => tight(e.textContent).includes(tight(order)), tables = [...document.querySelectorAll("table")].filter(t => seen(t) && has(t) && !t.querySelector("input:not([type=hidden]), select, button"));
+    if (!tables.length) return null;
+    let e = tables.pop();
+    while (e.parentElement && e.parentElement !== document.body && ![...e.parentElement.querySelectorAll("input:not([type=hidden]), select, button, packflow-label")].some(seen)) e = e.parentElement;
+    const copy = e.cloneNode(true), from = [e, ...e.querySelectorAll("*")], to = [copy, ...copy.querySelectorAll("*")], kinds = new Map(), gone = [];
+    for (let i = 0; i < from.length; i++) {
+      const old = from[i], now = to[i], is = old.tagName, how = getComputedStyle(old);
+      if (["SCRIPT", "NOSCRIPT", "STYLE", "LINK", "IFRAME", "INPUT", "SELECT", "BUTTON", "TEXTAREA", "OBJECT", "EMBED"].includes(is) || how.display === "none") { gone.push(now); continue }
+      let text = LOOK.map(p => `${p}:${how.getPropertyValue(p)}`).join(";");
+      if (old.querySelector("table")) text += ";margin-left:0;margin-right:0;padding-left:0;padding-right:0";       // what puts the report into the middle of the window makes it narrower on paper
+      if (["TABLE", "TD", "TH", "COL", "IMG"].includes(is)) text += `;width:${how.width}`;
+      if (["TR", "TD", "TH", "IMG"].includes(is)) text += `;height:${how.height}`;
+      for (const a of [...now.attributes]) if (!["colspan", "rowspan"].includes(a.name)) now.removeAttribute(a.name);
+      if (is === "IMG") {
+        if (!old.complete) return null;
+        try {
+          const data = await (await fetch(old.src)).blob();
+          if (!data.type.startsWith("image/")) throw 0;
+          now.src = await new Promise(done => { const r = new FileReader(); r.onload = () => done(r.result); r.readAsDataURL(data) });
+        } catch { gone.push(now); continue }
+      }
+      if (!kinds.has(text)) kinds.set(text, `c${kinds.size}`);
+      now.className = kinds.get(text);
+    }
+    gone.forEach(g => g.remove());
+    return {body: copy.outerHTML, style: [...kinds].map(([text, name]) => `.${name}{${text}}`).join("\n"), text: copy.textContent};
+  }
   // Limits the searches above to the window with this title (or to the whole page again).
   function scope(title, needs) {
     document.querySelectorAll("[data-pf-scope]").forEach(e => e.removeAttribute("data-pf-scope"));
@@ -114,5 +145,5 @@
     const labels = [...w.querySelectorAll("[id^=Alertlabel]")].filter(seen).map(e => e.innerText.trim()).filter(Boolean);
     return labels.join(" ") || w.innerText.trim();
   }
-  window.__pf = {control, choices, button, read, ids, cell, count, press, fill, radio, chosen, scope, popup};
+  window.__pf = {control, choices, button, read, ids, cell, count, press, fill, radio, chosen, printed, scope, popup};
 })()

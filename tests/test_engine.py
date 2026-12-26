@@ -10,7 +10,7 @@ from packflow.inbox import Refused
 from packflow.known import Entry, Known
 from packflow.sheet import BLANK, MISSED, PRINTED
 from packflow.store import Store, to_sheet
-from tests.fakes import HEAD, World, lists, until
+from tests.fakes import HEAD, NoPrint, StopBatch, World, lists, until
 
 A, B, C, D = "100000001", "100000002", "100000003", "100000004"
 
@@ -1002,3 +1002,78 @@ def test_nobody_looks_at_a_clear_sheet_so_every_doubt_stops_it(run, what, words)
     r.wait()
     assert r.states() == ["skipped"] and r.world.saved == r.world.typed == []
     assert any(words in p["text"] for p in r.store.sheets(1)[0]["problems"]), r.store.sheets(1)[0]["problems"]
+
+
+def test_the_page_for_the_printer_is_fetched_after_the_batch_while_the_erp_is_open(run):
+    r = run()
+    r.world.prints = True
+    r.go(A, B + " wrong", C)
+    r.wait()
+    ids = r.ids()
+    assert r.world.printed == [("PK-2", C, 90, "batch"), ("PK-1", A, 90, "batch")] and len(r.world.sessions) == 1
+    assert paths.printout(ids[0]).read_text("utf-8").count(A) == 1 and not paths.printout(ids[1]).exists() and C in paths.printout(ids[2]).read_text("utf-8")
+    with pytest.raises(Refused, match="Only a packing list that this program entered"):
+        r.engine.print_again(ids[1])
+
+
+def test_a_page_for_the_printer_is_fetched_when_somebody_wants_it(run):
+    """Of a sheet that an older version entered, or that was changed in the ERP since then."""
+    r = run()
+    r.world.prints = True
+    r.world.no_print = NoPrint("The ERP's list shows no packing list PK-1")
+    r.go(A)
+    r.wait()
+    sheet = r.ids()[0]
+    assert not paths.printout(sheet).exists() and r.engine.printing(sheet) == {"asked": False, "said": "The ERP's list shows no packing list PK-1"} and r.states() == ["entered"]
+    r.world.no_print, gate = None, r.world.hold("print", A)
+    r.engine.print_again(sheet)
+    r.engine.print_again(sheet)
+    assert r.engine.printing(sheet) == {"asked": True, "said": ""}
+    gate.set()
+    until(lambda: not r.engine.printing(sheet)["asked"])
+    assert paths.printout(sheet).exists() and r.world.printed[-1] == ("PK-1", A, 90, "own") and len(r.world.printed) == 2
+    until(lambda: r.world.moves == ["closed", "closed"])
+    assert r.engine.mode == "idle" and r.world.saved == [A]
+    r.go(B)                                                                                  # and the next batch goes in as always
+    r.wait()
+    assert r.world.saved == [A, B]
+
+
+def test_without_the_erp_a_page_for_the_printer_says_why_and_the_old_one_stays(run):
+    r = run()
+    r.world.prints = True
+    r.go(A, B)
+    r.wait()
+    one, two = r.ids()
+    before = paths.printout(one).read_text("utf-8")
+    r.world.login_fails = "The internet is off"
+    gate = r.world.hold("print", A)
+    r.engine.print_again(one)
+    r.engine.print_again(two)
+    until(lambda: not r.engine.printing(two)["asked"])
+    assert [r.engine.printing(s)["said"] for s in (one, two)] == ["The internet is off"] * 2 and paths.printout(one).read_text("utf-8") == before
+    r.world.login_fails, r.world.no_print = "", StopBatch("The connection to the ERP broke off")
+    gate.set()
+    r.engine.print_again(one)
+    until(lambda: not r.engine.printing(one)["asked"])
+    assert r.engine.printing(one)["said"] == "The connection to the ERP broke off" and r.engine.mode == "idle" and paths.printout(one).read_text("utf-8") == before
+
+
+def test_an_error_while_a_page_is_fetched_never_touches_the_batch(run):
+    r = run()
+    r.world.prints = True
+    r.world.no_print = RuntimeError("something new")
+    r.go(A, B)
+    r.wait()
+    assert r.states() == ["entered"] * 2 and len(r.world.printed) == 1                        # not tried again for each sheet
+    r.go(C)
+    r.wait()
+    assert r.world.saved == [A, B, C]
+
+
+def test_practice_mode_fetches_nothing_for_the_printer(run):
+    r = run(practice=True)
+    r.world.prints = True
+    r.go(A)
+    r.wait()
+    assert r.world.printed == [] and r.states() == ["practised"]

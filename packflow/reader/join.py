@@ -202,7 +202,7 @@ def _listed_with_its_style(number: str, first: Sequence[Parsed], second: Sequenc
 
 
 def _mode_by_letters(first: Sequence[Parsed], second: Sequence[Parsed], limit: float) -> str:
-    """SEA or AIR when both readers saw the three letters clearly behind the label, each in two looks or less clearly in four, and nobody in any look saw anything that is as near
+    """SEA or AIR when both readers saw the three letters clearly behind the label, each in two looks, or less clearly in three or four, and nobody in any look saw anything that is as near
     to the other word. The label itself and the colon may be unclear: the two words have no letter in the same place. "" when it has to be asked."""
     seen = [m for p in (*first, *second) for m in p.modes]
     for word, other in (("SEA", "AIR"), ("AIR", "SEA")):
@@ -210,7 +210,8 @@ def _mode_by_letters(first: Sequence[Parsed], second: Sequence[Parsed], limit: f
             continue                                                    # "ODE" has no letter of either in its place and says nothing
         looks = [{m.ink: m.sure for p in family for m in p.modes if m.word == word} for family in (first, second)]
         clear = [sum(sure >= limit for sure in some.values()) >= 2 for some in looks]
-        if all(ok or sum(sure >= 0.5 for sure in some.values()) >= 4 for ok, some in zip(clear, looks)):          # clear twice, or the same three letters in four looks
+        half = [sum(sure >= 0.5 for sure in some.values()) for some in looks]
+        if all(ok or n >= 4 or n >= 3 and max(some.values()) >= limit for ok, n, some in zip(clear, half, looks)):          # clear twice, or the same three letters in four looks, or in three of which one is clear
             return word
         if any(clear) and all(len(some) >= 4 for some in looks):        # clear for one reader, and the other sees the same word in four looks, but cannot read the small print before it
             return word

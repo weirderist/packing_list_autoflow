@@ -41,6 +41,11 @@ def settings() -> Path:
     return home() / "settings.json"
 
 
+def printout(sheet: int) -> Path:
+    """The page that the ERP prints for a packing list that was entered."""
+    return _made(home() / "Prints") / f"{sheet}.html"
+
+
 def orders() -> Path:
     """The ERP's order numbers and styles as they were last seen."""
     return home() / "orders.json"

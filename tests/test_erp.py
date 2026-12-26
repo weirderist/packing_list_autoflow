@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import time
 from dataclasses import replace
 
@@ -10,7 +11,7 @@ import pytest
 
 from packflow.checks import answer_to, check, too_heavy
 from packflow.erp import ErpSettings, Session, StopBatch
-from packflow.erp.driver import TOOLS
+from packflow.erp.driver import TOOLS, SkipSheet
 from packflow.erp.plan import colour_questions, lines_for, nearest_colour, orders_of, our_colour, quantity_problems, same_style, totals_for
 from packflow.sheet import Row, Sheet
 from practice_erp.server import PracticeErp
@@ -130,6 +131,70 @@ def test_a_supplier_who_does_not_see_internal(erp, settings):
     erp.mode = "one_kind"
     got = run(settings, replace(sheet(), **INSIDE), sheet())
     assert got[0].state == "skipped" and "nothing left to pack" in got[0].reason and "Internal" not in got[0].reason and got[1].state == "entered"
+
+
+def test_the_page_that_the_erp_prints_becomes_one_file(erp, settings):
+    """Owner, 26 Dec: the packing list for the printer, one click after it was entered."""
+    erp.mode = "embed"
+    with Session(settings, practice=False, headless=True, patience=6) as s:
+        done = s.enter(sheet())
+        opened, plain = [], s._open_list
+        s._open_list = lambda: opened.append(1) or plain()
+        page = s.printout(done.erp_no, sheet().order, 426)
+        assert s.printout(done.erp_no, sheet().order, 426) == page and not opened                  # the list was still open after the save: opening it again takes 15 seconds in the real ERP
+        assert "INSPECTION PACKING LIST" in page and "123456700-DEMO" in page and ">426<" in page and "data:image/svg+xml;base64," in page and "border-left-width:1px" in page
+        assert "does not support scripts" not in page and re.search(r"margin-left:54px[^}]*;margin-left:0;", page)          # nothing that only the window needed
+        assert not re.search(r"<script|onclick|javascript:|<input|<button|packflow-label|http://|1 of 1", page.replace("http://www.w3.org", "")) and f"<title>{done.erp_no}</title>" in page
+        assert len(s._ctx.pages) == 1
+        assert s.enter(replace(sheet(), **INSIDE)).state == "entered"                              # the small window for printing is in nobody's way
+        with pytest.raises(SkipSheet, match="no packing list DEMO-IPL-00077 of order 123456700"):
+            s.printout("DEMO-IPL-00077", sheet().order, 426)
+        with pytest.raises(SkipSheet, match="with 427 pieces"):                                    # changed in the ERP since then, or another list with this number
+            s.printout(done.erp_no, sheet().order, 427)
+    assert erp.save_requests == 2
+
+
+def test_two_lists_with_one_number_are_told_apart(erp, settings):
+    """26 Dec: the real ERP gave 00248 to two orders."""
+    assert [g.state for g in run(settings, sheet(), replace(sheet(), **INSIDE))] == ["entered", "entered"]
+    erp.saved[1]["no"] = erp.saved[0]["no"]
+    with Session(settings, practice=False, headless=True, patience=6) as s:
+        assert "123457300-DEMO" in s.printout(erp.saved[0]["no"], "123457300", 426) and "123457300" not in s.printout(erp.saved[0]["no"], sheet().order, 426)
+        erp.saved.append(dict(erp.saved[0]))
+        with pytest.raises(SkipSheet, match="more than one"):
+            s.printout(erp.saved[0]["no"], sheet().order, 426)
+
+
+@pytest.mark.parametrize("mode, words", [("no_print", "did not show the page"), ("wrong_print", "does not show our 426 pieces")])
+def test_a_page_for_printing_that_is_not_ours_is_never_kept(erp, settings, mode, words):
+    done = run(settings, sheet())
+    erp.mode = mode
+    with Session(settings, practice=False, headless=True, patience=3) as s:
+        with pytest.raises(SkipSheet, match=words):
+            s.printout(done.erp_no, sheet().order, 426)
+
+
+@pytest.mark.parametrize("mode", ["", "embed"])
+def test_signed_out_by_another_pc_the_program_signs_in_again(erp, settings, mode):
+    """26 Dec, in an office: the list opened, ADD NEW was there, and then the ERP went to its login page. The program waited 30 seconds for ADD NEW and gave up."""
+    erp.mode = mode
+    with Session(settings, practice=False, headless=True, patience=12) as s:
+        erp.taken, began = 1, time.monotonic()
+        assert len(s.known().orders) == 7 and erp.relogins == 1 and time.monotonic() - began < 14
+        s.logins, erp.taken = 1, 2                                              # the list, and then the list again
+        with pytest.raises(StopBatch, match="same login on another PC") as stop:
+            s.known()
+        assert stop.value.passing
+        s.logins, erp.taken = 1, 1
+        assert s.enter(sheet()).state == "entered" and erp.save_requests == 1
+
+
+def test_signed_out_right_after_the_save_the_list_still_says_that_it_is_there(erp, settings):
+    with Session(settings, practice=False, headless=True, patience=6) as s:
+        def saving():
+            erp.taken = 1                                                       # the next page is the list after the save
+        got = s.enter(sheet(), saving=saving)
+        assert (got.state, got.erp_no) == ("entered", "DEMO-IPL-00001") and erp.save_requests == 1 and erp.relogins == 1
 
 
 def test_the_log_says_where_the_time_goes(erp, settings, caplog):

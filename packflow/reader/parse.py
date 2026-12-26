@@ -491,6 +491,7 @@ BOX_COUNT = re.compile(r"(\d\d ?[X×*] ?\d\d ?[X×*] ?\d\d) ?[=\-:.] ?(\d{1,3})(
 BOX_NAMED = re.compile(r"(\d\d ?[X×*] ?\d\d ?[X×*] ?\d\d ?[=\-:.] ?\d{1,3}) ?B ?0? ?[X×*]?(?:ES)?(?=[^A-Z\d]|$)")       # = 18 BOX
 # "= 18 Box" read as 1880 or 1860: no page has a thousand cartons of one size. The size stays, the count is not known.
 BOX_NO_COUNT = re.compile(r"(\d\d ?[X×*] ?\d\d ?[X×*] ?\d\d ?[=\-:.]) ?\d{4,}(?= ?\d\d ?[X×*]|[^\dX×*]|$)(?! ?[X×*])")
+BOX_COUNTS = re.compile(r"(\d\d ?[X×*] ?\d\d ?[X×*] ?\d\d) ?[=:] ?\d{1,3} ?(?=\d\d ?[X×*] ?\d\d ?[X×*] ?\d\d(?!\d)|$)")       # 40x30x40=2540x30x20=4: 25 cartons, and the next size follows at once
 BOX_SIGNS = re.compile(r"[\dOI]{2} ?[X×*T]? ?[\dOI]{2} ?[X×*T] ?[\dOI]{2}")
 BOX_WORDS = re.compile(r"\b(?:FULL|BIG|LARGE|SMALL|HALF|AND|CTN|CARTON)\b")
 DATE = re.compile(r"\D{0,8}(?:0?[1-9]|[12]\d|3[01])[-./ ]{1,3}(?:0?[1-9]|1[0-2])[-./ ]{1,3}(?:20)?\d\d\W*")
@@ -632,7 +633,7 @@ def usual_boxes(lines: Iterable[Written]) -> list[tuple[str, int]]:
     """Both usual boxes in one line, told by their twelve digits although the signs between them cannot be read: "3000:4Ox30:40,40x30x 20". One digit may be wrong or too many."""
     out, big, small = [], "403040", "403020"
     for line in (entry for whole in lines if whole.kind == "header" for entry in entries(whole)):
-        digits = re.sub(r"\D", "", line.text.upper().replace("O", "0"))
+        digits = re.sub(r"\D", "", BOX_COUNTS.sub(r"\1 ", line.text.upper().replace("O", "0")))         # one reader alone cannot tell where the count ends, see join
         if 11 <= len(digits) <= 18:
             cost, text = min((distance(digits[i:], a + b), box_text(box_sizes(f"{a[:2]}x{a[2:4]}x{a[4:]}, {b[:2]}x{b[2:4]}x{b[4:]}"))) for a, b in ((big, small), (small, big)) for i in range(len(digits) - 10))
             if cost <= 1:

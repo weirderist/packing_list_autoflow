@@ -138,6 +138,10 @@ class Store:
         return [_unpacked(r) for r in self._all(f"select * from sheets where state = ? {seen} order by batch desc, pos limit ?",
                                                 [state, *([now()[:10]] if seen else []), limit])]
 
+    def entered(self, limit: int) -> list[dict]:
+        """The packing lists that this program entered, the latest first."""
+        return [_unpacked(r) for r in self._all("select * from sheets where state = 'entered' and erp_no != '' order by updated desc, id desc limit ?", [limit])]
+
     def clear_done(self) -> None:
         """What is done leaves the main screen. It stays in its batch, so in History; what still needs a person is never cleared."""
         self._run(f"update sheets set cleared = ? where cleared = '' and state in ({_marks(DONE_TODAY)})", [now(), *DONE_TODAY])

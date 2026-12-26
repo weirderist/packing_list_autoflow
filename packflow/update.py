@@ -42,7 +42,7 @@ AGENT = {"User-Agent": "updater/1.0"}
 VERSION = re.compile(r"\d{1,4}\.\d{1,4}\.\d{1,4}")
 CHUNK = 256 * 1024
 SPARE = 100 * 1024 * 1024      # free space that must be left after an update
-REMIND, REMIND_AGAIN = 3 * 3600, 600      # seconds between two looks for the bar on the first page, and after one without internet
+REMIND, REMIND_AGAIN = 1800, 600      # seconds between two looks for the bar on top of every screen, and after one without internet
 TEST_TIME = 300                # seconds; the first start on a slow PC waits for the virus scanner
 
 
@@ -84,7 +84,7 @@ class Updater:
         self._begin("checking", "Looking for a new version", self._look)
 
     def remind(self) -> None:
-        """The same by itself, now and then, for the bar on the first page. Nobody sees it, and nobody is told when it did not work."""
+        """The same by itself, now and then, for the bar on top of every screen. Nobody sees it, and nobody is told when it did not work."""
         if self._folder is None or self._state["step"] not in ("idle", "newest") or self._thread and self._thread.is_alive() or time.monotonic() < self._remind_at:
             return
         self._remind_at = time.monotonic() + REMIND
