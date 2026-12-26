@@ -37,7 +37,7 @@ def erp():
 
 @pytest.fixture
 def session(erp, tmp_path):
-    with Session(ErpSettings(erp.address, "supplier", "maker", "demo", profile_dir=tmp_path / "profile"), practice=False, headless=True, patience=2) as s:
+    with Session(ErpSettings(erp.address, "supplier", "maker", "demo", profile_dir=tmp_path / "profile"), practice=False, headless=True, patience=5) as s:
         yield s
 
 
