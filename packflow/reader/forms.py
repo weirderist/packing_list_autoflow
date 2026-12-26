@@ -395,10 +395,12 @@ def _heading(page: Page, bottom: float, ink: np.ndarray, look: Callable) -> list
         if b > 2.2 * PITCH or (own := written(inside[k], y - 6, y + b + 6)) is None:
             continue
         # The box beside it may be higher: some forms have one for several names. Then only what stands beside this name belongs to it.
-        value = next((v for o in sorted(inside, key=lambda o: rooms[o, 0]) if abs(rooms[o, 0] - x - a) < 0.4 * PITCH and rooms[o, 1] < y + b / 2 < rooms[o, 1] + rooms[o, 3]
-                      and (v := written(inside[o], y - 0.1 * PITCH, y + b + 0.1 * PITCH)) is not None), None)
+        value, beside = next(((v, o) for o in sorted(inside, key=lambda o: rooms[o, 0]) if abs(rooms[o, 0] - x - a) < 0.4 * PITCH and rooms[o, 1] < y + b / 2 < rooms[o, 1] + rooms[o, 3]
+                      and (v := written(inside[o], y - 0.1 * PITCH, y + b + 0.1 * PITCH)) is not None), (None, -1))
         texts = look(own)
         if any(TWO_X.search(t.upper()) for t in texts):                 # "40x30x40 = 68", or printed, with the number beside it
+            if value is not None:                                       # an empty box is often left with a corner of its printed lines, which looks like a 7
+                value = written([i for i in inside[beside] if not _of_a_line(stats[i], rooms[beside])], y - 0.1 * PITCH, y + b + 0.1 * PITCH)
             if value is not None or any(re.search(r"[=\-] ?\d", t) for t in texts):
                 sizes.append((x, y))
                 out.append(("BOX", own))
@@ -427,6 +429,12 @@ def _heading(page: Page, bottom: float, ink: np.ndarray, look: Callable) -> list
         if sum(bool(TWO_X.search(t.upper().replace("O", "0"))) for t in look(entry)) >= 2:
             out.append(("BOX", entry))
     return out
+
+
+def _of_a_line(stroke: Sequence[int], room: Sequence[int]) -> bool:
+    """What is left of the printed lines around a box, often a whole corner: it reaches the wall at one side, and is only 1 or 2 pixels thick. A pen makes 3 at least."""
+    x, _, a, b, ink = (int(v) for v in stroke[:5])
+    return min(x - int(room[0]), int(room[0]) + int(room[2]) - x - a) <= 2 and ink <= 2.5 * (a + b)
 
 
 def _is_carton(text: str) -> bool:

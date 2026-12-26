@@ -336,3 +336,11 @@ def test_only_our_own_table_with_its_own_readers_needs_no_look_at_the_whole_shee
     monkeypatch.setattr(forms, "own_readers", lambda: [Own(), Own()] if there else [])
     sheet, _ = read(A, head=HEAD, own=Own)
     assert sheet.doubts == asked and not any(r.doubts for r in sheet.rows) and bool(used) == (ours and there)
+
+
+def test_a_corner_of_the_printed_lines_is_no_number_beside_a_box_size():
+    room = (1477, 659, 333, 68, 20000)
+    assert forms._of_a_line((1775, 654, 38, 59, 178), room) and forms._of_a_line((1475, 650, 30, 69, 171), room)
+    assert not forms._of_a_line((1600, 670, 24, 40, 260), room)         # a 7 in the middle of the box
+    assert not forms._of_a_line((1790, 670, 24, 40, 230), room)         # a 7 that is written across the wall
+    assert not forms._of_a_line((1600, 670, 24, 40, 100), room)         # thin, but it touches nothing
