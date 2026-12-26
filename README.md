@@ -9,7 +9,8 @@ No AI service and no paid service: everything is read on the PC.
 - A sheet that was read without a doubt is entered by itself. If a person should compare every sheet first, choose that in Settings.
 - A sheet with a doubt is not entered. The program asks about each unclear line, one question at a time, with that piece of the photo; Enter means it is right. After the last answer the sheet is entered. Only when much of a sheet was not clear, the program shows the whole sheet once, and you send it.
 - When a sheet breaks a rule of the program but is right all the same, a person can compare every line and click **Enter anyway**. The program first shows every broken rule and the box size of each line. What the ERP needs (order number, Sea or Air, box size) can not be skipped.
-- An order that is already in the ERP is left out by itself.
+- An order that is already in the ERP is left out by itself. If the sheet is another delivery of it, one click enters it as a new packing list.
+- Every entered packing list can be printed from History: the page that the ERP prints.
 
 ## Install
 
