@@ -13,6 +13,7 @@ from copy import deepcopy
 from dataclasses import replace
 
 from ..checks import BOXES, FROM_LIST, _pair, box_text
+from ..known import style_of
 from ..sheet import Row, Sheet, same_style
 from . import decode as D
 from .parse import FIELDS, HEAD, HEADER, LINE, LINES, NAMES, TOTAL, Ink, Parsed, _doubt, distance
@@ -145,9 +146,11 @@ def _join_heading(out: Sheet, first: Sequence[Parsed], second: Sequence[Parsed],
         elif _listed_with_its_style(out.order, first, second, orders, limit):
             out.doubts.remove(HEAD["order"])
     if orders and out.order in orders and HEAD["order"] not in out.doubts:
-        styles = orders[out.order]
-        if len(styles) == 1 and {HEAD["style"], HEADER} & {*out.doubts} and not same_style(out.style, styles[0]):
-            out.style = styles[0]
+        listed = orders[out.order]
+        if len(listed) == 1 and (same := [s for s in (style_of(listed[0]), listed[0]) if same_style(out.style, s)]):
+            out.style = min(same, key=lambda s: distance(s, out.style))                                         # the same style, as the ERP spells it
+        elif len(listed) == 1 and {HEAD["style"], HEADER} & {*out.doubts}:
+            out.style = style_of(listed[0])
             _doubt(out.doubts, FROM_LIST)
         if HEADER in out.doubts and out.box:                            # order and box are known. The only thing left that such a line could say is the ship mode, and that is asked when it is not clear
             out.doubts.remove(HEADER)
@@ -193,7 +196,7 @@ def _listed_with_its_style(number: str, first: Sequence[Parsed], second: Sequenc
     seen = [[re.sub(r"\D", "", p.sheet.order) for p in family] for family in (first, second)]
     if any(n != number and n in orders for some in seen for n in some):
         return False
-    return all(sum(n == number and p.head.get("order", 0.0) >= limit for n, p in zip(some, family)) >= 2 and any(same_style(p.sheet.style, s, True) for p in family for s in orders[number])
+    return all(sum(n == number and p.head.get("order", 0.0) >= limit for n, p in zip(some, family)) >= 2 and any(same_style(p.sheet.style, name, True) for p in family for s in orders[number] for name in (style_of(s), s))
                for some, family in zip(seen, (first, second)))
 
 
@@ -205,7 +208,10 @@ def _mode_by_letters(first: Sequence[Parsed], second: Sequence[Parsed], limit: f
         if any(distance(m.word, word) >= distance(m.word, other) < 3 for m in seen) or any(p.sheet.ship not in ("", word) for p in (*first, *second)):
             continue                                                    # "ODE" has no letter of either in its place and says nothing
         looks = [{m.ink: m.sure for p in family for m in p.modes if m.word == word} for family in (first, second)]
-        if all(sum(sure >= limit for sure in some.values()) >= 2 or sum(sure >= 0.5 for sure in some.values()) >= 4 for some in looks):       # clear twice, or the same three letters in four looks
+        clear = [sum(sure >= limit for sure in some.values()) >= 2 for some in looks]
+        if all(ok or sum(sure >= 0.5 for sure in some.values()) >= 4 for ok, some in zip(clear, looks)):          # clear twice, or the same three letters in four looks
+            return word
+        if any(clear) and all(len(some) >= 4 for some in looks):        # clear for one reader, and the other sees the same word in four looks, but cannot read the small print before it
             return word
     return ""
 

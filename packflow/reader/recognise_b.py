@@ -17,6 +17,8 @@ DIGIT = 24              # height a usual digit gets
 SCALE = 0.6             # size at which a crop is measured
 LIMIT = 1200            # widest input
 STEP = 2                # input columns per step of the output
+NOTHING = 1e-60         # a chance that changes no result
+BLOCK = 16
 
 
 def shrink(crop: np.ndarray) -> np.ndarray:
@@ -93,14 +95,14 @@ def weigh(prob: np.ndarray, code: list[int]) -> list[float]:
     joins[0, 1:], joins[1, 1:] = code_[1:] != code_[:-1], code_[::-1][1:] != code_[::-1][:-1]
     inks, gaps = np.zeros((steps + 1, 2, n + 1)), np.zeros((steps + 1, 2, n + 1))
     gaps[0, :, 0] = 1
-    for t in range(steps):
-        old, free, new, after = inks[t], gaps[t], inks[t + 1, :, 1:], gaps[t + 1]
-        np.multiply(old[:, :-1], joins, out=new)
-        new += old[:, 1:]
-        new += free[:, :-1]
-        new *= hit[t]
-        np.add(free, old, out=after)
-        after *= blank[t]
+    add, times = np.add, np.multiply
+    for old, old_, old1, free, free_, new, after, hit_, blank_ in zip(inks, inks[:, :, :-1], inks[:, :, 1:], gaps, gaps[:, :, :-1], inks[1:, :, 1:], gaps[1:], hit, blank):
+        times(old_, joins, new)
+        add(new, old1, new)
+        add(new, free_, new)
+        times(new, hit_, new)
+        add(free, old, after)
+        times(after, blank_, after)
     ink, gap = inks[:, 0], gaps[:, 0]
     back_ink, back_gap = inks[::-1, 1, ::-1], gaps[::-1, 1, ::-1]       # [t, i]: steps t.. hold the signs i.. ; ink = sign i starts at t
     whole = float(ink[-1, n] + gap[-1, n])
@@ -121,18 +123,34 @@ def weigh(prob: np.ndarray, code: list[int]) -> list[float]:
     beside_in = np.stack([gap[:-1, before], gap[:-1, before] + ink[:-1, before] * apart], 1)
     beside_out = np.stack([back_gap[1:, after] + tail_ink[1:, after] * apart, back_gap[1:, after]], 1)
     beside_p = np.stack([p[:, left], p[:, right]], 1)
-    comes, goes = comes[:, :, None], goes[:, :, None]
-    state, total, part = (np.zeros((len(before), classes)) for _ in range(3))
-    state2, total2, part2 = (np.zeros((2, len(before))) for _ in range(3))
-    for t in range(steps):
-        state += comes[t]
-        state *= p[t]
-        np.multiply(state, goes[t], out=part)
-        total += part
-        state2 += beside_in[t]
-        state2 *= beside_p[t]
-        np.multiply(state2, beside_out[t], out=part2)
-        total2 += part2
+    if whole > 1e-30:                                           # far below the last digit of the result
+        for some in (comes, goes, beside_in, beside_out):
+            some[some < NOTHING] = 0
+    total, total2 = np.zeros((len(before), classes)), np.zeros((2, len(before)))
+    # At each step only the places near the sign that is being written count: before them nothing goes on, behind them nothing has come yet.
+    # In the order of the line they stand side by side, and BLOCK steps at a time are worked out for those that count.
+    line = np.argsort(before + after, kind="stable")
+    comes, goes = comes[:, line], goes[:, line]
+    here = np.maximum.accumulate(comes > 0) & np.maximum.accumulate((goes > 0)[::-1])[::-1]
+    state, summed, part = (np.zeros((len(before), classes)) for _ in range(3))
+    for t in range(0, steps, BLOCK):
+        some = np.flatnonzero(here[t:t + BLOCK].any(0))
+        if not len(some):
+            continue
+        a, b = some[0], some[-1] + 1
+        state_, summed_, part_ = state[a:b], summed[a:b], part[a:b]
+        for come, sign, go in zip(comes[t:t + BLOCK, a:b, None], p[t:t + BLOCK], goes[t:t + BLOCK, a:b, None]):
+            add(state_, come, state_)
+            times(state_, sign, state_)
+            times(state_, go, part_)
+            add(summed_, part_, summed_)
+    total[line] = summed
+    state2, part2 = np.zeros((2, len(before))), np.zeros((2, len(before)))
+    for come, sign, go in zip(beside_in, beside_p, beside_out):
+        add(state2, come, state2)
+        times(state2, sign, state2)
+        times(state2, go, part2)
+        add(total2, part2, total2)
     rows = np.arange(len(before))
     total[rows, left], total[rows, right] = total2
     total[:, 0] = 0
@@ -150,14 +168,23 @@ class RecogniserB:
     def __init__(self, model: Path):
         import onnxruntime as ort
         options = ort.SessionOptions()
-        options.intra_op_num_threads = 2
+        options.intra_op_num_threads = 1                 # several lines are read at the same time (reader.crew)
         options.enable_cpu_mem_arena = False
         options.log_severity_level = 3
         self.session = ort.InferenceSession(str(model), options, providers=["CPUExecutionProvider"])
 
+    @staticmethod
+    def prepare(crop: np.ndarray) -> np.ndarray:
+        """What the network gets to see. Never for two lines at the same time: OpenCV divides such work among the processors, and does not when it is busy with
+        another picture, and then the last digits are different."""
+        return network_input(crop)[None]
+
+    def run(self, ready: np.ndarray) -> np.ndarray:
+        """Steps x (1 + ALPHABET), for what prepare() gives. Several threads may do this at the same time."""
+        return self.session.run(None, {"line": ready})[0][0]
+
     def probabilities(self, crop: np.ndarray) -> np.ndarray:
-        """Steps x (1 + ALPHABET)."""
-        return self.session.run(None, {"line": network_input(crop)[None]})[0][0]
+        return self.run(self.prepare(crop))
 
     def read(self, crop: np.ndarray) -> Text:
         return decode(self.probabilities(crop))

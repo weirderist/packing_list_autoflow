@@ -61,17 +61,31 @@ def _paper(img: np.ndarray) -> np.ndarray:
     return cv2.resize(small, (img.shape[1], img.shape[0]), interpolation=cv2.INTER_LINEAR)
 
 
-def improve(img: np.ndarray) -> np.ndarray:
-    """Evens out shadows and raises the contrast a little; paper becomes near white, ink and print keep their colour."""
-    flat = cv2.divide(img, _paper(img), scale=245)
+def _share(values: np.ndarray, percent: float) -> float:
+    """np.percentile() of whole numbers from 0 to 255."""
+    up_to = np.cumsum(np.bincount(values.ravel(), minlength=256))
+    at = (int(up_to[-1]) - 1) * (percent / 100)
+    a, b = (int(np.searchsorted(up_to, k, "right")) for k in (int(at), min(int(at) + 1, int(up_to[-1]) - 1)))
+    return a + (b - a) * (at - int(at))
+
+
+def improve(img: np.ndarray, paper: np.ndarray | None = None) -> np.ndarray:
+    """Evens out shadows and raises the contrast a little; paper becomes near white, ink and print keep their colour. `paper`: _paper(img), when it is known."""
+    flat = cv2.divide(img, _paper(img) if paper is None else paper, scale=245)
     soft = cv2.GaussianBlur(flat, (0, 0), 2)
     return cv2.addWeighted(flat, 1.5, soft, -0.5, 0)
 
 
 def red_print(flat: np.ndarray, least: int = 11) -> np.ndarray:
     """0/255 mask of the notebook's red print on an improved image; `least` is how much redder than green."""
-    b, g, r = (c.astype(np.int16) for c in cv2.split(cv2.blur(flat, (3, 3))))
-    return ((r - g > least) & (r - b > 3) & (r > 120)).astype(np.uint8) * 255
+    return red_prints(flat, least)[0]
+
+
+def red_prints(flat: np.ndarray, *least: int) -> list[np.ndarray]:
+    """red_print() for several limits."""
+    b, g, r = cv2.split(cv2.blur(flat, (3, 3)))
+    redder, sure = cv2.subtract(r, g), cv2.bitwise_and(cv2.compare(cv2.subtract(r, b), 3, cv2.CMP_GT), cv2.compare(r, 120, cv2.CMP_GT))       # below 0 is 0
+    return [cv2.bitwise_and(cv2.compare(redder, some, cv2.CMP_GT), sure) for some in least]
 
 
 def _dark(flat: np.ndarray) -> np.ndarray:
@@ -142,11 +156,15 @@ def _slopes(lines: np.ndarray, pitch: float) -> np.ndarray:
     h, w = lines.shape
     step, reach = 48, int(max(6, min(pitch * 0.4, 24)))
     win = int(pitch * 3)
+    still = lambda sums, squares, a, b: (squares[b] - squares[a]) / (b - a) - ((sums[b] - sums[a]) / (b - a)) ** 2 < 3.99       # surely less than 2 from the usual
     prof = [cv2.GaussianBlur(lines[:, x:x + step].mean(1).astype(np.float32).reshape(-1, 1), (1, 5), 0)
             for x in range(0, w - step + 1, step)]
     out = []
+    totals = [(np.r_[0, np.cumsum(p, dtype=float)].tolist(), np.r_[0, np.cumsum(p.astype(float) ** 2)].tolist()) for p in prof]
     for i in range(len(prof) - 1):
         for y in range(reach, h - win - reach, win // 2):
+            if still(*totals[i], y, y + win) or still(*totals[i + 1], y - reach, y + win + reach):
+                continue
             a, b = prof[i][y:y + win], prof[i + 1][y - reach:y + win + reach]
             if a.std() < 2 or b.std() < 2:
                 continue
@@ -261,7 +279,8 @@ def _red_lines(red: np.ndarray, rules: list[int]) -> tuple[int, int]:
 def straighten(img: np.ndarray) -> Page:
     """Turns the photo the right way up and levels its ruled lines. Raises PhotoError if no ruled page is seen."""
     lost = PhotoError("The ruled lines of the page cannot be seen. Take the photo again, closer and in good light.")
-    flat = improve(img)
+    paper = _paper(img)
+    flat = improve(img, paper)
     dark = _dark(flat)
     strength = [float(_thin_lines(d).mean()) for d in (dark, cv2.rotate(dark, cv2.ROTATE_90_CLOCKWISE))]
     turned = 0 if strength[0] >= strength[1] else 90
@@ -274,7 +293,7 @@ def straighten(img: np.ndarray) -> Page:
     if _upside_down(red_print(flat), _brown_table(img, pitch), pitch):
         turned += 180
         img, flat, lines = (cv2.rotate(i, cv2.ROTATE_180) for i in (img, flat, lines))
-    brightness = float(np.median(_paper(img)))
+    brightness = _share(_paper(img) if turned else paper, 50)
     h, w = lines.shape
     maps = _flatten_map(lines, pitch)
     if maps is None:
@@ -309,14 +328,14 @@ def straighten(img: np.ndarray) -> Page:
 
 def sharpness(page: Page) -> float:
     """How steep the edges of the pen strokes are at page scale: about 0.5 for a crisp photo, under BLURRED when digits smear."""
-    red = page.image[page.red_y + PITCH // 2:, :, 2].astype(np.float32)
+    red = cv2.extractChannel(page.image[page.red_y + PITCH // 2:], 2)
     if red.shape[0] < PITCH:
         return 0.0
-    step = np.abs(red[:, 2:] - red[:, :-2])             # sideways only, so the ruled lines do not count
-    ink = 245 - red[:, 1:-1]
-    strong = ink > np.percentile(ink, 97)
-    near = cv2.dilate(strong.astype(np.uint8), np.ones((3, 7), np.uint8)) > 0
-    return float(np.percentile(step[near], 85) / (np.median(ink[strong]) + 1))
+    step = cv2.absdiff(red[:, 2:], red[:, :-2])         # sideways only, so the ruled lines do not count
+    ink = 255 - red[:, 1:-1]                            # 10 more than the darkness below 245
+    strong = cv2.compare(ink, _share(ink, 97), cv2.CMP_GT)
+    near = cv2.dilate(strong, np.ones((3, 7), np.uint8)) > 0
+    return float(np.float32(_share(step[near], 85)) / np.float32(_share(ink[strong > 0], 50) - 10 + 1))
 
 
 def _very_soft(img: np.ndarray) -> bool:
@@ -354,7 +373,7 @@ def judge(photo: np.ndarray | Page) -> str:
     else:
         if max(photo.shape[:2]) < 600:
             return "The photo is too small. Send the original photo, not a small copy."
-        if float(np.median(_paper(photo))) < DARK:
+        if _share(_paper(photo), 50) < DARK:
             return "The photo is too dark. Take it again in good light."
         try:
             page = straighten(photo)

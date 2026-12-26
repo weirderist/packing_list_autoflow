@@ -84,13 +84,23 @@ class Recogniser:
         import onnxruntime as ort
         options = ort.SessionOptions()
         options.intra_op_num_threads = 2
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")        # the other threads have work to do
         options.enable_cpu_mem_arena = False
         options.log_severity_level = 3
         self.session = ort.InferenceSession(str(model), options, providers=["CPUExecutionProvider"])
 
+    @staticmethod
+    def prepare(crop: np.ndarray) -> np.ndarray:
+        """What the network gets to see. Never for two lines at the same time: OpenCV divides such work among the processors, and does not when it is busy with
+        another picture, and then the last digits are different."""
+        return network_input(crop)[None, None]
+
+    def run(self, ready: np.ndarray) -> np.ndarray:
+        """Steps x (1 + ALPHABET), for what prepare() gives. Several threads may do this at the same time."""
+        return self.session.run(None, {"line": ready})[0][0]
+
     def probabilities(self, crop: np.ndarray) -> np.ndarray:
-        """Steps x (1 + ALPHABET)."""
-        return self.session.run(None, {"line": network_input(crop)[None, None]})[0][0]
+        return self.run(self.prepare(crop))
 
     def read(self, crop: np.ndarray) -> Text:
         return decode(self.probabilities(crop))
@@ -111,10 +121,10 @@ class Reader:
         self.lines = kind(lines)
         self.heading = kind(heading) if heading.exists() else self.lines
 
-    def look(self, crop: np.ndarray, kind: str = "carton") -> tuple[np.ndarray, Text]:
-        """The table of probabilities, and the most probable text."""
+    def look(self, crop: np.ndarray, kind: str = "carton", ready: np.ndarray | None = None) -> tuple[np.ndarray, Text]:
+        """The table of probabilities, and the most probable text. `ready`: what prepare() of its recogniser made of the crop, when that is done already."""
         one = self.heading if kind in ("header", "note") else self.lines
-        table = one.probabilities(crop)
+        table = one.probabilities(crop) if ready is None else one.run(ready)
         return table, one.text(table)
 
     def read(self, crop: np.ndarray, kind: str = "carton") -> Text:

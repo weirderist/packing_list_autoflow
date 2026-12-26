@@ -125,13 +125,30 @@ def test_a_short_number_with_exactly_its_style_in_the_list_is_clear():
     assert "order number" in looks("100010", sure=0.4).doubts
 
 
+def test_a_style_with_slips_is_shown_as_the_erp_spells_it():
+    sheet = join([head("STYLE: T1OS1O-A8C-DEM0-1OO", "ORDER: 990000001")] * 2, orders={"990000001": ["BUYER-" + STYLE]})
+    assert sheet.style == STYLE and FROM_LIST not in sheet.doubts
+
+
 def test_a_style_that_cannot_be_read_comes_from_the_list_and_the_erp_part_must_prove_it():
     lines = ("ORDER: 990000001", "ART: 100200", "COL: BLUE", "SHIP: SEA", "BOX: 40x30x40, 40x30x20")
     seen = [head(f"STYLE: {s}", *lines) for s in ("XX-GGG-777-Q", "8-HHHH-12-WW")]
-    sheet = join(seen, orders={"990000001": [STYLE]})
+    sheet = join(seen, orders={"990000001": ["BUYER-" + STYLE]})
     assert sheet.style == STYLE and FROM_LIST in sheet.doubts
     clear = join(seen[:1] * 2, orders={"990000001": [STYLE]})             # both saw the same other style: the order number may be wrong, so it stays and the ERP part stops
     assert clear.style == "XX-GGG-777-Q" and FROM_LIST not in clear.doubts
+
+
+# --- below the table
+
+def test_the_number_of_cartons_beside_the_number_of_pieces():
+    """18 and 422 below the table: two page totals that did not agree, so it was asked."""
+    from packflow.reader.stages import cartons_below
+    kinds = ["carton", "total", "total"]
+    page_ = [parse([Written(kind, t, (0.95,) * len(t)) for kind, t in TEXTS])] * 2                  # its last carton is 5
+    lines = lambda a, b, c="130": [[None, Written("total", a), Written("total", x)] for x in (b, c)]
+    assert cartons_below(kinds, lines("5", "130"), page_) == [1] and cartons_below(kinds, lines("6", "130"), page_) == []
+    assert cartons_below(kinds, lines("5", "5", "5"), page_) == [] and cartons_below(kinds[:2], [[None, Written("total", "5")]] * 2, page_) == []
 
 
 # --- where the lines are

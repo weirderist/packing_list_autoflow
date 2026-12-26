@@ -307,7 +307,8 @@ def _without_ticks(rows: list[list[Word]], slope: np.ndarray, shape: tuple[int, 
         near = [_height(other, x, slope, shape) - y for other in full]
         above, below = max((n for n in near if n < 0), default=-np.inf), min((n for n in near if n >= 0), default=np.inf)
         return below - above < 1.5 * pitch
-    return [row for row in rows if signs(row) > 3 or not squeezed(row)]
+    text = lambda row: signs(row) > 3 or any(len(g.strokes) > 2 for g in row)           # "SEA" between two lines of the heading is a word, a tick has one stroke or two
+    return [row for row in rows if text(row) or not squeezed(row)]
 
 
 def _joined(rows: list[list[Word]], slope: np.ndarray, shape: tuple[int, int], pitch: float) -> list[list[Word]]:
@@ -361,6 +362,14 @@ def _without_sums(strokes: list[int], stats: np.ndarray, brackets: list[int], pi
         return strokes
     cut = float(np.median(begins)) - 0.3 * pitch
     sums = {i for after in beside.values() for i in after if x[i] + w[i] / 2 < cut}
+    for after in beside.values():                                       # the page climbs, so the last digit of a sum may stand behind the cut: it goes with the digit before it
+        end = None
+        for i in after:
+            if i in sums or end is not None and x[i] - end < 0.3 * pitch:
+                sums.add(i)
+                end = max(end or 0.0, x[i] + w[i])
+            elif end is not None:
+                break
     for b in brackets:                                                  # "62" once for two lines, halfway between them, belongs to neither
         if h[b] > 1.15 * pitch:
             before = [i for i in strokes if x[b] - 1.6 * pitch < x[i] + w[i] / 2 < x[b] + w[b] / 2 and y[b] - 0.1 * pitch < y[i] + h[i] / 2 < y[b] + 1.1 * h[b]]

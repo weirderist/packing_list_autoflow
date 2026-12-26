@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 
@@ -37,7 +37,7 @@ class Written:
 class Parsed:
     sheet: Sheet
     sources: list[int] = field(default_factory=list)                # for each row the position of its line in the page's lines
-    sure: list[dict[str, float]] = field(default_factory=list)      # for each row: field -> lowest confidence of its signs
+    sure: list[Mapping[str, float]] = field(default_factory=list)      # for each row: field -> lowest confidence of its signs
     head: dict[str, float] = field(default_factory=dict)            # the same for the header fields and the page total
     mended: list[set[str]] = field(default_factory=list)            # for each row: fields where decode.py chose something else than the most probable text says
     mended_total: bool = False
@@ -87,7 +87,12 @@ class _Way:
 
 
 FIELDS = ("first", "last", "size", "cartons", "pieces", "total", "gross", "net")
-GAP = r"[ \-=.,:~]*"
+GAP = re.compile(r"[ \-=.,:~]*")
+TO, CIRCLED = re.compile(r"T ?[O0](?=[ ]*\d)|T(?=[ ]*\d)"), re.compile(r"\( ?[X\d]? ?\)")
+LEAD, DIGITS, TWO_NUMBERS, DASHED = re.compile(r"[ X.,:\-]*"), re.compile(r"\d+"), re.compile(r"(\d+)([ \-~,.:=]+)(\d+)"), re.compile(r"[\-~,]")
+ONE_SIZE, TWO_SIZES = re.compile(r"[1-9]\d"), re.compile(r"([1-9]\d) ?/ ?([1-9]\d)")
+NO_SLASH = re.compile(r"([1-9]\d)(?:1|/1|1/| ?[ .,:\-1] ?)?([1-9]\d)")          # the slash is missing or looks like something else
+LAST_NUMBER, BEFORE_NUMBER, SPACED_NUMBER = re.compile(r"(\d+) *$"), re.compile(r"[ .\-]*"), re.compile(r"\d(?:[ .]?\d)*")
 
 
 def _plain(text: str) -> str:
@@ -95,23 +100,24 @@ def _plain(text: str) -> str:
     t = text.upper()
     t = t if len(t) == len(text) else text
     t = t.replace("×", "X").replace("*", "X").replace("+", "~")
-    t = re.sub(r"T ?[O0](?=[ ]*\d)|T(?=[ ]*\d)", lambda m: "~".ljust(len(m[0])), t)
+    if "T" in t:
+        t = TO.sub(lambda m: "~".ljust(len(m[0])), t)
     t = t.replace("O", "0").replace("I", "1")
-    return re.sub(r"\( ?[X\d]? ?\)", lambda m: " " * len(m[0]), t)
+    return CIRCLED.sub(lambda m: " " * len(m[0]), t) if "(" in t else t
 
 
 # --- the part before the x: carton numbers, size, count
 
 def _cartons(t: str, a: int, b: int) -> Iterator[tuple[int, int, bool, Span, Span]]:
-    m = re.compile(r"[ X.,:\-]*").match(t, a, b)
+    m = LEAD.match(t, a, b)
     a = m.end()
-    if m := re.compile(r"\d+").fullmatch(t, a, b):
+    if m := DIGITS.fullmatch(t, a, b):
         if b - a <= 4 and not (b - a == 4 and t[a:a + 2] == t[a + 2:b] and t[a] != "0"):       # 1313 is 13-13
             yield int(m[0]), int(m[0]), True, (a, b), (a, b)
         for k in range(a + 1, b):
             yield int(t[a:k]), int(t[k:b]), False, (a, k), (k, b)
-    elif m := re.compile(r"(\d+)([ \-~,.:=]+)(\d+)").fullmatch(t, a, b):
-        yield int(m[1]), int(m[3]), bool(re.search(r"[\-~,]", m[2])), m.span(1), m.span(3)
+    elif m := TWO_NUMBERS.fullmatch(t, a, b):
+        yield int(m[1]), int(m[3]), bool(DASHED.search(m[2])), m.span(1), m.span(3)
 
 
 def in_order(first: int, last: int, sa: Span, sb: Span) -> bool:
@@ -126,11 +132,11 @@ def _size(t: str, a: int, b: int, above: str) -> tuple[str, bool] | None:
         return above, True
     if s in ("11", "1 1", "U", "N", "//", "/ /", "''", "1/", "/1"):       # a ditto mark; no size is 11
         return above, False
-    if re.fullmatch(r"[1-9]\d", s):
+    if ONE_SIZE.fullmatch(s):
         return (s, True) if s != "10" else None
-    if m := re.fullmatch(r"([1-9]\d) ?/ ?([1-9]\d)", s):
+    if m := TWO_SIZES.fullmatch(s):
         return (f"{m[1]}/{m[2]}", True) if int(m[1]) < int(m[2]) else None
-    if m := re.fullmatch(r"([1-9]\d)(?:1|/1|1/| ?[ .,:\-1] ?)?([1-9]\d)", s):       # the slash is missing or looks like something else
+    if m := NO_SLASH.fullmatch(s):
         return (f"{m[1]}/{m[2]}", False) if int(m[2]) - int(m[1]) in (1, 2) else None
     return None
 
@@ -140,7 +146,7 @@ def _before(t: str, end: int, above: str, one: int | None) -> Iterator[tuple[dic
     counts: list[tuple[int, int, int, bool]] = []
     if one is not None:
         counts.append((1, end, end + 1, False))
-    elif m := re.compile(r"(\d+) *$").search(t, 0, end):
+    elif m := LAST_NUMBER.search(t, 0, end):
         a, b = m.span(1)
         counts += [(int(t[i:b]), i, b, i == a) for i in range(max(a, b - 3), b) if t[i] != "0" or i == a]
     for count, i, b, apart in counts:
@@ -168,6 +174,10 @@ class _Weight:
     lost: frozenset[int] = frozenset()      # what it may be instead when a sign, and not a last zero, is missing
 
 
+DOTTED = re.compile(r"(\d{1,2}) ?[.,:] ?(\d{1,3})( ?0+)?"), re.compile(r"(\d{1,2})[ \-=.,:]+(\d{1,3})")      # or the dot looks like a dash or a gap
+NO_DOT = re.compile(r"\d{2,5}")
+
+
 def _gram(whole: str, part: str) -> int:
     return int(whole) * 1000 + int(part.ljust(3, "0"))
 
@@ -180,12 +190,12 @@ def _with_one_more(digits: str) -> list[str]:
 def _grams(s: str) -> tuple[_Weight, ...]:
     """Every weight a piece of text can mean. The same few texts come again and again, so the answers are kept."""
     s = s.strip(" -=")
-    for pattern in (r"(\d{1,2}) ?[.,:] ?(\d{1,3})( ?0+)?", r"(\d{1,2})[ \-=.,:]+(\d{1,3})"):      # or the dot looks like a dash or a gap
-        if m := re.fullmatch(pattern, s):
+    for pattern in DOTTED:
+        if m := pattern.fullmatch(s):
             whole, part = m[1], m[2]
             lost = {_gram(whole, more) for more in _with_one_more(part)} if len(part) < 3 else ()
             return (_Weight(_gram(whole, part), len(part), True, frozenset(g for g in lost if g % 100 == 0)),)
-    if re.fullmatch(r"\d{2,5}", s):                                         # no dot at all
+    if NO_DOT.fullmatch(s):                                         # no dot at all
         lost = {_gram(more[:-3], more[-3:]) for more in _with_one_more(s) if 4 <= len(more) <= 5}
         lost = frozenset(g for g in lost if g % 100 == 0)
         return tuple(_Weight(_gram(s[:k], s[k:]), len(s) - k, len(s) > 2, lost if len(s) - k < 3 else frozenset())
@@ -260,16 +270,15 @@ def short_weights(text: str, gross: int, net: int) -> bool:
 def _after(t: str, x: int, count: int) -> Iterator[tuple[dict, bool, bool, dict[str, Span], str]]:
     """Yields the values, whether pieces and total stand apart, whether count x pieces = total, the places, and what is
     special: "glued" when pieces and total were cut out of one number, "alone" when a single carton has no total."""
-    start = re.compile(r"[ .\-]*").match(t, x).end()
-    number = re.compile(r"\d(?:[ .]?\d)*")
-    whole = number.match(t, start)
+    start = BEFORE_NUMBER.match(t, x).end()
+    whole = SPACED_NUMBER.match(t, start)
     if not whole:
         return
     for b in range(start + 1, min(whole.end(), start + 5) + 1):
         if not t[b - 1].isdigit() or not (pieces := int(re.sub(r"\D", "", t[start:b]))):
             continue
-        c = re.compile(GAP).match(t, b).end()
-        rest = number.match(t, c)
+        c = GAP.match(t, b).end()
+        rest = SPACED_NUMBER.match(t, c)
         if not rest:
             continue
         for d in range(c + 1, min(rest.end(), c + 7) + 1):
@@ -294,6 +303,7 @@ def _after(t: str, x: int, count: int) -> Iterator[tuple[dict, bool, bool, dict[
                True, True, {"pieces": m.span(1), "total": m.span(1), "gross": w[gross], "net": w[net]}, "alone")
 
 
+@lru_cache(4096)
 def _ways(text: str, above: str) -> tuple[list[_Way], list[_Way]]:
     """(ways that agree with the arithmetic, ways where every sign is in place but the numbers disagree)."""
     t = _plain(text)
@@ -521,18 +531,33 @@ def modes(lines: Iterable[Written]) -> list[Mode]:
             known = word in MODES and not before and any(distance(label, name) <= 3 * len(name) // 8 for name in LABELS["ship"])
             out.append(Mode(word, min(line.confidence[i] for i in signs[-3:]) if known and len(line.confidence) == len(text) else 0.0, tuple(line.confidence)))
         spoken = [_mode(text)] if line.kind == "ship" else re.findall(r"(?<![A-Z])(?:SEA|AIR)(?![A-Z])", text)
-        out += [Mode(other, 0.0, ()) for other in spoken if not (labelled and other == word)]
+        out += [Mode(other, 0.0, tuple(line.confidence)) for other in spoken if not (labelled and other == word)]
     return out
 
 
 @lru_cache(1 << 14)
+@lru_cache(1 << 14)
 def distance(a: str, b: str) -> int:
-    row = list(range(len(b) + 1))
-    for i, x in enumerate(a, 1):
-        last, row[0] = row[0], i
-        for j, y in enumerate(b, 1):
-            last, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, last + (x != y))
+    row = [*range(len(b) + 1)]
+    for x in a:
+        row = _next_row(row, x, b)
     return row[-1]
+
+
+def _next_row(row: list[int], x: str, b: str) -> list[int]:
+    """How far the beginnings of `b` are from a word that now has the sign x more."""
+    left = row[0] + 1
+    new, last = [left], row[0]
+    for y, up in zip(b, row[1:]):
+        if x != y:
+            last += 1
+        if left < last:
+            last = left + 1 if left + 1 < last else last
+        if up + 1 < last:
+            last = up + 1
+        new.append(last)
+        left, last = last, up
+    return new
 
 
 @lru_cache(4096)
@@ -540,19 +565,21 @@ def _label(text: str) -> tuple[str, int]:
     """Which header field a line is, and where its value starts. ("", 0) when it has no label we know."""
     t = text.upper()
     best = (9.0, "", 0)
-    for end in range(2, min(len(t), 16) + 1):
-        if not t[end - 1].isalnum():
+    rows = [(name, word, 2 if len(word) > 5 else 1 if len(word) > 3 else 0, [*range(len(word) + 1)]) for name, words in LABELS.items() for word in words]
+    for end in range(1, min(len(t), 16) + 1):                           # distance() of the text up to here from every word, one sign more each time
+        sign = t[end - 1]
+        if "A" <= sign <= "Z" or "0" <= sign <= "9":
+            sign = "O" if sign == "0" else "I" if sign == "1" else sign
+            rows = [(name, word, slips, row) for name, word, slips, old in rows if min(row := _next_row(old, sign, word)) <= slips]       # it never comes nearer again
+        if end < 2 or not sign.isalnum():
             continue
-        key = re.sub(r"[^A-Z0-9]", "", t[:end]).replace("0", "O").replace("1", "I")
         after = t[end:].lstrip(" ")[:1]
-        for name, words in LABELS.items():
-            for word in words:
-                d = distance(key, word)
-                if d > (2 if len(word) > 5 else 1 if len(word) > 3 else 0):
-                    continue
-                # A label that stops in the middle of a word is the worst fit: "COLUR: RED" is COLOUR with a slip, not COL and "UR: RED". So is "COLUR RED".
-                rank = d + (0 if after == ":" else 0.4 if t[end:end + 1] in " .-=" else 1.5 if t[end].isalpha() else 0.8) - len(word) / 100
-                best = min(best, (rank, name, end))
+        for name, word, slips, row in rows:
+            if row[-1] > slips:
+                continue
+            # A label that stops in the middle of a word is the worst fit: "COLUR: RED" is COLOUR with a slip, not COL and "UR: RED". So is "COLUR RED".
+            rank = row[-1] + (0 if after == ":" else 0.4 if t[end:end + 1] in " .-=" else 1.5 if t[end].isalpha() else 0.8) - len(word) / 100
+            best = min(best, (rank, name, end))
     return best[1], best[2]
 
 
@@ -770,6 +797,36 @@ def _sure(line: Written, span: Span) -> float:
     return float(min((c for c, sign in zip(line.confidence[slice(*span)], line.text[slice(*span)]) if sign not in " -="), default=0.0))
 
 
+class Soon(Mapping):
+    """A dict that is only worked out when somebody asks for something in it."""
+
+    def __init__(self, work: Callable[[], dict]):
+        self.work, self.made = work, None
+
+    def _all(self) -> dict:
+        if self.made is None:
+            self.made, self.work = self.work(), None
+        return self.made
+
+    def __getitem__(self, name):
+        return self._all()[name]
+
+    def __iter__(self):
+        return iter(self._all())
+
+    def __len__(self) -> int:
+        return len(self._all())
+
+    def __reduce__(self):
+        return dict, (self._all(),)
+
+
+def _sure_of_all(line: Written, spans: dict[str, Span]) -> Mapping[str, float]:
+    """How sure each value of a carton line is. Mostly nobody asks: another reading has the line, and how sure each sign is takes long to work out (recognise.Later)."""
+    all_ = lambda: {name: _sure(line, span) for name, span in spans.items()}
+    return Soon(all_) if getattr(line.confidence, "work", None) else all_()
+
+
 # --- the whole page
 
 def parse(lines: list[Written]) -> Parsed:
@@ -807,7 +864,7 @@ def parse(lines: list[Written]) -> Parsed:
             continue
         above = "" if correcting or not sheet.rows else sheet.rows[-1].size
         row, way = parse_line(line.text, above, sheet.rows[-1].last + 1 if sheet.rows else 1)
-        sure = {name: _sure(line, span) for name, span in way.spans.items()} if way else {}
+        sure = _sure_of_all(line, way.spans) if way else {}
         if way and not correcting and sheet.rows and way.spans and _is_ditto(line.text, way.spans["size"]):
             if NAMES["size"] in sheet.rows[-1].doubts or LINE in sheet.rows[-1].doubts:
                 _doubt(row.doubts, NAMES["size"])

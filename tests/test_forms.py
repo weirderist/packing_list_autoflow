@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import asdict
 
 import cv2
 import numpy as np
@@ -210,7 +211,7 @@ def test_a_form_becomes_a_sheet_and_a_person_compares_it_once(read):
         (16, 16, "40", 1, 11, 11, 3300, 2600), (17, 18, "42", 2, 30, 60, 8600, 7600)]
     assert (sheet.order, sheet.ship, sheet.box, sheet.total) == ("990000001", "SEA", "40x30x40, 40x30x20", 588) and len(places) == 6
     assert sheet.doubts == [PRINTED] and [p.text for p in check(sheet)] == ["This is a printed form. Compare the whole sheet with the photo once"]
-    record = {"sheet": {**sheet.__dict__, "rows": [r.__dict__ for r in sheet.rows]}, "confirmed": [], "problems": [], "by_hand": ""}
+    record = {"sheet": asdict(sheet), "confirmed": [], "problems": [], "by_hand": ""}
     assert not any(row["unclear"] for row in correct.as_form(record)["rows"]) and correct.whole(record)
 
 
@@ -219,6 +220,28 @@ def test_a_form_with_a_column_for_each_size(read):
     sheet, _ = read(rows, total="410", head=HEAD[:4])
     assert [(r.first, r.last, r.size, r.pieces) for r in sheet.rows] == [(1, 3, "36", 28), (4, 7, "38", 27), (8, 8, "38", 17), (9, 15, "40", 26), (16, 16, "42", 19)]
     assert sheet.total == 410 and sheet.doubts == [PRINTED]
+
+
+# carton numbers, size, cartons x pieces, total, gross, net: the columns of the agreed format, as an office printed them
+C = [("1-2", "36", "2x37", "74", "9.200", "8.200"), ("3-6", "38", "4x35", "140", "9.000", "8.000"), ("7", "38", "1x23", "23", "6.300", "5.300"),
+     ("8-15", "40", "8x35", "280", "9.200", "8.200"), ("16", "40", "1x11", "11", "3.300", "2.600"), ("17-18", "42", "2x30", "60", "8.600", "7.600")]
+
+
+def test_cartons_and_pieces_in_one_box(read):
+    """Such a form was read like a notebook page, and upside down on one PC: every line empty."""
+    assert forms.product_column(seen(C)) == 2 and forms.product_column(seen(A)) == -1
+    t = forms.understand(forms.in_two(seen(C), 2, 6), 7)
+    assert (t.cartons, t.size, t.count, t.pieces, t.total, t.gross, t.net) == (0, 1, 2, 6, 3, 4, 5) and list(t.last.values()) == [2, 6, 7, 15, 16, 18]
+    sheet, places = read(C, head=HEAD)
+    assert [(r.first, r.last, r.size, r.cartons, r.pieces, r.total, r.gross, r.net) for r in sheet.rows] == [
+        (1, 2, "36", 2, 37, 74, 9200, 8200), (3, 6, "38", 4, 35, 140, 9000, 8000), (7, 7, "38", 1, 23, 23, 6300, 5300), (8, 15, "40", 8, 35, 280, 9200, 8200),
+        (16, 16, "40", 1, 11, 11, 3300, 2600), (17, 18, "42", 2, 30, 60, 8600, 7600)]
+    assert sheet.total == 588 and sheet.doubts == [PRINTED] and len(places) == 6 and not any(r.doubts for r in sheet.rows)
+
+
+def test_a_product_that_only_one_reader_can_take_apart(read):
+    sheet, _ = read(C, change=lambda r, c, text, reader: text.replace("x", "7") if c == 2 and reader % 2 else text, head=HEAD)
+    assert [(r.cartons, r.pieces) for r in sheet.rows] == [(2, 37), (4, 35), (1, 23), (8, 35), (1, 11), (2, 30)]
 
 
 def test_a_carton_number_that_no_reader_saw_so_is_a_doubt(read):

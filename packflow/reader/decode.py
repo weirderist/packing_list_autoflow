@@ -12,7 +12,7 @@ from __future__ import annotations
 import itertools
 import math
 import re
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 
@@ -52,7 +52,10 @@ SIGNS = [""] + [SAME.get(c, c) for c in ALPHABET]
 # In a carton line a gap is as good as a dash, and all other letters are one sign that fits nowhere but still counts as what the ink says.
 CARTON = [""] + [SAME.get(c, "-" if c == " " else "." if c == ":" else c if c.isdigit() or c in 'Tx-/.,"' else "?") for c in ALPHABET]
 X = CARTON.index("x")
+AT = [SIGNS.index(str(d)) for d in range(10)]           # the column of each digit
 GAPS = re.compile(r"([ \-=.,:~]+)")
+PARTED = re.compile(r"[ ~,.:]+")
+LN2 = math.log(2)
 
 
 # --- one table -> its texts
@@ -72,39 +75,50 @@ def texts(p: np.ndarray, named: list[str] = SIGNS, depth: float = DEPTH, width: 
     least = math.exp(-depth)
     beams: dict[str, tuple[float, float]] = {"": (1.0, 0.0)}            # text -> probability that it ends in a blank, in its last sign
     whole = depth
-    quiet = p[:, 0] >= 1 - least
-    for t in range(len(p)):
+    quiet = (p[:, 0] >= 1 - least).tolist()
+    blanks = p[:, 0].tolist()
+    signs_at: list[list[tuple[str, float]]] = [[] for _ in blanks]
+    steps, columns = np.nonzero(p[:, 1:] > least)
+    for t, c, q in zip(steps.tolist(), columns.tolist(), p[steps, columns + 1].tolist()):
+        signs_at[t].append((named[c + 1], q))
+    alike = "-?" if named is CARTON else ""                             # two dashes are as good as one
+    for t, blank in enumerate(blanks):
         if quiet[t]:
             if t and quiet[t - 1]:
                 continue                                                # a run of empty steps is one empty step
             beams = {s: (b + n, 0.0) for s, (b, n) in beams.items()}
             continue
-        row = p[t]
-        blank = float(row[0])
-        signs = [(named[c], float(row[c])) for c in np.flatnonzero(row[1:] > least) + 1]
+        signs = signs_at[t]
         chance = dict(signs)
         new: dict[str, list[float]] = {}
+        get = new.get
         for s, (b, n) in beams.items():
             last = s[-1:]
             both = b + n
-            at = new.get(s)
+            at = get(s)
             if at is None:
                 at = new[s] = [0.0, 0.0]
             at[0] += both * blank
             if n and last in chance:
                 at[1] += n * chance[last]
             for sign, q in signs:
-                gain = (b if sign == last else both) * q
-                if gain and named is CARTON and sign == last and sign in "-?":
-                    at[1] += gain                                       # two dashes are as good as one
-                elif gain:
-                    other = new.get(s + sign)
+                if sign == last:
+                    gain = b * q
+                    if gain and sign in alike:
+                        at[1] += gain
+                        continue
+                else:
+                    gain = both * q
+                if gain:
+                    longer = s + sign
+                    other = get(longer)
                     if other is None:
-                        new[s + sign] = [0.0, gain]
+                        new[longer] = [0.0, gain]
                     else:
                         other[1] += gain
-        top = max(b + n for b, n in new.values())
-        kept = [(s, b / top, n / top) for s, (b, n) in new.items() if b + n >= top * least]
+        top = max([b + n for b, n in new.values()])
+        low = top * least
+        kept = [(s, b / top, n / top) for s, (b, n) in new.items() if b + n >= low]
         if len(kept) > width:
             kept.sort(key=lambda k: -k[1] - k[2])
             whole = min(whole, -math.log(kept[width][1] + kept[width][2]))
@@ -115,7 +129,7 @@ def texts(p: np.ndarray, named: list[str] = SIGNS, depth: float = DEPTH, width: 
 
 def without(prob: np.ndarray, kind: str) -> np.ndarray:
     """The table with a gap where the reader reads a word that only names a number: "9.400 KG", "120 PCS", "391 SEA"."""
-    best = prob.argmax(1)
+    best = prob.argmax(1).tolist()
     starts = [t for t, c in enumerate(best) if c and (t == 0 or c != best[t - 1])]
     text = "".join(ALPHABET[best[t] - 1] for t in starts)
     spans = spare(kind, text)
@@ -136,38 +150,60 @@ def without(prob: np.ndarray, kind: str) -> np.ndarray:
     return p
 
 
+def _both(one: float, two: float) -> float:
+    """The cost of either of two things: -log(e^-one + e^-two), as np.logaddexp works it out."""
+    apart = two - one
+    if apart == 0:
+        return -(LN2 - one)
+    return one - math.log1p(math.exp(-apart)) if apart > 0 else two - math.log1p(math.exp(apart))
+
+
 def _add(costs: dict, key, cost: float) -> None:
     old = costs.get(key)
-    costs[key] = cost if old is None else -float(np.logaddexp(-old, -cost))
+    costs[key] = cost if old is None else _both(old, cost)
 
 
-def _pieces(p: np.ndarray, named: list[str]) -> tuple[list[dict[str, float]], float]:
+def _pieces(p: np.ndarray, named: list[str], known: dict | None = None, same: tuple[int, int] = (0, 0), start: int = 0) -> tuple[list[dict[str, float]], float]:
     """The table cut wherever nothing stands on the paper for sure. The pieces do not depend on each other, so each is searched alone, and
-    that is both quick and deep. In each piece the best text costs 0; texts with a sign that fits nowhere are left out after that."""
+    that is both quick and deep. In each piece the best text costs 0; texts with a sign that fits nowhere are left out after that.
+    `known` keeps the pieces for another cut of the same table that starts at its step `start` and was changed only at the steps `same`."""
     quiet = np.r_[True, p[:, 0] >= 1 - math.exp(-DEPTH), True]
     out, whole = [], DEPTH
-    edges = np.flatnonzero(quiet[1:] != quiet[:-1])
+    edges = np.flatnonzero(quiet[1:] != quiet[:-1]).tolist()
     for a, b in zip(edges[::2], edges[1::2]):
-        found, full = texts(p[a:b], named)
-        low = min(found.values())
-        whole = min(whole, full - low)
-        out.append(dict(sorted(((t, c - low) for t, c in found.items() if "?" not in t), key=lambda k: k[1])))
+        key = (a + start, b + start) if known is not None and (b + start <= same[0] or a + start >= same[1]) else None
+        if key in known if key else False:
+            piece, full = known[key]
+        else:
+            found, full = texts(p[a:b], named)
+            low = min(found.values())
+            piece, full = dict(sorted([(t, c - low) for t, c in found.items() if "?" not in t], key=lambda k: k[1])), full - low
+            if key:
+                known[key] = piece, full
+        whole = min(whole, full)
+        out.append(piece)
     return out, whole
 
 
 def _joined(pieces: Sequence[dict[str, float]], cheapest_first: bool = False) -> tuple[dict[str, float], float]:
     """Every way to put one text of each piece in a row, as far as DEPTH reaches."""
     line, whole = {"": 0.0}, DEPTH
-    for piece in pieces:
+    for k, piece in enumerate(pieces):
         new: dict[str, float] = {}
-        for text, cost in line.items():
-            for more, extra in piece.items():
-                if cost + extra <= DEPTH:
-                    if text[-1:] == "-" == more[:1]:
-                        more = more[1:]
-                    _add(new, text + more, cost + extra)
-                elif cheapest_first:
-                    break
+        if not k:                                                       # nothing stands before the first piece
+            new = {text: cost for text, cost in piece.items() if cost <= DEPTH}
+        else:
+            get, ways = new.get, list(piece.items())
+            for text, cost in line.items():
+                dash = text[-1:] == "-"
+                for more, extra in ways:
+                    both = cost + extra
+                    if both <= DEPTH:
+                        longer = text + (more[1:] if dash and more[:1] == "-" else more)
+                        old = get(longer)
+                        new[longer] = both if old is None else _both(old, both)
+                    elif cheapest_first:
+                        break
         if len(new) > WIDTH:
             kept = sorted(new.items(), key=lambda k: k[1])
             whole, new = min(whole, kept[WIDTH][1]), dict(kept[:WIDTH])
@@ -228,7 +264,7 @@ def _size_alone(text: str) -> tuple:
 @lru_cache(4096)
 def _numbers_count(text: str) -> tuple:
     """"5-12-8" is cartons 5 to 12, 8 of them; "13-1" is carton 13. The count may touch the number before it."""
-    groups = re.split(r"[ ~,.:]+", _plain(text.replace("-", " ")).strip(" ~,.:"))
+    groups = PARTED.split(_plain(text.replace("-", " ")).strip(" ~,.:"))
     if not 2 <= len(groups) <= 3 or not all(g.isdigit() for g in groups):
         return ()
     ways = [groups] if len(groups) == 3 else [[groups[0], groups[0], groups[1]], *([groups[0], groups[1][:k], groups[1][k:]] for k in range(1, len(groups[1])))]
@@ -237,23 +273,35 @@ def _numbers_count(text: str) -> tuple:
 
 
 @lru_cache(1 << 14)
-def _pieces_total(text: str, count: int) -> tuple:
-    """Two numbers with a gap between them, count x the first = the second, or one number and no total. As in parse._after(), a dot may stand
-    inside a number."""
+def _pieces_total(text: str) -> tuple[int, tuple[tuple[int, int, int], ...]]:
+    """One number and no total, or 0; and all two numbers with a gap between them where the second is `count` times the first: (count, first, second). As in
+    parse._after(), a dot may stand inside a number."""
     if any(c.isdigit() for c in text):                                  # "11-" is 11 and 11: the total beside it proves it. Two ditto marks alone prove nothing
         text = text.replace('"', "11")
     groups = GAPS.split(_plain(text).strip(" .-"))                      # digits, gap, digits, gap, digits ...
     if len(groups) == 1 and groups[0].isdigit() and len(groups[0]) <= 3 and int(groups[0]):
-        return ((int(groups[0]), count * int(groups[0]), True),)
+        return int(groups[0]), ()
     if len(groups) < 3 or not all(g.isdigit() for g in groups[::2]):
-        return ()
-    found = set()
+        return 0, ()
+    found = []
     for k in range(1, len(groups), 2):
         if all(g in (" ", ".") for g in groups[1:k:2] + groups[k + 2::2]):
             one, two = "".join(groups[:k:2]), "".join(groups[k + 1::2])
-            if len(one) <= 5 and len(two) <= 7 and int(one) and count * int(one) == int(two):
-                found.add((int(one), int(two), False))
-    return tuple(found)
+            if len(one) <= 5 and len(two) <= 7 and int(one) and int(two) % int(one) == 0:
+                found.append((int(two) // int(one), int(one), int(two)))
+    return 0, tuple(found)
+
+
+def _sums(read: list[tuple[int, tuple, float]], count: int) -> dict[tuple, float]:
+    """Pieces, total and whether no total is written, for this number of cartons, with their costs. `read`: _pieces_total() of each text, and its cost."""
+    out: dict[tuple, float] = {}
+    for alone_, pairs, cost in read:
+        if alone_:
+            _add(out, (alone_, count * alone_, True), cost)
+        else:
+            for way in {(one, two, False) for n, one, two in pairs if n == count}:
+                _add(out, way, cost)
+    return out
 
 
 @lru_cache(1 << 15)
@@ -264,14 +312,21 @@ def _two_weights(text: str) -> tuple:
     return ((max(w[:2]), min(w[:2]), w[0] > w[1]),)
 
 
-def _cuts(pieces: list[dict[str, float]]) -> list[tuple[dict, dict, float]]:
-    """One half of a line cut in two at every place where a dash (or ditto mark) may stand: the texts before, the texts after, and the cost from which on
-    some may be missing."""
-    out = []
-    heads, tails = [_joined(())], [_joined(())]
-    for i in range(1, len(pieces) + 1):
-        heads.append(_joined([heads[-1][0], pieces[i - 1]], True))
+def _tails(pieces: list[dict[str, float]]) -> list[tuple[dict[str, float], float]]:
+    """The texts of the last piece, of the last two and so on, up to all but the first."""
+    tails = [_joined(())]
+    for i in range(1, len(pieces)):
         tails.append(_joined([pieces[-i], tails[-1][0]]))
+    return tails
+
+
+def _cuts(pieces: list[dict[str, float]], tails: list | None = None) -> list[tuple[dict, dict, float]]:
+    """One half of a line cut in two at every place where a dash (or ditto mark) may stand: the texts before, the texts after, and the cost from which on
+    some may be missing. `tails`: _tails(pieces), when they are known."""
+    out = []
+    heads, tails = [_joined(())], tails or _tails(pieces)
+    for piece in pieces[:-1]:
+        heads.append(_joined([heads[-1][0], piece], True))
     full = [DEPTH]                                                      # of the first i heads (tails) together
     full2 = [DEPTH]
     for (_, f), (_, f2) in zip(heads, tails):
@@ -292,23 +347,16 @@ def _values(texts_: dict[str, float], meaning) -> dict[tuple, float]:
     out: dict[tuple, float] = {}
     for text, cost in texts_.items():
         for way in meaning(text):
-            _add(out, way, cost)
+            old = out.get(way)
+            out[way] = cost if old is None else _both(old, cost)
     return out
 
 
-def _parted(cuts: list[tuple[dict, dict, float]], first, second, known: dict | None = None) -> tuple[list[tuple[dict, dict]], float]:
-    """`first` and `second` turn the texts before and after a cut into values. `known`: what `second` gave, kept for the next `first`."""
+def _parted(cuts: list[tuple[dict, dict, float]], first, second) -> tuple[list[tuple[dict, dict]], float]:
+    """`first` and `second` turn the texts before and after a cut into values."""
     out, whole = [], DEPTH
-    for k, (one, two, full) in enumerate(cuts):
-        left = _values(one, first)
-        if not left:
-            continue
-        right = known.get(k) if known is not None else None
-        if right is None:
-            right = _values(two, second)
-            if known is not None:
-                known[k] = right
-        if right:
+    for one, two, full in cuts:
+        if (left := _values(one, first)) and (right := _values(two, second)):
             out.append((left, right))
             whole = min(whole, full)
     return out, whole
@@ -327,16 +375,26 @@ def _without_tick(piece: dict[str, float]) -> dict[str, float]:
     return out
 
 
-def _fronts(prob: np.ndarray) -> Iterator[tuple[dict[tuple, float], list[dict[str, float]], float]]:
+def _fronts(prob: np.ndarray, kept: dict | None = None) -> Iterable[tuple[dict[tuple, float], list[dict[str, float]], float]]:
+    """_places_of_x(), worked out once for each table when there is a place to keep it: choices() and size_by_itself() both ask."""
+    if kept is None:
+        return _places_of_x(prob)
+    if id(prob) not in kept:
+        kept[id(prob)] = prob, list(_places_of_x(prob))
+    return kept[id(prob)][1]
+
+
+def _places_of_x(prob: np.ndarray) -> Iterator[tuple[dict[tuple, float], list[dict[str, float]], float]]:
     """For every place where the x of a carton line may stand: what the half before it can mean, the texts after it, and the cost from which on something
     may be missing. A meaning: first and last carton, size, count, whether the size comes first, whether a sign before the number was left out."""
     p = _merged(prob, CARTON)
     top = p.max(1)
-    at = p[:, X]
+    at = p[:, X].tolist()
+    known: dict = {}                                                    # the pieces of the table that have nothing to do with the x
     for t in range(1, len(p) - 1):
         if at[t] < 0.03 or at[t] < at[t - 1] or at[t] <= at[t + 1]:
             continue
-        price = math.log(top[t] / at[t])
+        price = math.log(float(top[t]) / at[t])
         a, b = t, t + 1
         while a > 0 and at[a - 1] > 0.001:
             a -= 1
@@ -345,14 +403,14 @@ def _fronts(prob: np.ndarray) -> Iterator[tuple[dict[tuple, float], list[dict[st
         q = p.copy()                                                    # the x's own steps belong to it, not to a second x
         q[a:b, 0] += q[a:b, X]
         q[a:b, X] = 0
-        before, whole = _pieces(q[:t], CARTON)
+        before, whole = _pieces(q[:t], CARTON, known, (a, t))
         counted: dict[tuple, float] = {}
         # A mark in the margin is often read as one more sign before the carton number.
-        ways = [(before, price)]
+        ways, tails = [(before, price)], _tails(before)
         if len(before) > 2 and (rest := _without_tick(before[0])):
             ways.append(([rest, *before[1:]], price + STRAY))
         for pieces_, extra in ways:
-            cuts = _cuts(pieces_)
+            cuts = _cuts(pieces_, tails)
             lefts, full = _parted(cuts, _numbers, _size_count)
             for numbers_, sizes in lefts:
                 for (first, last), cost in numbers_.items():
@@ -369,36 +427,45 @@ def _fronts(prob: np.ndarray) -> Iterator[tuple[dict[tuple, float], list[dict[st
                             counted[key] = min(counted.get(key, math.inf), extra + cost + cost2)
             whole = min(whole, full, full2)
         if counted:
-            after, full = _pieces(q[t + 1:], CARTON)
+            after, full = _pieces(q[t + 1:], CARTON, known, (t + 1, b), t + 1)
             yield counted, after, min(whole, full)
 
 
-def choices(prob: np.ndarray) -> tuple[list[Choice], float]:
+def choices(prob: np.ndarray, kept: dict | None = None) -> tuple[list[Choice], float]:
     """Everything a carton line can mean that fits its own arithmetic, and the cost from which on a meaning may be missing."""
     found: dict[tuple, float] = {}
     whole = DEPTH
-    for counted, after, full in _fronts(prob):
+    for counted, after, full in _fronts(prob, kept):
         whole = min(whole, full)
-        cuts, weighed = _cuts(after), {}
+        halves = [([(*way, cost) for text, cost in one.items() if any(way := _pieces_total(text))], two, full_) for one, two, full_ in _cuts(after)]
+        weighed: dict[int, dict] = {}
+        by_count: dict[int, list[tuple[tuple, float]]] = {}
+        for key, cost in counted.items():
+            by_count.setdefault(key[3], []).append((key, cost))
         for count in {key[3] for key in counted}:
-            rights, full = _parted(cuts, lambda text: _pieces_total(text, count), _two_weights, weighed)
-            whole = min(whole, full)
-            for sums, weights in rights:
+            for k, (read, two, full) in enumerate(halves):
+                if not (sums := _sums(read, count)):
+                    continue
+                if k not in weighed:
+                    weighed[k] = _values(two, _two_weights)
+                if not (weights := weighed[k]):
+                    continue
+                whole = min(whole, full)
                 for (pieces, total, bare), cost in sums.items():
                     for (gross, net, gross_first), cost2 in weights.items():
-                        for key, cost3 in counted.items():
-                            if key[3] == count and cost + cost2 + cost3 <= DEPTH:
+                        for key, cost3 in by_count[count]:
+                            if cost + cost2 + cost3 <= DEPTH:
                                 way = *key[:4], pieces, total, gross, net, gross_first, bare, *key[4:]
                                 found[way] = min(found.get(way, math.inf), cost + cost2 + cost3)
     return [Choice(way[:8], way[8], cost, *way[9:]) for way, cost in ((way, max(0.0, cost) + (0.0 if _usual(way[2]) else NO_SIZE)) for way, cost in found.items())
             if cost <= DEPTH], whole
 
 
-def size_by_itself(prob: np.ndarray) -> tuple[str, float]:
+def size_by_itself(prob: np.ndarray, kept: dict | None = None) -> tuple[str, float]:
     """The size of a line whose sums or weights are wrong, and its margin: the half before the x is enough for it. "" when it is not clear."""
     costs: dict[str, float] = {}
     whole = DEPTH
-    for counted, _, full in _fronts(prob):
+    for counted, _, full in _fronts(prob, kept):
         whole = min(whole, full)
         for key, cost in counted.items():
             costs[key[2]] = min(costs.get(key[2], math.inf), cost)
@@ -456,17 +523,17 @@ def search(lines: Sequence[tuple[list[Choice], float]], totals: dict[int, float]
     states: dict[tuple, float] = {(0, "", 0, None): 0.0}
     steps: list[list[tuple[tuple, tuple, tuple, float]]] = []
     for i, (found, _) in enumerate(lines):
-        by_first: dict[int, list[Choice]] = {}
+        by_first: dict[int, list[tuple[Choice, tuple]]] = {}
         for c in found:
-            by_first.setdefault(c.values[0], []).append(c)
+            by_first.setdefault(c.values[0], []).append((c, c.kind))
         new: dict[tuple, float] = {}
         edges = []
         for state, cost in states.items():
             last, above, pieces, kind = state
-            for c in by_first.get(last + 1, ()):
+            for c, own in by_first.get(last + 1, ()):
                 both = cost + c.cost
                 size = above if c.values[2] == DITTO else c.values[2]
-                if (both + rest[i + 1] > budget or not size or pieces + c.values[5] > most or not (all_ := _together(kind, c.kind))
+                if (both + rest[i + 1] > budget or not size or pieces + c.values[5] > most or not (all_ := _together(kind, own))
                         or above and size_numbers(above) > size_numbers(size)):
                     continue
                 to = (c.values[1], size, pieces + c.values[5], all_)
@@ -563,18 +630,30 @@ def alone(lines: Sequence[tuple[list[Choice], float]]) -> list[Alone]:
         new: dict[tuple, float] = {}
         edges = []
         least = min(states.values())
+        meant = [(c.values[0], c.values[1], c.values[2], c.values[2] == DITTO, c.kind, (*c.values[3:], c.bare), c.cost) for c in found]
+        fits: dict[tuple, tuple | None] = {}                            # the same few kinds meet again and again
+        rises: dict[tuple, bool] = {}
         for state, cost in states.items():
             if cost > least + 3 * UNREAD:
                 continue
             last, out, above, lost, kind = state
             ways = [((last, out + 1, above, True, kind), None, UNREAD)]
-            for c in found:
-                first, size = c.values[0], above if c.values[2] == DITTO else c.values[2]
-                if ((first == last + 1 if not out else first > last + out) and (all_ := _together(kind, c.kind))
-                        and not (above and size and size_numbers(above) > size_numbers(size))):
-                    # The size of a line that was left out is not known, so the ditto marks below it mean nothing for sure.
-                    ditto = c.values[2] == DITTO
-                    ways.append(((c.values[1], 0, size, lost and ditto, all_), (*c.values[:2], "" if lost and ditto else size, *c.values[3:], c.bare), c.cost))
+            for first, end, size, ditto, own, rest, price in meant:
+                if first != last + 1 if not out else first <= last + out:
+                    continue
+                if (kind, own) not in fits:
+                    fits[kind, own] = _together(kind, own)
+                if not (all_ := fits[kind, own]):
+                    continue
+                if ditto:
+                    size = above
+                elif above and size:
+                    if (above, size) not in rises:
+                        rises[above, size] = size_numbers(above) <= size_numbers(size)
+                    if not rises[above, size]:
+                        continue
+                # The size of a line that was left out is not known, so the ditto marks below it mean nothing for sure.
+                ways.append(((end, 0, size, lost and ditto, all_), (first, end, "" if lost and ditto else size, *rest), price))
             for to, values, price in ways:
                 edges.append((state, to, values, price))
                 if cost + price < new.get(to, math.inf):
@@ -741,9 +820,13 @@ def _once(known: dict | None, key: tuple, table: np.ndarray, make):
     return known[key][1]
 
 
+def _kept(known: dict | None, name: str) -> dict | None:
+    return None if known is None else known.setdefault(name, {})
+
+
 def _meanings(lines: Sequence[Written], tables: Sequence[np.ndarray], known: dict | None = None, raw: Sequence[np.ndarray] = ()) -> dict[int, tuple[list[Choice], float]]:
     """`raw`: the tables as the reader gave them, by which `known` finds them again."""
-    found = {i: _once(known, ("choices", id(raw[i]), line.kind) if known is not None else (), raw[i] if known is not None else prob, lambda: choices(prob))
+    found = {i: _once(known, ("choices", id(raw[i]), line.kind) if known is not None else (), raw[i] if known is not None else prob, lambda: choices(prob, _kept(known, "fronts")))
              for i, (line, prob) in enumerate(together(lines, tables)) if line.kind in ("carton", "correction")}
     # "13 - 38 - 1x12" is carton 13 of size 38, or size 13 in carton 38. One hand writes one order, and the whole page shows which.
     price = {way: sum(min((c.cost for c in ways if c.size_first == way), default=DEPTH) for ways, _ in found.values()) for way in (False, True)}
@@ -832,7 +915,7 @@ def decode_page(lines: Sequence[Written], tables: Sequence[np.ndarray], limits: 
     lines = settle(lines)
     lines, tables, assumed = _counted_on(lines, tables, known if known is not None else {})
     raw = tables
-    tables = [without(prob, line.kind) for line, prob in together(lines, tables)]
+    tables = [_once(known, ("without", id(prob), line.kind), prob, lambda: without(prob, line.kind)) for line, prob in together(lines, tables)]
     plain = parse(_quick(lines))
     out = _header(plain, lines, tables, limits, known, raw)
     meanings = _meanings(lines, tables, known, raw)
@@ -858,9 +941,10 @@ def decode_page(lines: Sequence[Written], tables: Sequence[np.ndarray], limits: 
     for line, prob in zip(lines, tables):
         if line.kind == "count" and numbers(prob, "cartons")[0].get(page.rows[-1].last, math.inf) > limits.line:
             _doubt(sheet.doubts, NAMES["cartons"])
-    odd, strange, box = uneven(page.rows), against_the_others(page.rows), against_its_box(page.rows)
+    strange, box = against_the_others(page.rows), against_its_box(page.rows)
+    odd = uneven(page.rows, strange)
     read = dict(zip(plain.sources, plain.sheet.rows))
-    out.ink = [Ink(margins, *_twins(tables[i], row, min(margins["gross"], margins["net"])), k in page.bare, cost, *_mended(row, cost, read.get(i), lines[i]), short=short_weights(lines[i].text, row.gross, row.net))
+    out.ink = [Ink(margins, *_twins(tables[i], row, min(margins["gross"], margins["net"]), known), k in page.bare, cost, *_mended(row, cost, read.get(i), lines[i]), short=short_weights(lines[i].text, row.gross, row.net))
                for k, (row, margins, i, cost) in enumerate(zip(page.rows, page.margins, table.at, page.costs))]
     for i, (row, margins) in enumerate(zip(page.rows, page.margins)):
         if out.ink[i].short or _one_doubt(out.ink[i], min(limits.weight + strange[i] ** 2 / 2 + box[i], TWIN)):
@@ -929,14 +1013,14 @@ def _line_by_line(out: Parsed, table: Table, meanings: dict, limits: Limits, tab
             row, known = plain.get(i, (Row(0, 0, "", 0, 0, 0, 0, 0, [LINE]), {}))
             literal.append(len(rows))
             ink.append(Ink({}, unknown=[*row.doubts]))
-            size, clear = _once(memory, ("size", id(raw[i])), raw[i], lambda: size_by_itself(tables[i])) if memory is not None else size_by_itself(tables[i])
+            size, clear = _once(memory, ("size", id(raw[i])), raw[i], lambda: size_by_itself(tables[i], _kept(memory, "fronts"))) if memory is not None else size_by_itself(tables[i])
             above = (above[0], min(above[1], clear)) if size == DITTO else (size, clear)
         else:
             if not one.values[2] and above[0]:                          # the line above has a slip, but its size can be read
                 one.values = (*one.values[:2], above[0], *one.values[3:])
                 one.margins["size"] = min(one.margins["size"], above[1])
             row, known = Row(*one.values), {f: sureness(m) for f, m in one.margins.items()}
-            ink.append(Ink(one.margins, *_twins(tables[i], row, min(one.margins["gross"], one.margins["net"])), one.bare, one.cost, *_mended(row, one.cost, plain[i][0] if i in plain else None, lines[i]),
+            ink.append(Ink(one.margins, *_twins(tables[i], row, min(one.margins["gross"], one.margins["net"]), memory), one.bare, one.cost, *_mended(row, one.cost, plain[i][0] if i in plain else None, lines[i]),
                            [] if row.size else [NAMES["size"]], short=short_weights(lines[i].text, row.gross, row.net)))
             for f, margin in one.margins.items():
                 if margin < _need(f, limits, one.bare) or f == "size" and not row.size:
@@ -952,13 +1036,14 @@ def _line_by_line(out: Parsed, table: Table, meanings: dict, limits: Limits, tab
         _doubt(rows[k].doubts, NAMES["first"])
     sound = [i for i, r in enumerate(rows) if not r.doubts and i not in literal]
     kept = [rows[i] for i in sound]
-    for i, strange, box in list(zip(sound, against_the_others(kept), against_its_box(kept))):
+    others = against_the_others(kept)
+    for i, strange, box in list(zip(sound, others, against_its_box(kept))):
         if ink[i].short or _one_doubt(ink[i], min(limits.weight + strange ** 2 / 2 + box, TWIN)):
             _weights_doubt(rows[i])
         for f in ("gross", "net"):
             if ink[i].margins.get(f, DEPTH) < _need(f, limits, strange=strange, box=box):
                 _doubt(rows[i].doubts, NAMES[f])
-    odd = uneven(kept)
+    odd = uneven(kept, others)
     for k in odd["size"]:
         if ink[sound[k]].margins.get("size", 0.0) < STEP:
             _doubt(kept[k].doubts, NAMES["size"])
@@ -1020,7 +1105,25 @@ TWIN = 8.0                      # nats: the most that is asked of a digit that s
 ONE = 9.0                       # and always of a 1 that may be a 4 or a 7: a thin 4 was read as 1 by both readers with 7.4 and 8.6 (7 of 10 errors in 10,369 made-up pages)
 
 
-def _twins(prob: np.ndarray, row: Row, least: float) -> tuple[float, float]:
+def _twins(prob: np.ndarray, row: Row, least: float, known: dict | None = None) -> tuple[float, float]:
+    """See _same_digits(). A line that is as it was in the look before is not weighed again."""
+    return _once(known, ("twins", id(prob), row.gross, row.net, least), prob, lambda: _same_digits(prob, row, least))
+
+
+def _runs(best: list[int]) -> tuple[list[int], list[int]]:
+    """Where each sign of the most probable text starts, and where the steps with something else begin again."""
+    starts, ends, last = [], [], 0
+    for t, c in enumerate(best):
+        if c != last:
+            if last:
+                ends.append(t)
+            if c:
+                starts.append(t)
+            last = c
+    return starts, ends + [len(best)] if last else ends
+
+
+def _same_digits(prob: np.ndarray, row: Row, least: float) -> tuple[float, float]:
     """One hand wrote both weights: when the same digit in gross and net could be the same other digit (9.4 and 8.4 read as 9.1 and 8.1), the page's rules
     hold for both, and the ink counts once, not twice. How clear the clearer of the two signs is, where that is least; and the same for a 1 that could
     be a 4 or a 7. `least`: how clear the weights are by their margins."""
@@ -1028,9 +1131,8 @@ def _twins(prob: np.ndarray, row: Row, least: float) -> tuple[float, float]:
     shared = {*str(row.gross // 100)} & {*str(row.net // 100)}
     if not shared:
         return twin, one
-    best = prob.argmax(1)
-    starts = [t for t in range(len(best)) if best[t] and (t == 0 or best[t] != best[t - 1])]
-    ends = [next((u for u in range(t, len(best)) if best[u] != best[t]), len(best)) for t in starts]
+    best = prob.argmax(1).tolist()
+    starts, ends = _runs(best)
     text = "".join(SIGNS[best[t]] for t in starts)
     where = _weight_digits(text, row.gross, row.net)
     if not where:                                                       # changing the digit in both weights costs at least the margin: the clearer one has half of it
@@ -1041,7 +1143,7 @@ def _twins(prob: np.ndarray, row: Row, least: float) -> tuple[float, float]:
         for d in range(10) if own == own2 else ():
             if d == own:
                 continue
-            clear = max(float(seen[k][SIGNS.index(str(own))] - seen[k][SIGNS.index(str(d))]) for k in (i, j))
+            clear = max(float(seen[k][AT[own]] - seen[k][AT[d]]) for k in (i, j))
             thin = own == 1 and d in (4, 7)
             gross, net = row.gross + (d - own) * high, row.net + (d - own) * low
             if clear < (one if thin else twin) and gross - net in WEIGHS and 0 < net and gross <= MOST:

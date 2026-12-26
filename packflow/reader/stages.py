@@ -4,8 +4,10 @@ Most of what stays unclear is a faint stroke or a smudge that another look shows
 all looks found: a value counts only when two readers that do not know of each other saw it."""
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import replace
 
 import numpy as np
 
@@ -83,9 +85,25 @@ def each_stage(kinds: Sequence[str], see: See, pairs: int = 1, development: bool
                 kinds[i] = "names"
                 lines[0][i] = lines[1][i] = Written("names", "")
         pages += [decode_page(lines[k], tables[k], known=known[k]) for k in (0, 1)]
+        if len(pages) == 2 and (counts := cartons_below(kinds, lines, pages)):
+            for i in counts:
+                kinds[i] = "count"
+                for k in (0, 1):
+                    lines[k][i] = replace(lines[k][i], kind="count")
+            pages = [decode_page(lines[k], tables[k], known=known[k]) for k in (0, 1)]
         pages[-2].pair = pages[-1].pair = pair
         sheet = join(pages, development=development, orders=orders)
         yield pair, sheet, list(pages)
+
+
+def cartons_below(kinds: Sequence[str], lines: Sequence[Sequence[Written]], pages: Sequence[Parsed]) -> list[int]:
+    """Below the table stand two numbers, 18 and 422: the cartons and the pieces. The one that both readers read exactly as the last carton number is the cartons."""
+    last = {p.sheet.rows[-1].last for p in pages if p.sheet.rows}
+    totals = [i for i, kind in enumerate(kinds) if kind == "total"]
+    if len(last) != 1 or len(totals) != 2:
+        return []
+    out = [i for i in totals if all(some[i] and re.sub(r"[ .\-=]", "", some[i].text) == str(min(last)) for some in lines)]
+    return out if len(out) == 1 else []
 
 
 def unclear(sheet: Sheet, sources: Sequence[int], lines: Sequence[Written], heading: bool = True) -> list[int]:

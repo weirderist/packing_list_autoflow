@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -30,6 +32,31 @@ SEARCH = 8.0            # seconds for trying the other sides
 MISSING = "The files for reading handwriting are missing. Install the program again."
 _lock = threading.Lock()
 _models: list | None = None
+_crew: ThreadPoolExecutor | None = None
+_pictures = ThreadPoolExecutor(1, "pictures")       # one thread for all work with OpenCV that goes on beside the reading: see Recogniser.prepare()
+
+
+def crew() -> ThreadPoolExecutor:
+    """The threads that the recognisers work in, at most one for each processor. All photos share them, so two at once take no more of the PC than one."""
+    global _crew
+    if _crew is None:
+        _crew = ThreadPoolExecutor(min(4, max(2, os.cpu_count() or 2)), "reader")
+    return _crew
+
+
+def _prepared(model, crop):
+    """What the network of this reader gets to see, or None when the reader does everything itself (in tests)."""
+    prepare = getattr(getattr(model, "lines", None), "prepare", None)
+    return prepare(crop) if prepare else None
+
+
+def look_at_all(jobs: Iterable[tuple]) -> list[tuple]:
+    """[(reader, crop, kind)] -> what each reader makes of it: table and text. The networks work on several at the same time."""
+    waits = []
+    for model, crop, kind in jobs:
+        ready = _prepared(model, crop)
+        waits.append((model.look(crop, kind), None) if ready is None else (None, crew().submit(model.look, crop, kind, ready)))
+    return [wait.result() if wait else done for done, wait in waits]
 
 
 def load_models() -> list:
@@ -102,8 +129,8 @@ def _right_way_up(photo, straighten: Callable, models: list):
             first = first or e
             continue
         lines = [line for line in find_all(page) if line.kind == "carton"][:SAMPLE]
-        with _lock:
-            proved = sum(any(_a_product(m.look(line.crop, line.kind)[1].text) for m in models[:2]) for line in lines)
+        seen = look_at_all([(m, line.crop, line.kind) for line in lines for m in models[:2]])
+        proved = sum(any(_a_product(text.text) for _, text in seen[k:k + len(models[:2])]) for k in range(0, len(seen), len(models[:2])))
         if proved > most:
             best, most = page, proved
         if proved >= max(2, 0.4 * len(lines)):
@@ -125,28 +152,96 @@ def read_page(page, models: list, development: bool = False, orders: dict[str, l
     from .over import doubt, spots
     from .parse import LINE, TOTAL, _doubt
     from .prepare import PITCH
-    from .stages import in_stages
+    from .stages import HEADING, STAGES, in_stages
 
     shared: dict = {}
     lines = find_all(page, LOOKS[0], shared)
-    cuts = {LOOKS[0]: lines}
     if not any(line.kind == "carton" for line in lines):
         return None
+    pairs = max(1, len(models) // 2)
+    order = [(look, pair) for look, pair in STAGES if pair < pairs]
+    cuts: dict = {}                                                     # look -> its lines
+    ready: dict[tuple[int, int, type], Future] = {}                     # look, line, kind of network -> the line as this network gets to see it
+    asked: dict[tuple[int, int], dict[tuple[int, str], list[Future]]] = {}
+
+    def cut(look: int) -> Future:
+        how = LOOKS[look].cut
+        if how not in cuts:
+            cuts[how] = _pictures.submit(lambda: same_lines(lines, find_all(page, how, shared)))
+        return cuts[how]
+
+    def picture(look: int, i: int):
+        line = lines[i] if LOOKS[look].cut == LOOKS[0] else cut(look).result()[i]
+        return shown(line.crop, LOOKS[look]) if line else None
+
+    def prepare(model, look: int, i: int, kind: str) -> tuple:
+        """The crop, and what the network gets to see or, without one, what the reader says. None: the line is not found in this look."""
+        if (crop := picture(look, i)) is None:
+            return None, None, None
+        given = _prepared(model, crop)
+        return crop, given, model.look(crop, kind) if given is None else None
+
+    def one(model, kind: str, wait: Future):
+        crop, given, done = wait.result()
+        if crop is None:
+            return None
+        table, text = model.look(crop, kind, given) if done is None else done
+        if kind != "carton":
+            text.confidence[:0]                                         # how sure each sign is will be asked for these lines (recognise.Later)
+        return table, text
+
+    def begin(model, look: int, i: int, kind: str) -> Future:
+        own = getattr(model, "lines", None)
+        key = look, i, type(own)
+        if not hasattr(own, "prepare"):
+            return crew().submit(one, model, kind, _pictures.submit(prepare, model, look, i, kind))
+        if key not in ready:                                            # the big network of a kind sees the same as the small one
+            ready[key] = _pictures.submit(prepare, model, look, i, kind)
+        return crew().submit(one, model, kind, ready[key])
+
+    def ask(look: int, pair: int, which: dict[int, str]) -> dict[tuple[int, str], list[Future]]:
+        """Has these lines read, each only once in one look."""
+        if LOOKS[look].cut != LOOKS[0]:
+            cut(look)                                                   # before the lines that wait for it
+        two, known = models[2 * pair:2 * pair + 2], asked.setdefault((look, pair), {})
+        for line in which.items():
+            if line not in known or any(wait.cancelled() for wait in known[line]):
+                known[line] = [begin(model, look, *line) for model in (two[0], two[-1])]
+        return known
 
     def see(look: int, pair: int, which: dict[int, str]) -> dict:
-        how = LOOKS[look]
-        if how.cut not in cuts:
-            cuts[how.cut] = same_lines(lines, find_all(page, how.cut, shared))
-        two = models[2 * pair:2 * pair + 2]
-        crops = {i: shown(line.crop, how) for i in which if (line := cuts[how.cut][i])}
-        with _lock:
-            read = {i: (two[0].look(crop, which[i]), two[-1].look(crop, which[i])) for i, crop in crops.items()}
+        """What is read here is mostly still unclear in the next look, and the recognisers work beside everything else: so they go on with the same lines
+        while this look is put together. What nobody asks for in the end is thrown away."""
+        for key in [key for key in ready if order.index((key[0], 0)) < order.index((look, 0))]:
+            del ready[key]                                              # they are large, and that look is over
+        known = ask(look, pair, which)
+        for line in known.keys() - which.items():
+            for wait in known[line]:
+                wait.cancel()
+        if (look, pair) == (0, 0):
+            for later in dict.fromkeys(LOOKS[k].cut for k, _ in order):
+                if later != LOOKS[0]:
+                    cut(LOOKS.index(later))
+        if (at := order.index((look, pair)) + 1) < len(order):
+            # The second pair sees all lines once, and only then it is known which of them are unclear.
+            likely = {} if (look, pair) == (0, 1) else {i: kind for i, kind in which.items() if kind != "header"}
+            if order[at][1] == 0 and at // pairs < HEADING:
+                likely.update((i, "header") for i, line in enumerate(lines) if line.kind == "header")
+            ask(*order[at], likely)
+        found = {i: tuple(wait.result() for wait in known[i, kind]) for i, kind in which.items()}
+        read = {i: two for i, two in found.items() if two[0]}
         if (look, pair) == (0, 0):
             first.update(read)
         return read
 
     first: dict = {}
-    sheet, sources = in_stages([line.kind for line in lines], see, max(1, len(models) // 2), development, orders)
+    try:
+        sheet, sources = in_stages([line.kind for line in lines], see, pairs, development, orders)
+    finally:
+        waits = [*cuts.values(), *ready.values(), *(wait for known in asked.values() for two in known.values() for wait in two)]
+        for wait in waits:
+            wait.cancel()
+        _pictures.submit(int).result()                                  # what is still being cut out is done before the next picture is worked on
     table = [i for i, line in enumerate(lines) if line.kind == "carton"]
     doubt(sheet, sources, first, dict(zip(table, spots([lines[i].crop for i in table]))))
     place = lambda i: min(max(0, int((lines[i].box[1] + lines[i].box[3] / 2) / PITCH) - 1), len(page.places) - 1)      # each row was put on a line of its own

@@ -1,12 +1,14 @@
 """Straightened page -> one clean crop per written line. Every carton line sits between two ruled lines."""
 from __future__ import annotations
 
+import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import cv2
 import numpy as np
 
-from .prepare import PITCH, Page, red_print
+from .prepare import PITCH, Page, red_prints
 
 FAINT, SURE = 0.28, 0.48      # share of the pen's usual darkness: a stroke may fade to FAINT but reaches SURE somewhere
 PEN = 130                    # darkness of the pen after clean_ink
@@ -67,10 +69,15 @@ def _darkness(page: Page) -> tuple[np.ndarray, np.ndarray]:
     ink = cv2.subtract(paper, red_channel)
     solid = 245 - np.minimum(red_channel, 245)
     ink = np.where(solid > 140, np.maximum(ink, solid), ink).astype(np.uint8)       # scribbled-over blobs stay solid
-    pale = red_print(page.image)            # also catches paper with a pink tint, so only its long lines are used
+    pale, red = red_prints(page.image, 11, 18)      # also catches paper with a pink tint, so only its long lines are used
     pale = cv2.morphologyEx(pale, cv2.MORPH_OPEN, np.ones((PITCH // 2, 1), np.uint8)) | cv2.morphologyEx(
         pale, cv2.MORPH_OPEN, np.ones((1, PITCH), np.uint8))
-    return ink, cv2.dilate(red_print(page.image, 18) | pale, np.ones((3, 3), np.uint8)) > 0
+    return ink, cv2.dilate(red | pale, np.ones((3, 3), np.uint8)) > 0
+
+
+def _more(ink: np.ndarray, than: float) -> np.ndarray:
+    """1 where whole numbers up to 255 are greater, otherwise 0."""
+    return cv2.threshold(ink, math.floor(than), 1, cv2.THRESH_BINARY)[1]
 
 
 def clean_ink(page: Page, look: Look = LOOKS[0], shared: dict | None = None) -> np.ndarray:
@@ -88,11 +95,13 @@ def clean_ink(page: Page, look: Look = LOOKS[0], shared: dict | None = None) -> 
 
 def _without_uprights(ink: np.ndarray) -> np.ndarray:
     """Takes out long upright lines: the margin line and the edge of the page."""
-    joined = cv2.morphologyEx((ink > 0.2 * PEN).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((9, 1), np.uint8))
+    joined = cv2.morphologyEx(_more(ink, 0.2 * PEN), cv2.MORPH_CLOSE, np.ones((9, 1), np.uint8))
     joined = cv2.dilate(joined, np.ones((1, 5), np.uint8))      # the line may lean a little
     long = cv2.morphologyEx(joined, cv2.MORPH_OPEN, np.ones((int(1.5 * PITCH), 1), np.uint8))
     long = cv2.dilate(long, np.ones((1, 5), np.uint8))
-    return np.where((long > 0) & (ink < 0.95 * PEN), 0, ink).astype(np.uint8)
+    out = ink.copy()
+    out[(long > 0) & (ink < math.ceil(0.95 * PEN))] = 0
+    return out
 
 
 def _without_rules(ink: np.ndarray, rules: list[int]) -> np.ndarray:
@@ -112,7 +121,7 @@ def _without_rules(ink: np.ndarray, rules: list[int]) -> np.ndarray:
         values = band[rows, cols]
         # The usual darkness of the empty line, row by row, so a pen stroke along it still sticks out.
         wide = np.lib.stride_tricks.sliding_window_view(np.pad(values, ((0, 0), (120, 120)), mode="edge"), 241, axis=1)[:, :w:16]
-        level = np.percentile(wide, 35, axis=2).repeat(16, axis=1)[:, :w]
+        level = np.partition(wide, 84, axis=2)[:, :, 84].astype(float).repeat(16, axis=1)[:, :w]         # percentile 35 of 241
         pen = np.maximum(level * 1.35, level + 0.16 * PEN)
         over = np.minimum(band[at - 6, cols], band[at - 5, cols]) > 0.4 * PEN
         under = np.minimum(band[at + 6, cols], band[at + 5, cols]) > 0.4 * PEN
@@ -124,24 +133,31 @@ def _without_rules(ink: np.ndarray, rules: list[int]) -> np.ndarray:
         out[rows + y0 - 16, cols] = left
         zone[rows + y0 - 16, cols] = 1
     # What is left inside a line and touches no writing outside it is dirt of the line itself.
-    n, labels, stats, _ = cv2.connectedComponentsWithStats((out > FAINT * PEN).astype(np.uint8))
-    outside = np.bincount(labels[zone == 0], minlength=n)
-    dirt = outside < 5
-    dirt[0] = False
-    out[dirt[labels]] = 0
+    on = _more(out, FAINT * PEN)
+    n, labels = cv2.connectedComponents(on)
+    at = np.flatnonzero(on.view(bool))
+    own = labels.ravel()[at]
+    outside = np.bincount(own[zone.ravel()[at] == 0], minlength=n)
+    out.ravel()[at[outside[own] < 5]] = 0
     return out
 
 
 def _strokes(ink: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Connected pen strokes: label image, stats (x, y, w, h, area), middle y, and which ones are real ink."""
-    on = (ink > FAINT * PEN).astype(np.uint8)
-    n, labels, stats, _ = cv2.connectedComponentsWithStats(on, connectivity=8)
+    on = _more(ink, FAINT * PEN)
+    n, labels, stats, centroid = cv2.connectedComponentsWithStats(on, connectivity=8)
     # Words tied together by a leftover piece of ruled line: take the piece out and look again.
-    tied = np.array([i > 0 and stats[i, 2] > 1.2 * PITCH and not _is_bar(labels, stats, i) for i in range(n)])
-    runs = cv2.morphologyEx(on, cv2.MORPH_OPEN, np.ones((1, int(0.65 * PITCH)), np.uint8))
-    ink[(runs > 0) & tied[labels]] = 0
-    n, labels, stats, centroid = cv2.connectedComponentsWithStats((ink > FAINT * PEN).astype(np.uint8), connectivity=8)
-    good = (np.bincount(labels[ink > SURE * PEN], minlength=n) > 0) & (stats[:, 4] >= 12)
+    tied = np.zeros(n, bool)
+    for i in np.flatnonzero(stats[:, 2] > 1.2 * PITCH):
+        tied[i] = i > 0 and not _is_bar(labels, stats, i)
+    if tied.any():
+        runs = cv2.morphologyEx(on, cv2.MORPH_OPEN, np.ones((1, int(0.65 * PITCH)), np.uint8))
+        at = np.flatnonzero(runs.view(bool))
+        at = at[tied[labels.ravel()[at]]]
+        if len(at):
+            ink.ravel()[at] = 0
+            n, labels, stats, centroid = cv2.connectedComponentsWithStats(_more(ink, FAINT * PEN), connectivity=8)
+    good = (np.bincount(labels[_more(ink, SURE * PEN).view(bool)], minlength=n) > 0) & (stats[:, 4] >= 12)
     good[0] = False
     middle = np.where(stats[:, 2] > 1.2 * PITCH, centroid[:, 1], stats[:, 1] + stats[:, 3] / 2)
     return labels, stats, middle, good
@@ -154,19 +170,26 @@ def _redness(page: Page) -> np.ndarray:
     return (red - paper).astype(np.float32)
 
 
-def _margin_scraps(page: Page, labels: np.ndarray, stats: np.ndarray, good: np.ndarray, shared: dict | None = None) -> list[int]:
-    """What is left of the red margin line looks like a 1 before the carton number. A real 1 has the colour of the pen,
-    so only narrow upright strokes on the line that are clearly redder than the pen of this page are named."""
-    red = _once(shared, "redness", lambda: _redness(page))
-    top, (h, w) = page.red_y + PITCH // 4, red.shape
-    ys, xs = np.nonzero(cv2.blur(red, (3, 9))[top:, :int(0.45 * w)] > 8)
+def _margin_line(red: np.ndarray, top: int) -> tuple[int, float] | None:
+    """Where the red margin line starts and how it leans, or None when there is hardly any red."""
+    ys, xs = np.nonzero(cv2.blur(red, (3, 9))[top:, :int(0.45 * red.shape[1])] > 8)
     if len(ys) < PITCH:
-        return []
+        return None
     best = (0, 0, 0.0)
     for slope in np.arange(-0.1, 0.101, 0.005):
         count = np.bincount(np.maximum(xs - slope * (ys + top) + 200, 0).astype(int))
         best = max(best, (int(count.max()), int(count.argmax()) - 200, float(slope)))
-    _, x0, slope = best
+    return best[1:]
+
+
+def _margin_scraps(page: Page, labels: np.ndarray, stats: np.ndarray, good: np.ndarray, shared: dict | None = None) -> list[int]:
+    """What is left of the red margin line looks like a 1 before the carton number. A real 1 has the colour of the pen,
+    so only narrow upright strokes on the line that are clearly redder than the pen of this page are named."""
+    red = _once(shared, "redness", lambda: _redness(page))
+    line = _once(shared, "margin line", lambda: _margin_line(red, page.red_y + PITCH // 4))
+    if line is None:
+        return []
+    x0, slope = line
 
     def colour(i: int) -> float:
         x, y, a, b = stats[i, :4]
@@ -268,22 +291,41 @@ def _is_straight(labels: np.ndarray, stats: np.ndarray, i: int) -> bool:
     return min(cv2.minAreaRect(points)[1]) < 0.17 * PITCH
 
 
-def _grown(ink: np.ndarray, mask: np.ndarray, x0: int, y0: int, least: float) -> np.ndarray:
-    """The strokes of the mask with their faint ends, at most 6 points further, but never along what is left of a ruled line."""
-    h, w = mask.shape
-    mask = mask.astype(np.uint8)
-    there = (ink[y0:y0 + h, x0:x0 + w] > least * PEN).astype(np.uint8)
+Window = "tuple[int, int, int, int]"          # left, top, right, bottom
+
+
+def _grown(ink: np.ndarray, mask: np.ndarray, x0: int, y0: int, least: float, room: Window) -> tuple[np.ndarray, int, int]:
+    """The strokes of the mask with their faint ends, at most 6 points further, but never along what is left of a ruled line, nor out of the `room`. Also
+    where the new mask begins."""
+    ys, xs = np.flatnonzero(mask.any(1)), np.flatnonzero(mask.any(0))
+    if len(ys) == 0:
+        return mask, x0, y0
+    around = lambda by: (max(room[0], x0 + int(xs[0]) - by), max(room[1], y0 + int(ys[0]) - by), min(room[2], x0 + int(xs[-1]) + 1 + by), min(room[3], y0 + int(ys[-1]) + 1 + by))
+    a, t, b, e = around(6)
+    out = np.zeros((e - t, b - a), np.uint8)
+    out[y0 + ys[0] - t:y0 + ys[-1] + 1 - t, x0 + xs[0] - a:x0 + xs[-1] + 1 - a] = mask[ys[0]:ys[-1] + 1, xs[0]:xs[-1] + 1]
+    A, T, B, E = around(6 + 26)                                          # what a ruled line is shows only in a piece as wide as this
+    there = _more(ink[T:E, A:B], least * PEN)
     flat = cv2.morphologyEx(there, cv2.MORPH_OPEN, np.ones((1, 26), np.uint8)) & ~cv2.morphologyEx(there, cv2.MORPH_OPEN, np.ones((9, 1), np.uint8))
     there &= ~flat & 1
+    there = there[t - T:e - T, a - A:b - A]
     for _ in range(6):
-        mask = mask | cv2.dilate(mask, np.ones((3, 3), np.uint8)) & there
-    return mask
+        out = out | cv2.dilate(out, np.ones((3, 3), np.uint8)) & there
+    return out, a, t
 
 
-def _crop(ink: np.ndarray, mask: np.ndarray, x0: int, y0: int, angle: float = 0.0, grow: float = 0.0) -> tuple[tuple[int, int, int, int], np.ndarray] | None:
-    """Tight box and gray crop of the masked strokes. mask covers the page from (x0, y0)."""
+def _around(stats: np.ndarray, which: Sequence[int] | np.ndarray) -> Window:
+    """The smallest window with these strokes in it."""
+    x, y, w, h = stats[which, :4].T
+    return int(x.min()), int(y.min()), int((x + w).max()), int((y + h).max())
+
+
+def _crop(ink: np.ndarray, mask: np.ndarray, x0: int, y0: int, angle: float = 0.0, grow: float = 0.0,
+          room: Window | None = None) -> tuple[tuple[int, int, int, int], np.ndarray] | None:
+    """Tight box and gray crop of the masked strokes. mask covers the page from (x0, y0). `room`: the part of the page that the strokes may grow in, the
+    mask when it is not given."""
     if grow:
-        mask = _grown(ink, mask, x0, y0, grow)
+        mask, x0, y0 = _grown(ink, mask, x0, y0, grow, room or (x0, y0, x0 + mask.shape[1], y0 + mask.shape[0]))
     ys, xs = np.flatnonzero(mask.any(1)), np.flatnonzero(mask.any(0))
     if len(ys) == 0:
         return None
@@ -326,7 +368,9 @@ def find_all(page: Page, look: Look = LOOKS[0], shared: dict | None = None) -> l
     lower = _bands(page)
     upper = np.concatenate([[page.red_y + 0.05 * PITCH], lower[:-1]])
     ids = np.flatnonzero(good)
-    bar = np.array([bool(good[i]) and _is_bar(labels, stats, i) for i in range(len(stats))])
+    bar = np.zeros(len(stats), bool)
+    for i in np.flatnonzero(good & (stats[:, 2] >= 1.15 * PITCH)):
+        bar[i] = _is_bar(labels, stats, i)
     good &= centre > page.red_y - 3.7 * PITCH           # the table above the page
     row = np.searchsorted(lower, centre)
     row[centre < upper[0]] = -1
@@ -338,7 +382,10 @@ def find_all(page: Page, look: Look = LOOKS[0], shared: dict | None = None) -> l
     if not big:
         return _header(ink, labels, stats, good, page.image.shape[0], look.grow)
     left, right = np.percentile(stats[big, 0], 2), np.percentile(stats[big, 0] + stats[big, 2], 98)
-    texts = [[i for i in ids if row[i] == k and not bar[i]] for k in range(len(lower))]
+    texts: list[list[int]] = [[] for _ in lower]
+    for i, k in zip(ids.tolist(), row[ids].tolist()):
+        if 0 <= k < len(texts) and not bar[i]:
+            texts[k].append(i)
     full = [_full_width(t, stats, left, right) for t in texts]
     cartons = _longest_run(full, [_nearly_empty(t, stats) for t in texts])
     if not cartons:
@@ -361,15 +408,16 @@ def find_all(page: Page, look: Look = LOOKS[0], shared: dict | None = None) -> l
     for k in cartons + later:
         y0, y1 = max(0, int(upper[k] - 0.6 * PITCH)), min(ink.shape[0], int(lower[k] + 0.5 * PITCH))
         part = labels[y0:y1]
-        mask = ((row == k) & ~bar)[part]
+        own = (row == k) & ~bar
+        gone = {*_loose_ends(np.flatnonzero(own), stats), *ticks.get(k, ())}
+        own[[*gone]] = False
+        mask = own[part]
         for i in tall:                      # strokes of two lines that touch: cut them at the ruled line
-            if stats[i, 1] < y1 and stats[i, 1] + stats[i, 3] > y0:
+            if i not in gone and stats[i, 1] < y1 and stats[i, 1] + stats[i, 3] > y0:
                 same = part == i
                 mask[same] = False
                 a, b = max(0, int(upper[k]) - y0), int(lower[k]) - y0
                 mask[a:b] |= same[a:b]
-        for i in [*_loose_ends(np.flatnonzero((row == k) & ~bar), stats), *ticks.get(k, ())]:
-            mask[part == i] = False
         got = _crop(ink, mask, 0, y0, grow=look.grow)
         if got:
             (out if k <= last else below).append(Line("carton", *got))
@@ -393,25 +441,29 @@ def _settle_borderline(row: np.ndarray, ids: np.ndarray, stats: np.ndarray, cent
     """Writing often sinks onto the ruled line near the page edge. A stroke close to the border of two bands joins
     the line whose nearest digits are level with it."""
     sure, unsure = [], []
-    for i in ids:
-        near = np.abs(lower - centre[i]).min() < 0.25 * PITCH and stats[i, 3] < 0.9 * PITCH
-        (unsure if near else sure).append(i)
-    sure = [i for i in sure if 0.25 * PITCH < stats[i, 3] < 1.1 * PITCH]
-    x = stats[:, 0] + stats[:, 2] / 2
+    tall, level, rows = stats[:, 3].tolist(), centre.tolist(), row.tolist()
+    nearest = np.abs(lower - centre[ids][:, None])
+    for i, gap in zip(ids.tolist(), nearest.min(1).tolist()):
+        (unsure if gap < 0.25 * PITCH and tall[i] < 0.9 * PITCH else sure).append(i)
+    closest_row = dict(zip(ids.tolist(), nearest.argmin(1).tolist()))
+    x = (stats[:, 0] + stats[:, 2] / 2).tolist()
+    in_row: dict[int, list[int]] = {}
+    for i in sure:
+        if 0.25 * PITCH < tall[i] < 1.1 * PITCH:
+            in_row.setdefault(rows[i], []).append(i)
     for i in sorted(unsure, key=lambda i: x[i]):
-        k = int(np.abs(lower - centre[i]).argmin())
+        k = closest_row[i]
         gap = {}
         for r in (k, k + 1):
-            others = [j for j in sure if row[j] == r and abs(x[j] - x[i]) < 2 * PITCH]
-            closest = sorted(others, key=lambda j: abs(x[j] - x[i]))[:2]
+            closest = sorted([j for j in in_row.get(r, ()) if abs(x[j] - x[i]) < 2 * PITCH], key=lambda j: abs(x[j] - x[i]))[:2]
             if closest:
-                gap[r] = abs(centre[i] - np.mean([centre[j] for j in closest]))
+                gap[r] = abs(level[i] - sum(level[j] for j in closest) / len(closest))
         if gap:
             r = min(gap, key=gap.get)
             if gap[r] < 0.6 * PITCH:
                 row[i] = r
-                if stats[i, 3] > 0.25 * PITCH:
-                    sure.append(i)
+                if tall[i] > 0.25 * PITCH:
+                    in_row.setdefault(r, []).append(i)
 
 
 def _ticks(texts: dict[int, list[int]], stats: np.ndarray, margin: int) -> dict[int, list[int]]:
@@ -491,20 +543,22 @@ def _full_width(ids: list[int], stats: np.ndarray, left: float, right: float) ->
 
 def _header(ink: np.ndarray, labels: np.ndarray, stats: np.ndarray, use: np.ndarray, bottom: int, grow: float = 0.0) -> list[Line]:
     """Header lines ignore the ruled lines, so they are found as rows of ink, with their own common slant."""
-    ids = [i for i in np.flatnonzero(use) if 0.2 * PITCH < stats[i, 3] < 1.6 * PITCH]
-    if not ids:
+    ids = np.flatnonzero(use & (stats[:, 3] > 0.2 * PITCH) & (stats[:, 3] < 1.6 * PITCH))
+    if not len(ids):
         return []
     cx, cy = stats[:, 0] + stats[:, 2] / 2, stats[:, 1] + stats[:, 3] / 2
     weight = np.minimum(stats[:, 2], PITCH)
     best, slant, rows = -1.0, 0.0, np.zeros(1)
+    own_y, own_x, own_weight = cy[ids], cx[ids], weight[ids]
     for t in np.arange(-0.08, 0.081, 0.01):
-        p = np.bincount(np.clip(cy[ids] - t * cx[ids] + 200, 0, bottom + 399).astype(int), weight[ids], bottom + 400)
+        p = np.bincount(np.clip(own_y - t * own_x + 200, 0, bottom + 399).astype(int), own_weight, bottom + 400)
         p = cv2.GaussianBlur(p.reshape(-1, 1), (1, 0 | 41), 9).ravel()
         if (p ** 2).sum() > best:
             best, slant, rows = float((p ** 2).sum()), float(t), p
     peaks: list[int] = []
+    least = 0.15 * rows.max()
     for y in np.argsort(-rows):
-        if rows[y] < 0.15 * rows.max():
+        if rows[y] < least:
             break
         if all(abs(y - q) > 0.5 * PITCH for q in peaks):
             peaks.append(int(y))
@@ -521,7 +575,10 @@ def _header(ink: np.ndarray, labels: np.ndarray, stats: np.ndarray, use: np.ndar
                 of &= (stats[:, 0] >= second[k]) == right
             elif right:
                 continue
-            got = _crop(ink, of[labels], 0, 0, grow=grow)
+            if not of.any():
+                continue
+            a, t, b, e = _around(stats, of)
+            got = _crop(ink, of[labels[t:e, a:b]], a, t, grow=grow, room=(0, 0, ink.shape[1], ink.shape[0]))
             if got:
                 out.append(Line("header", *got))
     return out
@@ -597,7 +654,8 @@ def _totals(ink: np.ndarray, labels: np.ndarray, stats: np.ndarray, ids: np.ndar
         x, y, w, h = stats[i, :4]
         found = _touched_bar(labels[y:y + h, x:x + w] == i)
         if not found and w > 0.8 * PITCH and _is_straight(labels, stats, i):        # a short bar: no digit is so long and thin
-            ys, xs = np.nonzero(labels == i)
+            ys, xs = np.nonzero(labels[y:y + h, x:x + w] == i)
+            ys, xs = ys + y, xs + x
             angles.append(float(np.degrees(np.arctan(np.polyfit(xs, ys, 1)[0]))))
             below.remove(i)
         if found:
@@ -607,17 +665,27 @@ def _totals(ink: np.ndarray, labels: np.ndarray, stats: np.ndarray, ids: np.ndar
             below = [j for j in below if j != i] + [j for j in rest if stats[j, 3] > 0.15 * PITCH and stats[j, 1] + stats[j, 3] / 2 > end]
     if not below:
         return []
-    mask = np.isin(labels, below)
+    # Only the part of the page with these strokes, and with room to join them. It starts at an even place, where the count of the parts goes on as on the whole page.
+    page_h, page_w = labels.shape
+    a, t, b, e = _around(stats, below)
+    a, t = max(0, a - 2 * PITCH) // 2 * 2, max(0, t - 2 * PITCH) // 2 * 2
+    here_ = labels[t:min(page_h, e + 2 * PITCH), a:min(page_w, b + 2 * PITCH)]
+    chosen = np.zeros(len(stats), bool)
+    chosen[below] = True
+    mask = chosen[here_]
     n, group, box, _ = cv2.connectedComponentsWithStats(cv2.dilate(mask.astype(np.uint8), np.ones((PITCH // 7, int(1.1 * PITCH)), np.uint8)))
+    box = box + np.array([a, t, 0, 0, 0])
     for i in ids:
         if bar[i] and row[i] >= last:
-            ys, xs = np.nonzero(labels == i)
+            x, y, w, h = stats[i, :4]
+            ys, xs = np.nonzero(labels[y:y + h, x:x + w] == i)
+            ys, xs = ys + y, xs + x
             angles.append(np.degrees(np.arctan(np.polyfit(xs, ys, 1)[0])))
     members: dict[int, list[int]] = {}
     for i in below:                                                     # once for each stroke: a page full of notes has hundreds of both
         x, y, w, h = stats[i, :4]
         own = labels[y:y + h, x:x + w] == i
-        members.setdefault(int(group[y:y + h, x:x + w][own][0]), []).append(i)
+        members.setdefault(int(group[y - t:y - t + h, x - a:x - a + w][own][0]), []).append(i)
     out = []
     for k in sorted(range(1, n), key=lambda k: box[k, 1]):
         parts = members.get(k, [])
@@ -633,8 +701,8 @@ def _totals(ink: np.ndarray, labels: np.ndarray, stats: np.ndarray, ids: np.ndar
         if look.level and abs(angle) < 7:
             angle = _slope_of_ink(here) or angle
         if kind == "total" and (tick := _tick_beside(parts, labels, stats)):
-            here &= labels != tick
-        got = _crop(ink, here, 0, 0, angle, look.grow)
+            here &= here_ != tick
+        got = _crop(ink, here, a, t, angle, look.grow, (0, 0, page_w, page_h))
         if got:
             out.append(Line(kind, *got))
     return out

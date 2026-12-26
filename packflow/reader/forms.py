@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
 from itertools import permutations
 
@@ -23,7 +23,8 @@ LEANS = 0.035           # two degrees: upright lines that lean more show a photo
 
 
 def _dark(page: Page) -> np.ndarray:
-    gray = cv2.GaussianBlur(page.image.min(2), (3, 3), 0)
+    b, g, r = cv2.split(page.image)
+    gray = cv2.GaussianBlur(cv2.min(cv2.min(b, g), r), (3, 3), 0)
     dark = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 41, 10)
     dark[page.seen == 0] = 0
     return dark
@@ -34,7 +35,13 @@ def _upright(page: Page) -> np.ndarray:
 
 
 def uprights(page: Page) -> list[np.ndarray]:
-    """The upright lines of a printed table, each as its x at every y of the page, from left to right."""
+    """The upright lines of a printed table, each as its x at every y of the page, from left to right. Every page is asked more than once, so it keeps them."""
+    if "uprights" not in vars(page):
+        vars(page)["uprights"] = _uprights(page)
+    return vars(page)["uprights"]
+
+
+def _uprights(page: Page) -> list[np.ndarray]:
     long = _upright(page)
     h, w = long.shape
     n, parts, stats, _ = cv2.connectedComponentsWithStats(cv2.dilate(long, np.ones((9, 3), np.uint8)))
@@ -438,9 +445,28 @@ def upside_down(page: Page) -> Page:
                    margin_x=0, turned=(page.turned + 180) % 360, at_edge=page.at_edge[::-1])
 
 
+PRODUCT = re.compile(r"\W*(\d{1,3}) ?[X×*] ?(\d{1,3})\W*")
+
+
+def product_column(texts: dict[tuple[int, int], list[str]]) -> int:
+    """The column of a form in which cartons and pieces stand together, "4 x 16", as in the agreed format. -1: there is none."""
+    found = Counter(c for (_, c), seen in texts.items() if any(PRODUCT.fullmatch(t.upper()) for t in seen))
+    return found.most_common(1)[0][0] if found and found.most_common(1)[0][1] >= ROWS else -1
+
+
+def in_two(texts: dict[tuple[int, int], list[str]], both: int, pieces: int) -> dict[tuple[int, int], list[str]]:
+    """The same as if the cartons stood in the column `both` and the pieces in a column of their own, `pieces`. What nobody can take apart says nothing."""
+    out = {at: seen for at, seen in texts.items() if at[1] != both}
+    for (r, c), seen in texts.items():
+        if c == both and (parts := [m.groups() for t in seen if (m := PRODUCT.fullmatch(t.upper()))]):
+            out[r, both], out[r, pieces] = ([part[k] for part in parts] for k in (0, 1))
+    return out
+
+
 def read_form(page: Page, models: list, development: bool = False, orders: dict[str, list[str]] | None = None):
     """The sheet on a printed form and the place of each row, or None when the page is no form or its columns cannot be proved. The boxes of a row are
     read one by one and put together as a line in the agreed order; from there on every rule is the same as for any other sheet."""
+    from . import look_at_all
     from .lines import LOOKS, clean_ink, shown
     from .parse import HEAD, LINE, NAMES
     from .stages import in_stages
@@ -459,13 +485,23 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
             memory[key] = model.look(crop, kind)
         return memory[key]
 
-    seen_by = lambda some, which: {at: [read(m, crop)[1].text for crop in crops[at] for m in some] for at in which}
-    table = understand(seen_by(models[:2], crops), len(edges) - 1)
-    if table is None and len(models) > 2:
-        table = understand(seen_by(models, crops), len(edges) - 1)
-    if table is None:
+    def seen_by(some: list, which: Collection[tuple[int, int]]) -> dict[tuple[int, int], list[str]]:
+        jobs = {(id(m), "carton", crop.shape, crop.tobytes()): (m, crop, "carton") for at in which for crop in crops[at] for m in some}
+        jobs = {key: job for key, job in jobs.items() if key not in memory}
+        memory.update(zip(jobs, look_at_all(jobs.values())))             # several boxes at the same time
+        return {at: [read(m, crop)[1].text for crop in crops[at] for m in some] for at in which}
+
+    own_pieces, both = len(edges) - 1, -1                               # the number of a column that is not on the paper, for forms with "4 x 16" in one box
+    for some in (models[:2], models)[:1 + (len(models) > 2)]:
+        texts = seen_by(some, crops)
+        both = product_column(texts)
+        if table := understand(texts if both < 0 else in_two(texts, both, own_pieces), len(edges) - (both < 0)):
+            break
+    else:
         return None
     texts = seen_by(models, [at for at in crops if table.rows[0] <= at[0] <= table.rows[-1] or at[1] == table.total])
+    if both >= 0:
+        texts = in_two(texts, both, own_pieces)
     number = {at: _numbers(t) for at, t in texts.items()}
     beside = table.size < 0 and not table.sizes                          # "36/1,2": the size and the carton numbers in one box
     held = {r: next((c for c in table.sizes if (r, c) in texts), -1) if table.sizes else table.pieces for r in table.rows}
@@ -522,9 +558,12 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
         dash, by, is_ = _printed("-"), _printed("x"), _printed("=")
         own = _printed(f"{a}" if a == b else f"{a}-{b}")
         what = _printed(size[r] or '"') if beside else _printed(table.sizes[held[r]] or '"') if table.sizes else box(look, model, r, table.size) or _printed('"') if table.size >= 0 else None
-        rest = [box(look, model, r, c) for c in (table.count, held[r], table.total, table.net, table.gross)]
+        together = both >= 0 and (table.count, held[r]) == (both, own_pieces)
+        rest = [box(look, model, r, c) for c in ((both,) if together else (table.count, held[r])) + (table.total, table.net, table.gross)]
         if what is None or any(p is None for p in rest):
             return _joined([own, dash]) if look == 0 else None          # it stays a line of the sheet: _from_boxes() fills in what is there
+        if together:
+            return _joined([own, dash, what, dash, rest[0], is_, rest[1], is_, rest[2], dash, rest[3]])
         return _joined([own, dash, what, dash, rest[0], by, rest[1], is_, rest[2], is_, rest[3], dash, rest[4]])
 
     def see(look: int, pair: int, which: dict[int, str]) -> dict:

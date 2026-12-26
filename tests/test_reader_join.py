@@ -338,6 +338,14 @@ def test_the_cartons_counted_on_the_paper_tell_of_a_lost_line():
                                                                       "Is a line missing? If not, compare gross and net of every line"]
 
 
+def test_a_printed_label_that_one_reader_cannot_read():
+    """"SHIP - SEA" with the first word in small print: one reader saw only SEA there, in every look."""
+    small, plain = ("00P  SEA", 0.95), ("SHIP: SEA", 0.95)
+    assert join(ship_looks(*[(small, plain)] * 4)).ship == "SEA" and "ship mode" not in join(ship_looks(*[(small, plain)] * 4)).doubts
+    assert "ship mode" in join(ship_looks(*[(small, plain)] * 3)).doubts and join(ship_looks(*[(small, small)] * 5)).ship == ""
+    assert "ship mode" in join(ship_looks(*[(small, plain)] * 4, (("00P  AIR", 0.3), plain))).doubts
+
+
 def test_another_air_on_the_page_keeps_the_question():
     readings = ship_looks((SLIPS, CLEAR), (("SHIANE NT SEA", 0.9), CLEAR))
     air = parse([*(Written(kind, t, (0.95,) * len(t)) for kind, t in TEXTS[:4]), Written("header", "BY AIR", (0.4,) * 6), Written("header", *[CLEAR[0], (0.9,) * 14]),
