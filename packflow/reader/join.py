@@ -254,6 +254,8 @@ OFTEN = 0.5                     # share of the looks of each reader. Costs 3 of 
 NUMBERS = 0.25                  # the same for the carton numbers: 3 of 11 wrong sheets among 10,528 made-up ones had 14 to 22 = 11 on the paper. Costs 5 of 527 right ones,
                                 # and 3 of 522 real lines
 
+SAID = 2.0                      # nats: from here on a size is asked when even one look read another one and the page made it fit. A 44 that looked like 55 became 42
+
 
 def _written(seen: dict[tuple, list], value: tuple) -> set[tuple]:
     """What the ink said in many looks of one reader where the rules of the page want another value: (field, what stands there). When the other reader
@@ -297,6 +299,8 @@ def _rows(first: Sequence[Parsed], second: Sequence[Parsed], limit: float, limit
             others[k] = _elsewhere(one, two, both[0])
             for f in {"first", "last", "size"} & others[k]:             # nothing else on the page proves these; for the pieces see `weak`
                 _doubt(row.doubts, NAMES[f])
+            if any(name == "size" and ink.cost >= SAID for looks in (one, two) for ink, _ in looks[both[0]] for name, _ in ink.said):
+                _doubt(row.doubts, NAMES["size"])
         else:
             for f in FIELDS:
                 if min(sure[f], sure2[f]) < limit:

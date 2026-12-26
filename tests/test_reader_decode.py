@@ -336,6 +336,17 @@ def test_one_lucky_look_does_not_hide_a_slip_of_the_writer():
     assert join([slip(), slip("8"), lucky, lucky]).rows[0].doubts == []                         # two misreadings that differ
 
 
+def test_a_size_that_one_look_read_otherwise_is_asked():
+    """A 44 that looked like 55 to one look was made to fit as 42, and nobody was asked. The other looks were clear, but nothing on a page proves a size."""
+    text = ROWS[4].replace("44/46", "44/47")                                                    # no maker has a size 44/47
+    look = lambda chance: read([*ROWS[:4], text, *ROWS[5:]], other={4: {at(text, "44/47", 4): {"6": chance}}})
+    clear = read()
+    assert look(0.07).sheet.rows[4].size == look(0.3).sheet.rows[4].size == "44/46"
+    for order in ([look(0.07), clear, clear, clear], [clear, clear, clear, look(0.07)]):
+        assert [r.doubts for r in join(order).rows] == [[], [], [], [], ["size"], []]
+    assert not any(r.doubts for r in join([look(0.3), clear, clear, clear]).rows)               # that look saw both, nearly alike
+
+
 def test_another_carton_number_on_the_paper_is_asked():
     """14 to 22 = 11 cartons: the count and the lines around it prove 12 to 22, but both readers saw what is written there. One look in four is enough."""
     first, rest = ROWS[1].split("-", 1)
