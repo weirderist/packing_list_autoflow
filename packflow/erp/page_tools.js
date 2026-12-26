@@ -92,6 +92,12 @@
     }
     return done;
   }
+  // A round choice by the word beside it, like "Internal". null when it is not there or hidden.
+  function radio(text) {
+    const word = r => r.closest("label") || r.parentElement;
+    return [...root().querySelectorAll("input[type=radio]")].find(r => seen(word(r)) && tight(word(r).textContent) === tight(text)) || null;
+  }
+  const chosen = text => { const r = radio(text); return r ? r.checked : null };
   // Limits the searches above to the window with this title (or to the whole page again).
   function scope(title, needs) {
     document.querySelectorAll("[data-pf-scope]").forEach(e => e.removeAttribute("data-pf-scope"));
@@ -108,5 +114,5 @@
     const labels = [...w.querySelectorAll("[id^=Alertlabel]")].filter(seen).map(e => e.innerText.trim()).filter(Boolean);
     return labels.join(" ") || w.innerText.trim();
   }
-  window.__pf = {control, choices, button, read, ids, cell, count, press, fill, scope, popup};
+  window.__pf = {control, choices, button, read, ids, cell, count, press, fill, radio, chosen, scope, popup};
 })()

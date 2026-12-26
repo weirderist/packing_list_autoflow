@@ -20,8 +20,8 @@ OLD = {"no": "DEMO-IPL-00000", "job": "DEMO-JOB-00000", "ref": "100000100-DEMO-O
 
 
 def demo_orders() -> dict[str, dict]:
-    def order(n, ref, style, colours, sizes):
-        return {"job": f"DEMO-JOB-{n:05}", "order": f"DEMO-ION-{n:05}", "ref": ref, "style": style, "supplier": "DEMO GARMENTS",
+    def order(n, ref, style, colours, sizes, kind="S"):
+        return {"job": f"DEMO-JOB-{n:05}", "order": f"DEMO-ION-{n:05}", "ref": ref, "style": style, "supplier": "DEMO GARMENTS", "kind": kind,
                 "lines": [{"colour": c, "size": s, "qty": q} for c in colours for s, q in sizes]}
     items = [
         order(1, "123456700-DEMO-T10S54-ABC-ROSE-551", "T10S54-ABC-ROSE-551", ["BLUE"], [("36", 75), ("38", 145), ("40", 190)]),
@@ -31,13 +31,14 @@ def demo_orders() -> dict[str, dict]:
         order(6, "123457100-DEMO-T50S15-ABC-LOTUS-51", "T50S15-ABC-LOTUS-51", ["BLUE"], [("40", 190), ("38", 145), ("36", 75)]),
         order(5, "123457000-DEMO-T40S15-ABC-NERO2-51", "T40S15-ABC-NERO2-51(155)(XY)", ["BLUE"], [("36", 75)]),
         order(7, "123457200-DEMO-T60S15-ABC-FERN-51", "T60S15-ABC-FERN-51", ["BLUE"], [("36", 0)]),      # nothing left to pack: LIST shows an empty table
+        order(8, "123457300-DEMO-T70S15-ABC-REED-51", "T70S15-ABC-REED-51", ["BLUE"], [("40", 190), ("38", 145), ("36", 75)], kind="P"),      # made in-house: only under "Internal"
     ]
     return {o["job"]: o for o in items}
 
 
 class PracticeErp(ThreadingHTTPServer):
     """`mode` changes how it misbehaves: "", "silent_save" (no message), "refuse_save", "lost_save" (says saved, keeps nothing),
-    "late_list" (the list stays empty for a second), "late_company" (LIST finds nothing until the company has been loaded), "embed" (an entry opens in a frame
+    "one_kind" (a supplier's login does not see the choice "Internal"), "late_list" (the list stays empty for a second), "late_company" (LIST finds nothing until the company has been loaded), "embed" (an entry opens in a frame
     that covers the list, as in the real one). Several can be combined: "embed lost_save".
     "bad_line": the list page fails five times before it opens. `in_use`: somebody is signed in with
     this login, and so does a session that was never signed out. "spoil": the page sends other numbers than it shows; "wrong_size": another size than it shows.
@@ -108,7 +109,7 @@ class Handler(BaseHTTPRequestHandler):
                   .replace("{{DELAY}}", str(self.server.delay_ms))
                   .replace("{{SPOIL}}", "1" if "spoil" in self.server.mode else "0").replace("{{WRONGSIZE}}", "1" if "wrong_size" in self.server.mode else "0")
                   .replace("{{EMBED}}", "true" if "embed" in self.server.mode else "false")
-                  .replace("{{COMPANY}}", "2500" if "late_company" in self.server.mode else "0")
+                  .replace("{{INTERNAL}}", "hidden" if "one_kind" in self.server.mode else "").replace("{{COMPANY}}", "2500" if "late_company" in self.server.mode else "0")
                   .replace("{{LATE}}", "1000" if "late_list" in self.server.mode else "0"))
 
     def do_GET(self):

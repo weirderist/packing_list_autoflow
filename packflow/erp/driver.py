@@ -43,6 +43,7 @@ FRESH = 5                                              # seconds for which the l
 SILENT = 1.5                                           # seconds after which a request without an answer counts as lost, when a step has waited in vain
 BROKE = "The connection to the ERP broke off. Check the internet connection"
 SIZES = "The size of a line could not be read clearly, and the order in the ERP does not prove it"
+KINDS, ROUNDS = ("External", "Internal"), 3        # the two kinds of orders in the window "Add PackingList", and how often both are tried before an order counts as packed
 LISTS = 4                       # so often LIST is pressed before an empty table is believed; each time a second longer
 CAME_NOT = re.compile(r"nothing left to pack|does not offer")               # reasons that an answer which got lost gives too
 CLOSED = "The ERP window was closed. No sheet is lost. Press Resume to go on"
@@ -662,26 +663,41 @@ class Session:
 
     def _listed(self, sheet: Sheet) -> dict:
         """The order after LIST. The ERP sends the company along from a drop-down that is still loading when the window is new: pressed too early, the table stays empty, on two of
-        three sheets of the first morning with 0.9.7. So we wait until nothing loads any more, and an empty table counts only after LIST was pressed again a few times."""
+        three sheets of the first morning with 0.9.7. So we wait until nothing loads any more, and an empty table counts only after LIST was pressed again a few times.
+        And it shows an order only under its own kind: "External" is chosen at first, and an order made in-house is there only under "Internal" (26 Dec, in an office with the master login)."""
         self._calm(3.0)
-        end, presses = time.monotonic() + self.patience, 0
+        end = time.monotonic() + self.patience
+        kinds = [kind for kind in KINDS if self._js("chosen", kind) is not None] or [""]
+        for seconds in range(1, (LISTS if len(kinds) < 2 else ROUNDS) + 1):
+            for kind in kinds:
+                if kind and not self._js("chosen", kind):
+                    self._wait(lambda: self._click(self._find("radio", kind)) and self._js("chosen", kind), f'the choice "{kind}"')
+                    self._calm(3.0)
+                early = len(kinds) > 1 and seconds == 1 and not self._value("Company")          # then an empty table says nothing about this kind
+                for wait in (seconds, seconds + 1)[:1 + early]:
+                    if table := self._list(sheet, wait, end):
+                        return table
+                    log.info("LIST showed nothing%s", f" under {kind}" if kind else "")
+        self._photograph()
+        raise SkipSheet(f"The ERP has nothing left to pack for order {sheet.order}{', neither under External nor under Internal' if len(kinds) > 1 else ''}. Perhaps it is entered completely already, "
+                        "or it belongs to another supplier")
+
+    def _list(self, sheet: Sheet, seconds: float, end: float) -> dict | None:
+        """Presses LIST. None: the table is there and stays empty for so many seconds."""
+        self._press("LIST")
+        pressed = time.monotonic()
         while True:
-            self._press("LIST")
-            presses, pressed = presses + 1, time.monotonic()
-            while True:
-                self.page.wait_for_timeout(60)
-                table = self._js("read", FOUND)
-                if table and table["rows"]:
-                    return table
-                self._stop_if_closing()
-                now = time.monotonic()
-                if table and (now > end or not self._asked and now - pressed > presses and presses == LISTS):          # its table is there and empty, as for a finished order
-                    raise SkipSheet(f"The ERP has nothing left to pack for order {sheet.order}. Perhaps it is entered completely already, or it belongs to another supplier")
-                if now > end:
-                    raise SkipSheet("The ERP did not show the order after LIST")
-                if table and not self._asked and now - pressed > presses:
-                    log.info("LIST showed nothing, pressed again")
-                    break
+            self.page.wait_for_timeout(60)
+            table = self._js("read", FOUND)
+            if table and table["rows"]:
+                return table
+            self._stop_if_closing()
+            now = time.monotonic()
+            if table and (now > end or not self._asked and now - pressed > seconds):
+                return None
+            if now > end:
+                self._photograph()
+                raise SkipSheet("The ERP did not show the order after LIST")
 
     def _calm(self, most: float) -> None:
         """Until the ERP owes no answer any more, at most so many seconds."""

@@ -105,9 +105,36 @@ def test_an_order_is_found_although_the_company_loads_late(erp, settings):
     assert run(settings, sheet()).state == "entered" and erp.save_requests == 1 and time.monotonic() - began < 40
 
 
+INSIDE = dict(order="123457300", style="T70S15-ABC-REED-51")
+
+
+@pytest.mark.parametrize("mode", ["", "embed", "late_company"])
+def test_an_order_made_in_house_is_found_under_internal(erp, settings, mode):
+    """26 Dec, an office: "nothing left to pack" four times, and a person saw the line at once. The ERP shows such an order only when "Internal" is chosen."""
+    erp.mode = mode
+    got = run(settings, replace(sheet(), **INSIDE), sheet())                       # and the next one is an "External" one again
+    assert [g.state for g in got] == ["entered", "entered"], got
+    assert erp.save_requests == 2 and [s["job"] for s in erp.saved] == ["DEMO-JOB-00008", "DEMO-JOB-00001"]
+
+
+def test_an_order_of_both_kinds_is_taken_as_the_erp_begins(erp, settings):
+    """The company loads late, so the first look under "External" finds nothing. That must not lead to the other kind."""
+    erp.mode = "late_company"
+    twin = {**erp.orders["DEMO-JOB-00001"], "kind": "P", "job": "DEMO-JOB-00099"}
+    erp.orders = {**erp.orders, "DEMO-JOB-00099": twin}
+    got = run(settings, sheet())
+    assert got.state == "skipped" or [s["job"] for s in erp.saved] == ["DEMO-JOB-00001"], got
+
+
+def test_a_supplier_who_does_not_see_internal(erp, settings):
+    erp.mode = "one_kind"
+    got = run(settings, replace(sheet(), **INSIDE), sheet())
+    assert got[0].state == "skipped" and "nothing left to pack" in got[0].reason and "Internal" not in got[0].reason and got[1].state == "entered"
+
+
 def test_an_order_with_nothing_left_to_pack_is_told_so(erp, settings):
     got = run(settings, replace(sheet(), order="123457200", style="T60S15-ABC-FERN-51"), sheet())
-    assert got[0].state == "skipped" and "nothing left to pack for order 123457200" in got[0].reason and got[1].state == "entered"
+    assert got[0].state == "skipped" and "nothing left to pack for order 123457200, neither under External nor under Internal" in got[0].reason and got[1].state == "entered"
 
 
 @pytest.mark.parametrize("mode", ["", "late_list"])
