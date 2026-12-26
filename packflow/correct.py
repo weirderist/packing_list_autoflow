@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from types import MappingProxyType
 
 from . import checks
-from .known import twins
+from .known import sure_number, twins
 from .sheet import BLANK, PRINTED, Problem, Row, Sheet
 from .store import to_sheet
 
@@ -26,6 +26,16 @@ def _to_ask(record: dict, sheet: Sheet) -> list[str]:
     return [d for d in sheet.doubts if d not in ABOUT_LINES and needed.get(d, True)]
 
 
+def sizes_for_erp(record: dict) -> set[int]:
+    """Lines of which only the size is open, on a sheet that has another question too. Nobody has to answer these: once the others are answered the sheet goes to the ERP, and its order
+    proves the sizes (plan.sizes_proven) or not. Only then a person is asked, and also when nothing else is open: then the ERP has said that it does not prove them."""
+    if whole(record) or not sure_number(sheet := to_sheet(record)):
+        return set()
+    sizes = {i for i, r in enumerate(sheet.rows) if r.doubts == ["size"] and checks.size_numbers(r.size)}
+    other = any(p["row"] not in sizes for p in record["problems"]) or _to_ask(record, sheet) or any(r.doubts for i, r in enumerate(sheet.rows) if i not in sizes)
+    return sizes if other else set()
+
+
 def as_form(record: dict) -> dict:
     """What the reader found, as text for the page. An unclear line has to be ticked by the person before it counts."""
     if not record["sheet"]:
@@ -34,8 +44,9 @@ def as_form(record: dict) -> dict:
     # A printed form needs no tick on each line: its unclear lines are asked, then the whole table is compared once, see whole().
     every = "" if not ({*ABOUT_LINES} - {PRINTED}) & {*sheet.doubts} else "blank" if BLANK in sheet.doubts else "unsure"
     kg = lambda grams: checks.kg(grams) if grams else ""
+    later = sizes_for_erp(record)
     rows = [{"first": str(r.first), "last": str(r.last), "size": r.size, "pieces": str(r.pieces or ""), "net": kg(r.net), "gross": kg(r.gross),
-             "doubts": r.doubts, "unclear": bool(every or r.doubts), "seen": False, "line": i} for i, r in enumerate(sheet.rows)]
+             "doubts": [] if i in later else r.doubts, "unclear": bool(every or r.doubts) and i not in later, "seen": False, "line": i} for i, r in enumerate(sheet.rows)]
     return {**({k: getattr(sheet, k) for k in TOP}), "total": "" if sheet.total is None else str(sheet.total), "rows": rows,
                                                   "unclear": _to_ask(record, sheet), "seen": False, "every": every,
                                                   "confirmed": record["confirmed"]}
@@ -77,11 +88,16 @@ def judge(record: dict, form: dict, orders: Mapping[str, list[str]] = MappingPro
     answer = {id(p): checks.answer_to(p, sheet) for p in problems}
     shown = [{"code": p.code, "text": p.text, "row": p.row, "confirm": p.code in checks.CONFIRM, "confirmed": p not in left, "answer": answer[id(p)]} for p in problems]
     rows = sheet.rows
+    if not left and not anyway:
+        for i in sizes_for_erp(record):                                 # nobody was asked about these
+            for row, typed in zip(rows, form["rows"]):
+                if typed.get("line") == i and row.size == old.rows[i].size:
+                    row.doubts = ["size"]
     sums = {"cartons": sum(r.cartons for r in rows), "pieces": sum(r.total for r in rows),
             "net": checks.kg(sum(r.net * r.cartons for r in rows)), "gross": checks.kg(sum(r.gross * r.cartons for r in rows))}
     lines = [f"{r.cartons} x {r.pieces} = {r.total}" if r.cartons > 0 and r.pieces else "" for r in rows]
     return None if left else sheet, {"ok": not left, "problems": shown, "sums": sums, "lines": lines,
-                                     "confirmed": [t for t in answer.values() if t and t in said] + [checks.NO_QUESTIONS] * (anyway and not left), "anyway": _anyway(sheet, left), "whole": whole(record),
+                                     "confirmed": [t for t in record["confirmed"] if t.startswith(checks.NEW_LIST)] + [t for t in answer.values() if t and t in said] + [checks.NO_QUESTIONS] * (anyway and not left), "anyway": _anyway(sheet, left), "whole": whole(record),
                                      "colour": sheet.colour if same and same[0].text in said else ""}
 
 

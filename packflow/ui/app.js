@@ -369,7 +369,7 @@ function attentionTable(sheets, all = true) {
   return [el("h3", {}, "To correct"), table([...(all ? ["#Batch"] : []), "#Sheet", "State", "Order", "Reason", ""], sheets.map(s => el("tr", {},
     all && el("td", { class: "number" }, s.batch), el("td", { class: "number" }, s.pos), el("td", { class: "state is-" + s.state }, NAMES[s.state]),
     el("td", { class: "order" }, s.order || s.name), el("td", {}, s.reason + (s.more ? ` (and ${s.more} more)` : "")),
-    el("td", { class: "act" }, s.only_ship && ["Sea", "Air"].map(name => button(name, () => shipBy(s, name.toUpperCase()), "small", { "aria-label": `${name}, sheet ${s.pos} of batch ${s.batch}` })),
+    el("td", { class: "act" }, asNew(s), " ", s.only_ship && ["Sea", "Air"].map(name => button(name, () => shipBy(s, name.toUpperCase()), "small", { "aria-label": `${name}, sheet ${s.pos} of batch ${s.batch}` })),
       button(s.state === "unsure" ? "Open" : "Correct", openSheet(s), "small", { "aria-label": `Open sheet ${s.pos} of batch ${s.batch}` })))))];
 }
 
@@ -385,7 +385,7 @@ function noOrderTable(sheets, all = true) {
 function alreadyTable(s) {
   if (!s.already.length) return [];
   const more = (s.tally.already || 0) - s.already.length;
-  return [el("h3", {}, "Already entered before. Nothing to do."), doneTable(s.already), more > 0 && el("p", { class: "quiet" }, button(`Show ${more} more`, () => go("list", "already"), "small"))].filter(Boolean);
+  return [el("h3", {}, "Already in the ERP"), doneTable(s.already), more > 0 && el("p", { class: "quiet" }, button(`Show ${more} more`, () => go("list", "already"), "small"))].filter(Boolean);
 }
 
 // The ERP number, and whose list it is: signed in as another supplier nobody finds it.
@@ -408,11 +408,17 @@ function printScreen(p) {
 
 const inErp = s => s.erp_no + (s.erp_no && s.supplier ? `, under ${s.supplier}` : "");
 
+// The order has a packing list already, and this sheet is another one of it. The old one stays as it is.
+const asNew = (s, after = null) => s.is_there && button("Enter as new packing list", async () => {
+  if (await ask(`${s.reason}. Is this sheet another delivery? Then a new packing list${s.pieces ? ` with ${s.pieces} pieces` : ""} is added in the ERP. The old one stays as it is.`,
+    "Add a new packing list", "Cancel", [], "", true)) act("as_new?id=" + s.id, "", () => { if (after) after(); say(`Order ${s.order} is entered as a new packing list next.`); });
+}, "small", { "aria-label": `Enter as new packing list, sheet ${s.pos} of batch ${s.batch}` });
+
 function doneTable(sheets) {
   const why = sheets.some(s => s.reason);
   return table(["#Batch", "#Sheet", "Order", "Style", "#Pieces", why ? "Why" : "ERP number", ""], sheets.map(s => el("tr", {}, el("td", { class: "number" }, s.batch), el("td", { class: "number" }, s.pos),
     el("td", { class: "order" }, s.order || s.name), el("td", {}, s.style), el("td", { class: "number" }, s.pieces ?? ""), el("td", {}, why ? s.reason : inErp(s)),
-    el("td", { class: "act" }, el("span", { class: "buttons" }, printButton(s), button("Open", openSheet(s), "small", { "aria-label": `Open sheet ${s.pos} of batch ${s.batch}` }))))));
+    el("td", { class: "act" }, el("span", { class: "buttons" }, asNew(s), printButton(s), button("Open", openSheet(s), "small", { "aria-label": `Open sheet ${s.pos} of batch ${s.batch}` }))))));
 }
 
 function restTable(b, shown = OPEN) {
@@ -449,6 +455,7 @@ function sheetScreen(s) {
       if (await ask(`The sheet will be entered again at the next start. Is order ${s.order} really not in the ERP list?`, "It is not in the ERP")) act("not_in_erp?id=" + s.id, "", leave);
     }));
   const before = s.state === "already" && !place.correct;        // nothing to do; the table opens only when the person says that this is wrong
+  if (s.is_there) actions.push(asNew(s, () => go("main")));
   if (before) actions.push(button("This is wrong", () => { place.correct = true; drawn = ""; refresh(); }), button("Look again", () => act("retry?id=" + s.id, "", () => go("main"))));
   else if (s.form) actions.push(
     button("Remove from list", () => act("remove?id=" + s.id, "", leave)),

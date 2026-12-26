@@ -68,7 +68,7 @@ def sheet_ended(record: dict | None, erp: bytes = b"") -> None:
             return
         texts = [p["text"] for p in record["problems"] if p["text"] not in NO_PROBLEM]
         current.count(record["id"], len(texts) if record["state"] in SHEET else 0)
-        if record["state"] in SHEET and texts:
+        if texts and (record["state"] in SHEET or record["state"] == "already" and not texts[0].startswith("The same photo")):       # it may be another delivery of the order
             add("sheet", "\n".join(texts), sheet=record["id"], state=record["state"], erp=erp)
         elif record["state"] in ("entered", "practised") and record["by_hand"]:
             add("corrected", "", sheet=record["id"], state=record["state"])
@@ -193,6 +193,8 @@ class Reports:
         today = f"{datetime.now():%Y-%m-%d}"
         if notes["day"] != today:
             notes.update(day=today, sent=0, texts={})
+        if item["kind"] == "pressed" and not item["sheet"]:             # on another screen: it is nearly always about the last one
+            item["sheet"] = next(iter(self._latest(1)), None)
         record = self._store.sheet(item["sheet"]) if item["sheet"] else None
         if item["kind"] == "corrected":
             item["text"] = "\n".join(changes(json.loads(record["by_hand"]), record["sheet"] or {})) if record and record["by_hand"] else ""
@@ -301,10 +303,13 @@ class Reports:
                 return data
         raise ValueError("too large")
 
+    def _latest(self, limit: int) -> list[int]:
+        return [r["id"] for r in self._store._all("select id from sheets where state != 'removed' order by updated desc, id desc limit ?", [limit])]
+
     def _recent(self) -> list[dict]:
         """The last sheets and what became of them: people press Report for something that happened a while ago."""
         try:
-            last = [r["id"] for r in self._store._all("select id from sheets where state != 'removed' order by updated desc limit 10")]
+            last = self._latest(10)
             return [{**{k: r[k] for k in ("id", "batch", "pos", "name", "state", "order_no", "erp_no", "updated")}, "problems": [p["text"] for p in r["problems"]], "confirmed": r["confirmed"], "events": self._events(r["id"])}
                     for r in map(self._store.sheet, last) if r]
         except Exception:

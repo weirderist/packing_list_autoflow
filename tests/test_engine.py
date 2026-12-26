@@ -1,11 +1,12 @@
 """Batches with a made-up reader and ERP."""
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from packflow import correct, engine, inbox, paths, settings
+from packflow import checks, correct, engine, inbox, paths, settings
 from packflow.inbox import Refused
 from packflow.known import Entry, Known
 from packflow.sheet import BLANK, MISSED, PRINTED
@@ -337,7 +338,7 @@ def test_an_entered_order_is_set_aside_even_when_the_sheet_is_not_clear(run):
     assert r.states() == ["already", "skipped", "skipped"] and r.world.looked_up == [A, B] and r.world.saved == [] and r.world.copied == 1
     texts = [s["problems"][0]["text"] for s in r.store.sheets(1)]
     assert texts[0] == f"Order {A} is already in the ERP: PK-77, 89 pieces. This sheet has 90"
-    assert "second packing list" in texts[1] and "could not be read clearly" in texts[2]
+    assert "another delivery" in texts[1] and "could not be read clearly" in texts[2]
     assert len(r.store.sheets(1)[1]["problems"]) == 2                    # what was not clear is still told
 
 
@@ -1077,3 +1078,121 @@ def test_practice_mode_fetches_nothing_for_the_printer(run):
     r.go(A)
     r.wait()
     assert r.world.printed == [] and r.states() == ["practised"]
+
+
+def _answered(record, **seen):
+    form = correct.as_form(record)
+    for row in form["rows"]:
+        row["seen"] = row["unclear"]
+    return form
+
+
+@pytest.mark.parametrize("proven", [True, False])
+def test_a_size_is_left_to_the_order_although_the_sheet_has_another_question(run, proven):
+    """26 Dec: "0.9.10 shouldn't ask so much". A sheet with one unclear weight and five sizes that the order proves had six questions."""
+    r = run()
+    r.world.known, r.world.unproven = Known({A: ["T10-ABC-DEMO-100"]}, {}), not proven
+    r.go(A + " sizes")
+    r.wait()
+    record = r.store.sheets(1)[0]
+    form = correct.as_form(record)
+    assert r.states() == ["skipped"] and [row["unclear"] for row in form["rows"]] == [False, True] and form["rows"][0]["doubts"] == []
+    assert r.engine.correct(record["id"], _answered(record))["ok"]
+    r.wait()
+    assert r.world.typed[0][0].rows[0].doubts == ["size"] and r.world.typed[0][0].rows[1].doubts == []            # the ERP part knows that nobody looked at it
+    if proven:
+        assert r.states() == ["entered"] and r.world.saved == [A]
+        return
+    record = r.store.sheets(1)[0]
+    assert r.states() == ["skipped"] and [row["unclear"] for row in correct.as_form(record)["rows"]] == [True, False] and r.world.saved == []
+    assert r.engine.correct(record["id"], _answered(record))["ok"]
+    r.wait()
+    assert r.states() == ["entered"] and r.world.typed[-1][0].rows[0].doubts == []
+
+
+def test_a_size_that_the_person_changed_is_theirs(run):
+    r = run()
+    r.world.known = Known({A: ["T10-ABC-DEMO-100"]}, {})
+    r.go(A + " sizes")
+    r.wait()
+    record = r.store.sheets(1)[0]
+    form = _answered(record)
+    form["rows"][0]["size"] = "40/42"
+    assert r.engine.correct(record["id"], form)["ok"]
+    r.wait()
+    assert r.world.typed[0][0].rows[0].doubts == [] and r.world.typed[0][0].rows[0].size == "40/42"
+
+
+def test_another_delivery_of_an_order_goes_in_after_one_answer(run):
+    """26 Dec, in an office: the order had a list with 1167 pieces, the new sheet had 1175, and the program said "already entered" however often they tried."""
+    r = run()
+    r.go(A)
+    r.wait()
+    r.go(A + " again")
+    r.wait()
+    second = r.ids()[0]
+    assert r.states() == ["already"] and r.world.saved == [A]                                    # never by itself
+    r.engine.enter_as_new(second)
+    r.wait()
+    assert r.states() == ["entered"] and r.world.saved == [A, A] and r.world.typed[-1][1] == [checks.NEW_LIST + "PK-1"]
+    r.go(A + " and again")
+    r.wait()
+    assert r.states() == ["already"] and r.world.saved == [A, A]                                  # the answer was about that sheet only
+    with pytest.raises(Refused, match="does not wait for that answer"):
+        r.engine.enter_as_new(second)
+
+
+def test_a_quite_different_quantity_gets_the_same_answer_and_a_newer_list_still_stops_it(run):
+    r = run()
+    r.world.refuses = [f"Order {A} is already in the ERP (PK-9, 500 pieces), but this sheet has 90 pieces. If it is another delivery, press Enter as new packing list",
+                       f"Order {A} is already in the ERP: PK-12, 90 pieces"]
+    r.go(A)
+    r.wait()
+    sheet = r.ids()[0]
+    assert r.states() == ["skipped"]
+    r.engine.enter_as_new(sheet)
+    r.wait()
+    assert r.world.typed[-1][1] == [checks.NEW_LIST + "PK-9"] and r.states() == ["skipped"] and r.world.saved == []           # somebody entered it by hand meanwhile
+    r.engine.enter_as_new(sheet)
+    r.wait()
+    assert r.world.typed[-1][1] == [checks.NEW_LIST + "PK-12", checks.NEW_LIST + "PK-9"] or r.world.typed[-1][1] == [checks.NEW_LIST + "PK-9", checks.NEW_LIST + "PK-12"]
+    assert r.states() == ["entered"]
+
+
+@pytest.mark.parametrize("text", [f"Order {A} is already in the ERP (PK-9), but with the style T99-OTHER. Compare the order number with the paper", "Size 38: 18 packed, 15 ordered"])
+def test_what_is_no_second_delivery_does_not_take_that_answer(run, text):
+    r = run()
+    r.world.refuses = [text]
+    r.go(A)
+    r.wait()
+    with pytest.raises(Refused):
+        r.engine.enter_as_new(r.ids()[0])
+
+
+def test_a_practised_delivery_keeps_the_answer_when_it_is_entered_for_real(run):
+    r = run(practice=True)
+    r.world.refuses = [f"Order {A} is already in the ERP: PK-9, 90 pieces"]
+    r.go(A)
+    r.wait()
+    r.engine.enter_as_new(r.ids()[0])
+    r.wait()
+    assert r.states() == ["practised"]
+    settings.save(replace(settings.load(), practice=False))
+    r.engine.enter_for_real(1)
+    r.wait()
+    assert r.states() == ["entered"] and r.world.typed[-1][1] == [checks.NEW_LIST + "PK-9"]
+
+
+def test_an_answer_about_a_line_does_not_lose_that_it_is_another_delivery(run):
+    r = run()
+    r.world.refuses = [f"Order {A} is already in the ERP: PK-9, 90 pieces"]
+    r.go(A)
+    r.wait()
+    r.engine.enter_as_new(r.ids()[0])
+    r.world.asks = ("Size 48/50: 30 packed, 60 ordered",)
+    r.wait()
+    record = r.store.sheets(1)[0]
+    form = {**correct.as_form(record), "confirmed": [*record["confirmed"], *r.world.asks]}
+    assert r.states() == ["skipped"] and r.engine.correct(record["id"], form)["ok"]
+    r.wait()
+    assert r.states() == ["entered"] and {*r.world.typed[-1][1]} == {checks.NEW_LIST + "PK-9", *r.world.asks}

@@ -50,10 +50,18 @@ def compare(sheet: Sheet, entries: Iterable[Entry], exact: bool = False) -> tupl
     own = [e for e in fits if not mine or any(abs(e.pieces - n) <= max(3, n // 10) for n in mine)]
     if not own:
         return False, (f"Order {sheet.order} is already in the ERP ({fits[0]}), but this sheet has {_all(mine)} pieces. "
-                       "If it is a second packing list, enter it by hand")
+                       "If it is another delivery, press Enter as new packing list")
     best = min(own, key=lambda e: min((abs(e.pieces - n) for n in mine), default=0))
     also = f". This sheet has {_all(mine)}" if mine and best.pieces not in mine else ""
     return True, f"Order {sheet.order} is already in the ERP: {best}{also}"
+
+
+NAMED = re.compile(r"is already in the ERP:? \(?([^\s,()]+), \d+ pieces")
+
+
+def is_there(state: str, text: str) -> bool:
+    """Was a sheet stopped only because its order has a packing list already? Then a person can say that it is another one. Not for the same photo, nor for another style."""
+    return state == "already" and not text.startswith("The same photo") or state == "skipped" and bool(NAMED.search(text))
 
 
 def _all(numbers: set[int]) -> str:

@@ -26,7 +26,7 @@ from urllib.parse import parse_qs, urlsplit
 from . import __version__, checks, correct, inbox, learning, paths, reports, settings, update
 from .engine import Engine, load_parts
 from .inbox import Refused
-from .known import sure_pieces
+from .known import is_there, sure_pieces
 from .older import no_old_windows_bar, own_browser, without_end
 from .phones import Phones, Stuck
 from .picture import window_picture
@@ -137,7 +137,8 @@ class App:
 
     def sheet(self, number: int) -> dict:
         record = self._record(number)
-        out = {**_short(record), "problems": record["problems"], "boxes": record["boxes"], "straight": bool(record["page"]), "values": None,
+        later = correct.sizes_for_erp(record)
+        out = {**_short(record), "problems": [p for p in record["problems"] if p["row"] not in later or p["code"] != "unclear"], "boxes": record["boxes"], "straight": bool(record["page"]), "values": None,
                                 "form": correct.as_form(record) if record["state"] in OPEN else None, "changed": record["updated"],
                                 "by_hand": bool(record["by_hand"]), "anyway": [t[len(checks.FORCED):].split(checks.BOXED)[0] for t in record["confirmed"] if t.startswith(checks.FORCED)]}
         if record["sheet"]:
@@ -253,6 +254,7 @@ def _short(record: dict) -> dict:
         pieces = total
     return {**({k: record[k] for k in ("id", "batch", "pos", "name", "state", "erp_no", "supplier")}), "order": record["order_no"], "style": values.get("style", ""), "pieces": pieces or None,
         "reason": record["problems"][0]["text"] if record["problems"] else "", "more": max(len(record["problems"]) - 1, 0), "cleared": bool(record["cleared"]),
+        "is_there": bool(record["problems"]) and is_there(record["state"], record["problems"][0]["text"]),
         "only_ship": [p["code"] for p in record["problems"]] == ["ship"] and record["state"] == "skipped"}
 
 
@@ -352,6 +354,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/stop": engine.stop()
         elif path == "/api/skip": engine.skip(number)
         elif path == "/api/retry": engine.retry(number)
+        elif path == "/api/as_new": engine.enter_as_new(number)
         elif path == "/api/look_again": engine.look_again()
         elif path == "/api/clear_done": app.store.clear_done()
         elif path == "/api/check": return app.judge(number, json.loads(body))

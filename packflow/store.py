@@ -9,6 +9,7 @@ from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
+from .checks import NEW_LIST
 from .sheet import Row, Sheet, colour_key, same_style
 
 # waiting -> reading -> ready -> entering -> saving -> entered, or practised (practice mode, nothing saved),
@@ -187,12 +188,12 @@ class Store:
         colour = lambda r: colour_key(r["sheet"]["colour"]) if r["sheet"] else ""
         mine = colour(record)
         return next((t for t in self._twins("order_no", record["order_no"], record, ("entering", "saving"), practice)
-                     if (not mine or colour(t) in ("", mine))
+                     if not _another(record, t) and (not mine or colour(t) in ("", mine))
                      and not (exact and record["sheet"] and t["sheet"] and not same_style(record["sheet"]["style"], t["sheet"]["style"], True))), None)
 
     def same_orders(self, record: dict, practice: bool) -> list[dict]:
         """The other sheets of this order that are in work or entered, in any colour."""
-        return self._twins("order_no", record["order_no"], record, IN_WORK, practice)
+        return [t for t in self._twins("order_no", record["order_no"], record, IN_WORK, practice) if not _another(record, t)]
 
     def entries(self, order: str) -> dict[str, str]:
         """The ERP's numbers of the packing lists of this order that were entered here, and their colours."""
@@ -236,3 +237,8 @@ def _marks(values: tuple) -> str:
 def _unpacked(row: dict) -> dict:
     return {**row, "sheet": json.loads(row["sheet"]) if row["sheet"] else None, "boxes": json.loads(row["boxes"]), "problems": json.loads(row["problems"]),
                   "confirmed": json.loads(row["confirmed"])}
+
+
+def _another(record: dict, twin: dict) -> bool:
+    """A person said that this sheet is another packing list than the one that was entered from the twin."""
+    return bool(twin["erp_no"]) and NEW_LIST + twin["erp_no"] in record["confirmed"]

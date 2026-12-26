@@ -9,7 +9,7 @@ from dataclasses import replace
 
 import pytest
 
-from packflow.checks import answer_to, check, too_heavy
+from packflow.checks import NEW_LIST, answer_to, check, too_heavy
 from packflow.erp import ErpSettings, Session, StopBatch
 from packflow.erp.driver import TOOLS, SkipSheet
 from packflow.erp.plan import colour_questions, lines_for, nearest_colour, orders_of, our_colour, quantity_problems, same_style, totals_for
@@ -152,6 +152,20 @@ def test_the_page_that_the_erp_prints_becomes_one_file(erp, settings):
         with pytest.raises(SkipSheet, match="with 427 pieces"):                                    # changed in the ERP since then, or another list with this number
             s.printout(done.erp_no, sheet().order, 427)
     assert erp.save_requests == 2
+
+
+def test_another_packing_list_of_an_order_needs_a_yes_for_each_that_is_there(erp, settings):
+    """26 Dec: a second delivery of an order. It goes in besides the first one, and never twice."""
+    yes = lambda *numbers: [NEW_LIST + n for n in numbers]
+    more = replace(sheet(), rows=[*sheet().rows[:-1], replace(sheet().rows[-1], pieces=7, total=7, gross=2800, net=2100)], total=427)
+    with Session(settings, practice=False, headless=True, patience=6) as s:
+        one = s.enter(sheet()).erp_no
+        assert s.enter(more).state == "already" and erp.save_requests == 1
+        two = s.enter(more, confirmed=yes(one))
+        assert two.state == "entered" and two.erp_no != one and [r["quantity"] for r in erp.saved] == [426, 427]
+        again = s.enter(more, confirmed=yes(one))
+        assert again.state == "already" and two.erp_no in again.reason and erp.save_requests == 2
+        assert s.look_up(more).state == "already"                                                  # an answer is about one sheet
 
 
 def test_two_lists_with_one_number_are_told_apart(erp, settings):

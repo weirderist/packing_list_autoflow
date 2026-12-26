@@ -135,6 +135,25 @@ def test_a_skipped_sheet_reaches_the_maker_with_its_photo_and_nothing_stays_behi
     assert sum(map(len, (v for v in got.values() if isinstance(v, bytes)))) < 600_000
 
 
+def test_an_order_that_is_there_already_is_reported_with_its_photo(made, store, home, relay):
+    """26 Dec: it was another delivery, and the photo had to be asked for. The same photo twice is nothing to report."""
+    reports.sheet_ended(store.sheet(a_sheet(store, home, "already", ["The same photo was already entered in batch 1, sheet 1"], "same.jpg")))
+    number = a_sheet(store, home, "already", ["Order 100000001 is already in the ERP: PK-9, 88 pieces. This sheet has 90"])
+    reports.sheet_ended(store.sheet(number))
+    until(lambda: copies(relay) == 1)
+    [got] = opened(relay)
+    assert (got["report"]["kind"], got["report"]["state"], got["report"]["sheet"]["id"]) == ("sheet", "already", number) and got["photo.jpg"]
+
+
+def test_report_on_the_main_screen_brings_the_last_sheet_and_its_photo(made, store, home, relay):
+    a_sheet(store, home, name="old.jpg")
+    number = a_sheet(store, home, "already", ["Order 100000001 is already in the ERP: PK-9, 88 pieces. This sheet has 90"], "new.jpg")
+    reports.add("pressed", "Report was pressed on the screen main")
+    until(lambda: copies(relay) == 1)
+    [got] = opened(relay)
+    assert got["report"]["sheet"]["id"] == number and len(got["report"]["sheet"]["sheet"]["rows"]) == 2 and got["photo.jpg"] and len(got["report"]["recent"]) == 2
+
+
 def test_no_password_and_no_code_in_any_part(made, store, home, relay):
     """However it is written: in a traceback, in the page, as JSON, in an address."""
     chosen = settings.load()

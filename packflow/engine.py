@@ -18,7 +18,7 @@ from pathlib import Path
 
 from . import checks, correct, inbox, paths, reports, settings
 from .inbox import Refused
-from .known import Known, by_style, not_found, sure_number
+from .known import NAMED, Known, by_style, is_there, not_found, sure_number
 from .older import sha256
 from .reader import ReaderError
 from .sheet import Sheet, colour_key, same_style
@@ -42,6 +42,11 @@ QUIET = 90                   # seconds without another photo of a batch that is 
 PHONE = re.compile(r"([0-9a-f]{16})([0-9a-f]{2})([0-9a-f]{2})[0-9a-f]{12} (.+\.(?:jpg|png))")
 RESULTS = ("entered", "practised", "skipped", "unsure", "already", "no_order")
 READ_AGAIN = {"boxes": [], "page": "", "sheet": "", "order_no": "", "confirmed": [], "by_hand": ""}
+
+
+def _afresh(record: dict) -> dict:
+    """Read the photo again. What a person said about values goes; that this sheet is another delivery of its order stays true."""
+    return {**READ_AGAIN, "confirmed": [t for t in record["confirmed"] if t.startswith(checks.NEW_LIST)]}
 
 
 @dataclass
@@ -248,6 +253,18 @@ class Engine:
         self._again([sheet], OPEN, "Only a skipped sheet can be tried again",
                     {"path": str(photo), "name": photo.name, "hash": ""} if photo else {}, keep=asks_erp and not photo)
 
+    def enter_as_new(self, sheet: int) -> None:
+        """The order has a packing list already, and a person says that this sheet is another one: same order and style, another delivery. It goes in besides those that are there now.
+        One that is entered from now on still stops it, so it cannot go in twice."""
+        with self.changed:
+            record = self.store.sheet(sheet)
+            text = record["problems"][0]["text"] if record and record["problems"] else ""
+            if not record or not is_there(record["state"], text):
+                raise Refused("This sheet does not wait for that answer")
+            numbers = {*NAMED.findall(text), *(e.no for e in self.known.entries.get(record["order_no"], ())), *self.store.entries(record["order_no"])}
+            said = [*record["confirmed"], *sorted({checks.NEW_LIST + n for n in numbers} - {*record["confirmed"]})]
+        self._again([sheet], ["skipped", "already"], "This sheet does not wait for that answer", {"confirmed": said}, keep=True)
+
     def look_again(self) -> None:
         """All sheets whose order was not found."""
         self._load()                             # the first time takes seconds, so not under the lock
@@ -304,8 +321,8 @@ class Engine:
             if self.mode == "idle":
                 self._prepare()
             fresh = {"problems": [], "erp_no": ""}
-            new = lambda s: fresh if keep and self.store.sheet(s)["by_hand"] else {**fresh, **READ_AGAIN}
-            moved = [s for s in sheets if self.store.move(s, before, "waiting", **new(s), **values)]
+            new = lambda s: fresh if keep and self.store.sheet(s)["by_hand"] else {**fresh, **(READ_AGAIN if "path" in values else _afresh(self.store.sheet(s)))}
+            moved = [s for s in sheets if self.store.move(s, before, "waiting", **{**new(s), **values})]
             if not moved:
                 raise Refused(refusal)
             self._enter_again(moved)
@@ -729,7 +746,7 @@ class Engine:
         """Sheets that waited for the ERP: their order is there now, or a save that was not clear turns out to be there."""
         for s in self.store.in_state("no_order"):
             if s["order_no"] in self.known.orders:
-                self.store.move(s["id"], ["no_order"], "waiting", problems=[], **({} if s["by_hand"] else READ_AGAIN))
+                self.store.move(s["id"], ["no_order"], "waiting", problems=[], **({} if s["by_hand"] else _afresh(s)))
                 self._enter_again([s["id"]], start=False)
         unsure = self.store.in_state("unsure")
         for s in unsure:
@@ -754,7 +771,7 @@ class Engine:
                 good, state = False, "waiting"
             elif self.known.orders and mine.order not in self.known.orders:
                 state, text = "no_order", not_found(mine, self.known.orders)
-            elif left and mine.order in self.known.entries and (found := session.look_up(mine, self.store.entries(mine.order))):
+            elif left and mine.order in self.known.entries and not any(t.startswith(checks.NEW_LIST) for t in record["confirmed"]) and (found := session.look_up(mine, self.store.entries(mine.order))):
                 state, text = found.state, found.reason
         except self._parts.stop_batch as stop:
             good = False
@@ -766,7 +783,7 @@ class Engine:
             good = False
         with self.changed:
             problems = ([reason(chosen.scrub(text))] if text else []) + left
-            self.store.move(sheet, ["looking"], state or ("ready" if self._to_erp(mine, left, not chosen.look_first and not record["by_hand"]) else "skipped"), problems=problems)
+            self.store.move(sheet, ["looking"], state or ("ready" if self._to_erp(mine, left, bool(record["by_hand"]) or not chosen.look_first, record["confirmed"]) else "skipped"), problems=problems)
             self.changed.notify_all()
         reports.sheet_ended(self.store.sheet(sheet), self._picture())
         return good
@@ -980,7 +997,7 @@ class Engine:
         if record["by_hand"]:
             sheet = to_sheet(record)
             left = checks.unanswered(checks.check(sheet), record["confirmed"], sheet)
-            return self._next_for(record, sheet, [{"code": p.code, "text": p.text, "row": p.row} for p in left], chosen.practice)
+            return self._next_for(record, sheet, [{"code": p.code, "text": p.text, "row": p.row} for p in left], chosen.practice, by_erp=True)
         try:
             with open(photo, "rb") as file:
                 fingerprint = sha256(file)
@@ -1023,10 +1040,10 @@ class Engine:
                     return "already", {"problems": [reason(f"Order {sheet.order} {_where(twin)}")]}
         if self.known.orders and sure_number(sheet) and (sheet.order not in self.known.orders or problems and sheet.order in self.known.entries):
             return "looking", {"problems": problems}
-        return ("ready" if self._to_erp(sheet, problems, by_erp) else "skipped"), {"problems": problems}
+        return ("ready" if self._to_erp(sheet, problems, by_erp, record["confirmed"]) else "skipped"), {"problems": problems}
 
-    def _to_erp(self, sheet: Sheet, problems: list[dict], by_erp: bool) -> bool:
-        return not problems or by_erp and self._parts.lists_orders and sure_number(sheet) and checks.only_sizes(sheet, problems)
+    def _to_erp(self, sheet: Sheet, problems: list[dict], by_erp: bool, confirmed: list[str]) -> bool:
+        return not problems or by_erp and self._parts.lists_orders and sure_number(sheet) and checks.only_sizes(sheet, problems, confirmed)
 
 
 def _same_list(one: dict, other: dict, exact: bool = False) -> bool:

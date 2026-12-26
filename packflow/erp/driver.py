@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import sync_playwright
 
-from ..checks import FROM_LIST, IN_ERP, NO_QUESTIONS, cartons_of, check, impossible, only_sizes, same_colour, too_heavy, unanswered
+from ..checks import FROM_LIST, IN_ERP, NEW_LIST, NO_QUESTIONS, cartons_of, check, impossible, only_sizes, same_colour, too_heavy, unanswered
 from ..known import Entry, Known, by_style, compare, neighbour, not_found, style_of, twins
 from ..older import no_old_windows_bar, own_browser, together
 from ..sheet import Sheet, colour_key
@@ -645,7 +645,7 @@ class Session:
         `known`: entries of this order that this program made, and their colours."""
         self._confirmed, self._marks = set(confirmed), [("", time.monotonic())]
         open_ = unanswered(check(sheet), confirmed, sheet)
-        problems = [p.text for p in ([] if only_sizes(sheet, open_) else open_) or too_heavy(sheet) or impossible(sheet)]      # the sizes: see _fill
+        problems = [p.text for p in ([] if only_sizes(sheet, open_, confirmed) else open_) or too_heavy(sheet) or impossible(sheet)]      # the sizes: see _fill
         if problems:
             return Outcome("skipped", problems[0])
         self.messages.clear()
@@ -722,14 +722,16 @@ class Session:
         """The entries of this order that the ERP has already. Several colours of one order are packing lists of their own."""
         self._before = [_entry(r) for r in self._saved_rows(sheet.order)]
         known = {no: colour_key(colour) for no, colour in (known or {}).items() if colour_key(colour)}
-        self._own, self._unknown = self._before, [e for e in self._before if e.no not in known]
-        self._same = [e for e in self._before if e.no in known and known[e.no] == colour_key(sheet.colour)]
+        others = [e for e in self._before if NEW_LIST + e.no not in self._confirmed]       # not those of which a person said that this sheet is another delivery. One that came since then counts
+        self._own, self._unknown = others, [e for e in others if e.no not in known]
+        self._same = [e for e in others if e.no in known and known[e.no] == colour_key(sheet.colour)]
         if exact := [e for e in self._same if same_style(sheet.style, e.style, True)]:
             raise _already(sheet, exact)
         # Any other of them has its style written a little differently, or the number has several styles: _open_order() sees which.
 
     def look_up(self, sheet: Sheet, known: Mapping[str, str] | None = None) -> Outcome | None:
         """Is this packing list in the ERP already? For a sheet that is not clear enough to be typed. None: not sure. Only looks, nothing can be saved."""
+        self._confirmed = set()
         self.messages.clear()
         self.picture = b""
         def look() -> None:

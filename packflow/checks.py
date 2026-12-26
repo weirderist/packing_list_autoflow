@@ -27,6 +27,7 @@ CONFIRM = ("piece_weight", "quantity", "paper", "colour", "same_colour", "new_bo
 # something without which nothing can be typed: the order number, sea or air, a box size, a number that is none, a carton that is too heavy for the ERP.
 ANYWAY = ("weights", "carton_order", "size_order", "total")
 FORCED = "Entered anyway: "      # stands before the text of a problem that a person has overruled
+NEW_LIST = "A new packing list, besides "           # and the ERP's number of an older one of the same order: a person said that this sheet is another delivery (owner, 26 Dec 2026)
 NO_QUESTIONS = FORCED + "the values as they stand in the table"      # among the answers of a sheet: a person pressed "Enter anyway", so the ERP part asks nothing either (owner, 26 Dec 2026)
 IN_ERP = " is already in the ERP: "                  # the one question that stays: the same packing list could be entered twice
 BOXED = " | Boxes: "              # and behind a weight, with the box of every line
@@ -166,14 +167,16 @@ def too_many(open_lines: int, lines: int) -> bool:
     return open_lines > max(MANY, lines // 3)
 
 
-def only_sizes(sheet: Sheet, problems: Iterable) -> bool:
+def only_sizes(sheet: Sheet, problems: Iterable, confirmed: Iterable[str] = ()) -> bool:
     """Nothing is open but the size of some lines: the order in the ERP may prove them (plan.sizes_proven). check() stops at the first doubt, before the
     page total, the weights and the boxes, so all rules are asked once more as if every size were clear: nobody looks at this sheet afterwards.
     With many open lines the clear ones are worth less too: then a person compares the whole sheet, see correct.whole()."""
     rows = [p["row"] if isinstance(p, dict) else p.row for p in problems]
     codes = {p["code"] if isinstance(p, dict) else p.code for p in problems}
-    return bool(rows) and codes == {"unclear"} and not too_many(len({*rows}), len(sheet.rows)) and all(i is not None and sheet.rows[i].doubts == ["size"] and size_numbers(sheet.rows[i].size) for i in rows) and not (
-        check(replace(sheet, rows=[replace(r, doubts=[]) for r in sheet.rows])))
+    if not rows or codes != {"unclear"} or too_many(len({*rows}), len(sheet.rows)) or any(i is None or sheet.rows[i].doubts != ["size"] or not size_numbers(sheet.rows[i].size) for i in rows):
+        return False
+    clear = replace(sheet, rows=[replace(r, doubts=[]) for r in sheet.rows])
+    return not unanswered(check(clear), confirmed, clear)
 
 
 def size_numbers(size: str) -> list[int]:

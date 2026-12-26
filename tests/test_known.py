@@ -26,7 +26,7 @@ def test_the_office_takes_a_few_pieces_out_and_it_is_still_the_same_packing_list
 
 def test_quite_another_quantity_or_style_is_shown_to_a_person():
     own, text = compare(sheet(), [Entry("PK-5", STYLE, 320)])
-    assert not own and "PK-5, 320 pieces), but this sheet has 680 pieces" in text and "second packing list" in text
+    assert not own and "PK-5, 320 pieces), but this sheet has 680 pieces" in text and "another delivery" in text
     own, text = compare(sheet(), [Entry("PK-5", "Z99X11-QQQ-LILY-90", 680)])
     assert not own and "Compare the order number with the paper" in text
     assert compare(sheet(doubts=["style"]), [Entry("PK-5", "Z99X11-QQQ-LILY-90", 680)])[0]            # an unclear style proves nothing

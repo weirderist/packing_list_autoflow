@@ -974,3 +974,22 @@ def test_a_page_that_is_not_here_yet_is_fetched_by_itself_and_a_refusal_is_said(
     page.world.no_print = None
     page.get_by_role("button", name="Try again").click()
     expect(page.frame_locator("iframe.print").get_by_text(f"INSPECTION {A}")).to_be_visible(timeout=10000)
+
+
+def test_a_second_delivery_is_one_button_and_one_question(page, tmp_path):
+    login(page, practice=False)
+    for n in range(2):
+        (paths.inbox() / f"p{n}.jpg").write_bytes(HEAD + A.encode() + b" same" * n)
+        page.get_by_role("button", name="Start", exact=True).click()
+        until(lambda: page.world.saved == [A] and len(page.world.typed) == 1 and not list(paths.inbox().iterdir()))
+        page.wait_for_timeout(400)
+    page.get_by_role("button", name="Enter as new packing list").first.click()
+    expect(page.locator("#ask")).to_contain_text("Is this sheet another delivery? Then a new packing list with 90 pieces is added in the ERP. The old one stays as it is.")
+    page.screenshot(path=str(tmp_path / "new.png"))
+    page.get_by_role("button", name="Cancel", exact=True).last.click()
+    page.wait_for_timeout(300)
+    assert page.world.saved == [A]
+    page.get_by_role("button", name="Enter as new packing list").first.click()
+    page.wait_for_timeout(500)
+    page.get_by_role("button", name="Add a new packing list").click()
+    until(lambda: page.world.saved == [A, A])

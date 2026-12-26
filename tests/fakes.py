@@ -6,6 +6,7 @@ import time
 from types import SimpleNamespace
 
 from packflow import engine
+from packflow.erp.driver import SIZES
 from packflow.known import Entry, Known, compare
 from packflow.reader import ReaderError
 from packflow.sheet import BLANK, MISSED, PRINTED, Row, Sheet
@@ -51,6 +52,7 @@ class World:
         self.prints = False             # this ERP gives the page for the printer
         self.printed = []               # what was asked for: number, order, pieces, and in whose window
         self.no_print = None            # what printout() raises
+        self.unproven = False           # the order does not prove a size that is not clear
 
     def hold(self, place, order):
         self.gates[place, order] = threading.Event()
@@ -77,6 +79,8 @@ class World:
             sheet.rows[1].net = 7400
         if what == "unclear":
             sheet.rows[1].doubts = ["net weight", "gross weight"]
+        if what == "sizes":                        # a size and a weight are not clear
+            sheet.rows[0].doubts, sheet.rows[1].doubts = ["size"], ["net weight", "gross weight"]
         if what in ("blank", "fourteen"):           # paper without lines, or a lined one with as many carton lines
             sheet.rows = [Row(i, i, "44/46", 1, 20, 20, 6000, 5000) for i in range(1, 15)]
             sheet.rows[3].doubts, sheet.total, sheet.box = ["net weight"], 280, "40x30x40, 40x30x20"
@@ -150,6 +154,8 @@ class World:
                 world.typed.append((sheet, list(confirmed)))
                 if world.refuses:
                     return SimpleNamespace(state="skipped", reason=world.refuses.pop(0), erp_no="", questions=())
+                if world.unproven and any("size" in r.doubts for r in sheet.rows):
+                    return SimpleNamespace(state="skipped", reason=SIZES, erp_no="", questions=())
                 asks = tuple(t for t in world.asks if t not in confirmed)
                 if asks:
                     return SimpleNamespace(state="skipped", reason="; ".join(asks), erp_no="", questions=asks)
