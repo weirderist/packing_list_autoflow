@@ -141,3 +141,20 @@ def load_recognisers(folder: Path = MODELS) -> list[Reader]:
         if (folder / "reader_a2.onnx").exists() and (folder / "reader_b2.onnx").exists():
             out += [Reader(Recogniser, folder / "reader_a2.onnx"), Reader(RecogniserB, folder / "reader_b2.onnx")]
     return out
+
+
+_own: list[Reader] | None = None
+
+
+def own_readers(folder: Path = MODELS) -> list[Reader]:
+    """Two more independent readers, A and B, that have learned nothing but the boxes of our own printed table (forms.OURS). Loaded with the first such table. Empty when they
+    are not there: then it is a form like all others."""
+    global _own
+    if _own is None:
+        files = [folder / "reader_a_table.onnx", folder / "reader_b_table.onnx"]
+        if all(file.exists() for file in files):
+            from .recognise_b import RecogniserB
+            _own = [Reader(kind, file) for kind, file in zip((Recogniser, RecogniserB), files)]
+        else:
+            _own = []
+    return _own

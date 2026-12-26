@@ -188,7 +188,7 @@ def test_two_strokes_one_above_the_other_are_no_bracket():
 @pytest.fixture
 def read(monkeypatch):
     """read_form() with readers that see what a table of texts says: the crop of a box holds its number."""
-    def go(rows, change=lambda r, c, text, reader: text, total="588", head=()):
+    def go(rows, change=lambda r, c, text, reader: text, total="588", head=(), own=None):
         texts = [(r + 5, c, text) for r, row in enumerate(rows) for c, text in enumerate(row) if text] + [(5 + len(rows) + 2, 3 if len(rows[0]) == 6 else 6, total)]
 
         class Reader:
@@ -197,6 +197,8 @@ def read(monkeypatch):
 
             def look(self, crop, kind="carton"):
                 k = int(crop.min())
+                if k >= len(texts) + len(head):                         # a printed name on the drawn page
+                    return forms._printed("")
                 r, c, text = texts[k] if k < len(texts) else (-1, k, head[k - len(texts)][1])
                 return forms._printed(change(r, c, text, self.number).upper().replace("X", "x"))
 
@@ -205,6 +207,8 @@ def read(monkeypatch):
         monkeypatch.setattr(forms, "_heading", lambda *a: [(name, crop(len(texts) + k)) for k, (name, _) in enumerate(head)])
         page = straighten(drawn())
         monkeypatch.setattr(forms, "uprights", lambda p: [np.full(p.image.shape[0], 40 * k, np.float32) for k in range(len(rows[0]) + 1)])
+        if own:
+            own.reader = Reader(0)
         return forms.read_form(page, [Reader(k) for k in range(4)])
     return go
 
@@ -290,3 +294,45 @@ def test_a_box_line_whose_strokes_reach_from_line_to_line():
     ink = lines.clean_ink(page)
     found = forms._heading(page, 216, ink, look)
     assert [name for name, _ in found] == ["BOX"] and found[0][1].shape[1] > 340 and max(crops[:-2]) < 300
+
+
+SIX = [40, 230, 380, 620, 790, 980, 1160]
+
+
+def named(names=forms.OURS, **other) -> bool:
+    """_is_ours() for a drawn table with 1, 2, 3 ... strokes in the boxes above its first line. Whoever looks there sees names[0], names[1], names[2] ..."""
+    page = straighten(drawn([("1", "11", "111", "1111", "11111", "111111")] + [("1", "36", "2x9", "18", "9.2", "8.2")] * 4, SIX))
+    edges, ink = forms.uprights(page), lines.clean_ink(page, lines.LOOKS[0], {})
+    first = min(r for r, _ in forms.boxes(page, edges, ink)) + 1
+
+    def look(crop):
+        strokes = cv2.connectedComponents((crop < 170).astype(np.uint8))[0] - 1
+        return [names[strokes - 1], "", names[strokes - 1]]
+    table = forms.Table(**{**dict(rows=[*range(first, first + 4)], cartons=0, size=1, count=2, total=3, gross=4, net=5), **other})
+    return forms._is_ours(page, table, 2, edges, ink, look)
+
+
+def test_our_own_table_is_known_by_its_six_names():
+    assert named() and named(("CARTOON NO", "SL2E", "CARTOONX P0S", "TOTAL", "GR0SS INT", "NET INT"))
+    for k, name in ((0, "CTN NO"), (1, "COLOUR"), (2, "QTY"), (3, "TOTAL QTY"), (4, "NET WT"), (5, "NET WEIGHT"), (5, "")):
+        assert not named((*forms.OURS[:k], name, *forms.OURS[k + 1:])), name
+
+
+def test_a_table_whose_numbers_say_something_else_is_not_ours():
+    assert not named(gross=5, net=4)                                    # the heavier numbers stand under NET WT
+    assert not named(rows=[4, 5, 6])                                    # the names do not stand right above the first line
+
+
+@pytest.mark.parametrize("ours, there, asked", ((True, True, []), (True, False, [PRINTED]), (False, True, [PRINTED])))
+def test_only_our_own_table_with_its_own_readers_needs_no_look_at_the_whole_sheet(read, monkeypatch, ours, there, asked):
+    used = []
+
+    class Own:
+        def look(self, crop, kind="carton"):
+            used.append(kind)
+            return self.reader.look(crop, kind)
+
+    monkeypatch.setattr(forms, "_is_ours", lambda *a: ours)
+    monkeypatch.setattr(forms, "own_readers", lambda: [Own(), Own()] if there else [])
+    sheet, _ = read(A, head=HEAD, own=Own)
+    assert sheet.doubts == asked and not any(r.doubts for r in sheet.rows) and bool(used) == (ours and there)

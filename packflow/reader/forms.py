@@ -15,7 +15,7 @@ from ..checks import BOXES, PAIRS, box_text
 from ..sheet import PRINTED
 from .parse import _grams, distance
 from .prepare import PITCH, Page, PhotoError, straighten
-from .recognise import ALPHABET, Later, Text
+from .recognise import ALPHABET, Later, Text, own_readers
 
 COLUMNS = 5             # fewer upright lines than this: a notebook page, with its margin lines at most
 REACH = 0.45            # share of the page's height that an upright line of the table must cover
@@ -352,13 +352,10 @@ def _joined(parts: Sequence[tuple[np.ndarray, Text]]) -> tuple[np.ndarray, Text]
     return np.concatenate([table for table, _ in parts]), Text(text, Later(len(text), lambda: [c for _, t in parts for c in t.confidence]))
 
 
-def _heading(page: Page, bottom: float, ink: np.ndarray, look: Callable) -> list[tuple[str, np.ndarray]]:
-    """What stands behind the printed names above the table: ("STYLE NO", crop of the value). A box is what printed lines close in on all sides."""
+def _rooms(page: Page, h: int, ink: np.ndarray) -> tuple:
+    """The printed boxes in the first `h` rows of the page: what printed lines close in on all sides. Their places, which strokes of the pen or of the print stand in each,
+    a function that cuts some of these strokes out, and all strokes: (places, which are good, middles)."""
     from .lines import _crop, _strokes
-    from .parse import TWO_X
-    h, w = int(min(bottom, page.image.shape[0])), page.image.shape[1]
-    if h < PITCH:
-        return []
     gray = cv2.GaussianBlur(page.image[:h].min(2), (3, 3), 0)
     dark = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 41, 10)
     walls = cv2.morphologyEx(dark, cv2.MORPH_OPEN, np.ones((1, int(1.2 * PITCH)), np.uint8)) | cv2.morphologyEx(dark, cv2.MORPH_OPEN, np.ones((int(0.5 * PITCH), 1), np.uint8))
@@ -380,6 +377,16 @@ def _heading(page: Page, bottom: float, ink: np.ndarray, look: Callable) -> list
             return None
         y0, y1 = int(min(stats[i, 1] for i in ids)), int(max(stats[i, 1] + stats[i, 3] for i in ids))
         return _crop(ink, np.isin(parts[y0:y1], ids), 0, y0)[1]
+    return rooms, inside, written, (stats, good, middle)
+
+
+def _heading(page: Page, bottom: float, ink: np.ndarray, look: Callable) -> list[tuple[str, np.ndarray]]:
+    """What stands behind the printed names above the table: ("STYLE NO", crop of the value)."""
+    from .parse import TWO_X
+    h, w = int(min(bottom, page.image.shape[0])), page.image.shape[1]
+    if h < PITCH:
+        return []
+    rooms, inside, written, (stats, good, middle) = _rooms(page, h, ink)
 
     names = {"style": "STYLE NO", "order": "ORDER NO", "article": "AR NO", "colour": "COLOUR", "ship": "SHIP"}
     out, cartons, sizes = [], [], []
@@ -438,6 +445,32 @@ def _name_in(text: str) -> str:
     text = re.sub(r"[^A-Z0-9]", "", text.upper()).replace("0", "O").replace("1", "I").replace("5", "S")
     off, name = min((distance(text, word) / len(word), name) for name, words in NAMES_IN_PRINT.items() for word in words)
     return name if off <= 0.25 else ""
+
+
+OURS = ("CARTOONNO", "SIZE", "CARTOONXPCS", "TOTAL", "GROSSWT", "NETWT")       # the printed table that has its own safety test, column by column
+
+
+def _is_ours(page: Page, table: Table, both: int, edges: list[np.ndarray], ink: np.ndarray, look: Callable) -> bool:
+    """Is this exactly the printed table OURS? Its six names stand right above the first line, each in its column, and the numbers say the same about every column.
+    A name counts when two looks at it see it. With any doubt it is a form like all others, and a person compares it."""
+    if len(edges) != len(OURS) + 1 or (table.cartons, table.size, table.count, table.total, table.gross, table.net) != (0, 1, 2, 3, 4, 5) or both != 2:
+        return False
+    foot = float(page.rules[table.rows[0] - 1])
+    rooms, inside, written, _ = _rooms(page, int(min(foot + 0.5 * PITCH, page.image.shape[0])), ink)
+    found = set()
+    for k in inside:
+        x, y, a, b = (int(v) for v in rooms[k, :4])
+        column = sum(float(e[min(int(foot), len(e) - 1)]) < x + a / 2 for e in edges) - 1
+        if not 0 <= column < len(OURS) or b > 2.2 * PITCH or abs(y + b - foot) > 0.45 * PITCH or (own := written(inside[k], y - 6, y + b + 6)) is None:
+            continue
+        found |= {column} if sum(_like(text, OURS[column]) for text in look(own)) >= 2 else set()
+    return len(found) == len(OURS)
+
+
+def _like(text: str, name: str) -> bool:
+    """A printed name as the readers see it, who have only learned handwriting: GR0SSWT, GROSS INT."""
+    plain = lambda t: re.sub(r"[^A-Z0-9]", "", t.upper()).translate(str.maketrans("01258", "OIZSB")).replace("IN", "W")
+    return distance(plain(text), plain(name)) <= 0.25 * len(name)
 
 
 def upside_down(page: Page) -> Page:
@@ -501,7 +534,10 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
             break
     else:
         return None
-    texts = seen_by(models, [at for at in crops if table.rows[0] <= at[0] <= table.rows[-1] or at[1] == table.total])
+    small = [models[0], models[min(1, len(models) - 1)], models[-1]]
+    own = own_readers() if _is_ours(page, table, both, edges, clean_ink(page, LOOKS[0], shared), lambda crop: [read(m, crop, "header")[1].text for m in small]) else []
+    readers = [*own, *models[2:4]] if own else models                   # who reads the values; the printed names stay with the readers that know them
+    texts = seen_by(readers, [at for at in crops if table.rows[0] <= at[0] <= table.rows[-1] or at[1] == table.total])
     if both >= 0:
         texts = in_two(texts, both, own_pieces)
     number = {at: _numbers(t) for at, t in texts.items()}
@@ -570,7 +606,7 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
         return _joined([own, dash, what, dash, rest[0], by, rest[1], is_, rest[2], is_, rest[3], dash, rest[4]])
 
     def see(look: int, pair: int, which: dict[int, str]) -> dict:
-        two = models[2 * pair:2 * pair + 2]
+        two = readers[2 * pair:2 * pair + 2]
         out = {}
         for i in which:
             k = i - len(head)
@@ -593,12 +629,13 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
     def sizes_of(r: int) -> str:
         return size.get(r) or (table.sizes.get(held[r], "") if table.sizes else _size_in(texts.get((r, table.size), ())) if table.size >= 0 else "")
 
-    sheet, sources = in_stages(kinds, see, max(1, len(models) // 2), development, orders, FIRST, LONGEST)
+    sheet, sources = in_stages(kinds, see, max(1, len(readers) // 2), development, orders, FIRST, LONGEST)
     sheet.box = box_text(sorted(dict.fromkeys(size for size, _ in packed if size), key=lambda b: -b[0] * b[1] * b[2])[:2])
     sheet.by_box = {size: n for size, n in by_box.items() if size in sheet.box}
     if packed and not all(clear for _, clear in packed) and HEAD["box"] not in sheet.doubts:
         sheet.doubts.append(HEAD["box"])
-    sheet.doubts.append(PRINTED)
+    if not own:                                                         # this kind of form has no safety test of its own: a person compares the whole table once
+        sheet.doubts.append(PRINTED)
     places = []
     for row, i in zip(sheet.rows, sources):
         r = table.rows[i - len(head)]
