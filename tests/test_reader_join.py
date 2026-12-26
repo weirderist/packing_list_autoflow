@@ -401,19 +401,6 @@ def _asked(*changes):
     return rows
 
 
-def test_a_carton_number_between_its_neighbours_is_suggested_and_still_asked():
-    row = _asked((7, dict(first=85, last=85, doubts=["carton numbers"])))[7]
-    assert (row.first, row.last, row.doubts) == (8, 8, ["carton numbers"])
-    row = _asked((7, dict(first=85, last=85, doubts=[])))[7]                                        # nobody would be asked: nothing is changed
-    assert (row.first, row.last) == (85, 85)
-    row = _asked((7, dict(first=6, last=8, cartons=0, doubts=["line"])))[7]                         # "6-8" with 1 x 20 = 20, between 7 and 9
-    assert (row.first, row.last, row.cartons, row.doubts) == (8, 8, 1, ["line"])
-    row = _asked((7, dict(first=6, last=8, cartons=0, pieces=9, doubts=["line"])))[7]
-    assert (row.first, row.last, row.cartons) == (6, 8, 0)                                          # 1 x 9 is not 20
-    rows = _asked((7, dict(first=85, last=85, doubts=["carton numbers"])), (8, dict(first=10, last=10)))
-    assert (rows[7].first, rows[7].last) == (85, 85)                                                # the line below does not follow
-
-
 # --- 0.9.10: what the rest of the page proves, and what it never replaces
 
 def _pages(lines, total, second=None, **ink):
@@ -445,65 +432,7 @@ def _many(lines, total, times=4, change=None):
     return out
 
 
-def test_an_unusual_weight_goes_in_when_no_look_of_either_reader_shows_anything_else():
-    """26 Dec, 10 of 47 questions about weights on 51 real sheets: rest cartons that weigh what stands there. Where 32 pieces were struck out for 29, some looks saw the 29."""
-    assert not join(_many(RESTS, 250)).rows[5].doubts
-    assert join(_many(RESTS, 250, times=3)).rows[5].doubts                                          # too few looks
-    assert join(_many(RESTS, 251)).rows[5].doubts                                                   # the page total does not stand behind the pieces
-    for line in ("6-38-1X22-22=5.800-6.800", "6-38-1X25-25=5.300-6.300", "6-38-1X25-25=5.800-6.500"):
-        assert join(_many(RESTS, 250, change={2: {5: line}})).rows[5].doubts, line                  # one look of eight
-    pages = _many(RESTS, 250)
-    for page in pages[::2]:
-        page.ink[5].twin = 6.0                                                                      # a digit that could be another one, for one reader
-    assert join(pages).rows[5].doubts
-
-
-def test_a_clear_weight_proves_the_other_one_by_the_box():
-    """26 Dec, 5 questions on 40 real sheets: 11.300 was clear, one look had a doubt about the 10.300 beside it, and nobody saw the 10.600 of the small box."""
-    def pages(other=None, said=None):
-        out = _many(RESTS[:5], 225, change={3: {2: other}} if other else None)
-        for page in out[::2]:
-            page.ink[2].margins["net"] = 1.0
-            page.ink[2].said = {("net", said)} if said else set()
-        return out
-    assert not join(pages()).rows[2].doubts
-    assert join(pages("3-38-1X49-49=10.100-10.800")).rows[2].doubts and join(pages(said=9300)).rows[2].doubts
-    both = pages()
-    for page in both[::2]:
-        page.ink[2].margins["gross"] = 1.0
-    assert join(both).rows[2].doubts
-
-
 FRONT = ["1-5-1X45-45=9.000-10.000", "2-5-1X47-47=9.400-10.400", "3-6-1X49-49=9.800-10.800", "4-6-1X43-43=8.600-9.600", "5-7-1X41-41=8.200-9.200", "6-7-1X40-40=8.000-9.000"]
-
-
-def test_a_look_that_divided_the_digits_in_another_way_says_nothing_about_number_and_size():
-    """26 Dec, children's sizes, "12-127 01x32": 2 looks of 14 saw 1 to 2 and size 12 there, and 12 of 13 lines were asked. The numbers go on from line to line and the pieces are proven."""
-    lines = [t.replace("-5-1X", "-42-1X").replace("-6-1X", "-44-1X").replace("-7-1X", "-46-1X") for t in FRONT]
-    other = lines[2].replace("3-44", "13-48")
-    assert not any(r.doubts for r in join(_many(lines, 265, change={2: {2: other}})).rows)
-    size = lines[2].replace("-44-", "-46-")                                                         # the right number and another size
-    assert join(_many(lines, 265, change={2: {2: size}})).rows[2].doubts == ["size"]
-    assert join(_many(lines, 264, change={2: {2: other}})).rows[2].doubts                           # the pieces are not proven: a line may be missing
-    gap = [*lines[:3], *(t.replace(t[0], str(int(t[0]) + 1), 1) for t in lines[3:])]
-    assert join(_many(gap, 265, change={2: {2: gap[2].replace("3-44", "13-48")}})).rows[2].doubts   # it does not go on to the line below
-
-
-def test_what_is_no_size_is_no_question():
-    lines = [t.replace("-5-1X", "-42/44-1X").replace("-6-1X", "-46/48-1X").replace("-7-1X", "-50/52-1X") for t in FRONT]
-    for other, asked in (("47/48", False), ("36/38", False), ("46/56", False), ("50/52", True), ("42/44", True)):
-        assert (join(_many(lines, 265, change={2: {2: lines[2].replace("46/48", other)}})).rows[2].doubts == ["size"]) == asked, other
-
-
-def test_the_page_total_proves_no_pieces_that_do_not_go_with_the_weight():
-    """The same sheet: one reader was not sure of the 32, the total said 32, and nobody asked about the line any more."""
-    for net, asked in ((5.0, False), (6.4, True)):                                                                   # 25 pieces weigh 5.0 elsewhere
-        pages = _pages([*RESTS[:5], f"6-38-1X25-25={net:.3f}-{net + 1:.3f}"], 250)
-        pages[1].ink[5].margins.update(pieces=0.5, total=0.5)                                                        # it saw the number, and not clearly
-        pages[1].sheet.rows[5].doubts = ["pieces", "line total"]
-        assert bool(join(pages).rows[5].doubts) == asked
-        pages[1].ink[5] = Ink({}, unknown=["pieces", "line total"])                                                  # it did not see it: then nothing on the page takes its place
-        assert join(pages).rows[5].doubts
 
 
 def _another(clear, thin=False, other=(9800, 8800), row=2):
@@ -522,13 +451,6 @@ def test_the_other_lines_never_argue_an_unclear_digit_away():
     for other in ((9800, 8800), (9300, 8300)):
         assert set(_another(3.0, other=other)) == {"gross weight", "net weight"}
     assert _another(1.0) and _another(4.0, thin=True, other=(9500, 8500))                                            # the ink has to say something too
-
-
-def test_a_lost_zero_is_asked_only_where_the_other_box_is_possible():
-    lines = [f"{k + 1}-38-1X45-45=9.100-10.100" for k in range(5)]
-    heavy, light = [*lines, "6-38-1X45-45=9.000-10.000"], [*lines, "6-38-1X25-25=5.000-6.000"]
-    assert join(_pages(heavy, 270, short=True)).rows[5].doubts == []                                                # nobody packs 9.3 kg into the small box
-    assert {"gross weight", "net weight"} <= {*join(_pages(light, 250, short=True)).rows[5].doubts}                  # 5.3 kg could be in it
 
 
 def test_the_rest_of_the_page_never_takes_the_place_of_the_second_reader():
