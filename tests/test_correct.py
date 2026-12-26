@@ -65,6 +65,20 @@ def test_a_person_can_confirm_an_unusual_weight_but_not_a_sum():
     assert not correct.judge(rec, {**form, "confirmed": said + wrong})[1]["ok"]
 
 
+def test_a_net_weight_that_was_left_empty_has_to_be_typed():
+    """Neither "This is right" nor Enter anyway gets past it."""
+    sheet = good(A)
+    want, sheet.rows[1].net, sheet.rows[1].doubts = sheet.rows[1].net, 0, ["gross weight", "net weight"]
+    rec, form = record(sheet), correct.as_form(record(sheet))
+    assert form["rows"][1]["net"] == "" and form["rows"][1]["gross"]
+    form["rows"][1]["seen"] = True
+    for click in ({}, {"anyway": True}):
+        answer = correct.judge(rec, {**form, **click})[1]
+        assert not answer["ok"] and any("write the net weight" in p["text"] and p["row"] == 1 and not p["confirm"] for p in answer["problems"])
+    form["rows"][1]["net"] = checks.kg(want)
+    assert correct.judge(rec, form)[1]["ok"]
+
+
 def test_unclear_lines_count_only_after_a_person_compared_them():
     sheet = good(A)
     sheet.rows[1].doubts, sheet.doubts = ["net weight"], ["order number"]

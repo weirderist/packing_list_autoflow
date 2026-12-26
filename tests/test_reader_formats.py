@@ -37,6 +37,28 @@ def test_a_line_whose_number_cannot_be_read_is_counted_on_and_asked():
     assert fields(row) == (8, 8, "40/42", 1, 15, 15, 5100, 4400) and "carton numbers" in row.doubts
 
 
+def turned(row):
+    front, _, weights = row.rpartition("-")
+    return f"{front}-{' '.join(reversed(weights.split()))}"
+
+
+@pytest.mark.parametrize("k", [1, 3, 5])
+def test_net_and_gross_are_never_turned_round(k):
+    """26 Dec: "7.200 8.200" was shown as gross 8.200 and net 7.200, a person clicked "This is right", and it stood in the ERP. The paper meant net 6.200."""
+    was = read(ROWS).sheet.rows[k]
+    seen = read([*ROWS[:k], turned(ROWS[k]), *ROWS[k + 1:]])
+    sheet = join([seen, seen])
+    row = sheet.rows[k]
+    assert (row.gross, row.net) == (was.net, 0) and {"gross weight", "net weight"} <= {*row.doubts} and [p.row for p in check(sheet)] == [k]
+    assert all((r.gross, r.net) == (w.gross, w.net) and not r.doubts for i, (r, w) in enumerate(zip(sheet.rows, read(ROWS).sheet.rows)) if i != k)
+
+
+def test_a_page_that_writes_net_first_is_read_as_it_is():
+    seen = read([turned(r) for r in ROWS])
+    sheet = join([seen, seen])
+    assert [(r.gross, r.net) for r in sheet.rows] == [(r.gross, r.net) for r in read(ROWS).sheet.rows] and check(sheet) == []
+
+
 def test_a_clear_table_is_not_touched():
     seen = read()
     assert all(not ink.assumed for ink in seen.ink) and check(join([seen, seen])) == []

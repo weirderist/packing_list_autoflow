@@ -68,7 +68,7 @@ def test_the_erp_settles_an_unclear_order_number(office):
     office.engine._load_parts = lambda: Parts(read_photo, lambda s: Session(for_erp(ErpSettings, s), s.practice, headless=True, patience=6), StopBatch, lists_orders=True)
     office.engine.start()
     got = finish(office.engine)
-    assert seen == [6] * 4 and sorted(s for s, _, _ in got.values()) == ["already", "already", "already", "entered"], got
+    assert seen == [7] * 4 and sorted(s for s, _, _ in got.values()) == ["already", "already", "already", "entered"], got
     assert office.erp.save_requests == 1
 
 

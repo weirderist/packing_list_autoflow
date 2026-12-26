@@ -386,11 +386,3 @@ def test_a_carton_number_between_its_neighbours_is_suggested_and_still_asked():
     assert (row.first, row.last) == (85, 85)
     rows = _asked((7, dict(first=85, last=85, doubts=["carton numbers"])), (8, dict(first=10, last=10)))
     assert (rows[7].first, rows[7].last) == (85, 85)                                                # the line below does not follow
-
-
-def test_a_seven_like_a_nine_is_not_taken_for_net_before_gross():
-    both = ["gross weight", "net weight"]
-    row = _asked((4, dict(gross=9200, net=8200, doubts=both)))[4]                                   # the paper says 8.200 7.200, and the 7 looks like a 9
-    assert (row.gross, row.net, row.doubts) == (8200, 7200, both)
-    assert [(r.gross, r.net) for r in _asked((4, dict(gross=9200, net=8200, doubts=[])))][4] == (9200, 8200)
-    assert [(r.gross, r.net) for r in _asked((4, dict(gross=8300, net=7300, doubts=both)))][4] == (8300, 7300)        # it fits as it stands

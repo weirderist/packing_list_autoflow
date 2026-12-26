@@ -583,6 +583,8 @@ class Engine:
             found = self.known
         except Exception:
             log.exception("the lists of orders and entries")
+            if self._known_from[0] == chosen.erp_url:                   # never "the ERP has no orders" only because it could not be asked
+                found = self.known
         with self.changed:
             self.known, self._known_from = found, (chosen.erp_url, time.monotonic())
             self._looked_for |= self._unclear()

@@ -920,6 +920,7 @@ def parse(lines: list[Written]) -> Parsed:
         if g is not None and 2 * known.count(g) <= len(known) and len(set(known)) > 1:
             _doubt(row.doubts, NAMES["gross"])
             _doubt(row.doubts, NAMES["net"])
+            row.turned = True                                           # see join._not_turned()
 
     if totals:
         sheet.total, out.head["total"] = totals[-1][0], min(s for _, s in totals)

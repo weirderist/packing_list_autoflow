@@ -338,6 +338,16 @@ def test_a_window_that_somebody_closes_does_not_leave_the_login_open(erp, settin
     assert run(settings, sheet()).state == "already" and erp.save_requests == 1
 
 
+def test_a_window_that_somebody_closes_while_the_lists_are_read(erp, settings):
+    """26 Dec, on purpose: it was called a fault of the program."""
+    with Session(settings, practice=False, headless=True, patience=6) as s:
+        plain = s._settled_rows
+        s._settled_rows = lambda: (s.page.close(), plain())[1]
+        with pytest.raises(StopBatch, match="window was closed.*Press Resume") as stop:
+            s.known()
+        assert not stop.value.passing
+
+
 @pytest.mark.parametrize("practice", [True, False])
 def test_the_window_says_what_it_is_and_the_label_is_in_nobodys_way(erp, settings, practice):
     with Session(settings, practice=practice, headless=True, patience=6) as s:

@@ -85,6 +85,7 @@ def join(readings: Sequence[Parsed], limit: float = LIMIT, development: bool = F
         return out
     else:
         out.rows = [_row(*pair, limit, single) for pair in zip(looks[0].sheet.rows, looks[1].sheet.rows, looks[0].sure, looks[1].sure)]
+        _not_turned(out.rows, looks)
     _join_total(out, readings[::2], readings[1::2], limit)
     return out
 
@@ -452,12 +453,8 @@ def _elsewhere(one: dict[tuple, list], two: dict[tuple, list], value: tuple) -> 
     return {f for seen in (one, two) for other, looks in seen.items() if any(ink.margins for ink, _ in looks) for f, a, b in zip(FIELDS, other, value) if a != b}
 
 
-MISREAD = {9: (7, 4), 7: (9, 1), 4: (9, 7), 1: (7, 4)}       # first digits of a weight that one hand writes alike
-
-
 def _suggested(rows: list[Row]) -> None:
-    """Better numbers to show a person where the program asks anyway. No doubt is taken away, and no line without a doubt is touched.
-    A dash that touches the 8 made carton 85 of it, between 7 and 9. And a 7 that looks like a 9, in "8.400 7.400", looked like net before gross, 9.400 and 8.400."""
+    """Better carton numbers to show a person where the program asks anyway: a dash that touches the 8 made carton 85 of it, between 7 and 9. No doubt is taken away, and no line without a doubt is touched."""
     clear = lambda k: NAMES["first"] not in rows[k].doubts and LINE not in rows[k].doubts
     for k, row in enumerate(rows):
         if NAMES["first"] in row.doubts and row.cartons and (not k or clear(k - 1)):
@@ -465,18 +462,17 @@ def _suggested(rows: list[Row]) -> None:
             end = first + row.cartons - 1
             if (first, end) != (row.first, row.last) and (rows[k + 1].first == end + 1 and clear(k + 1) if k + 1 < len(rows) else row.last < first):
                 row.first, row.last = first, end
-    weights = {NAMES["gross"], NAMES["net"]}
-    sound = [k for k, row in enumerate(rows) if not row.doubts]
-    if len(sound) < 5:
-        return
-    full = Counter(rows[k].gross - rows[k].net for k in sound).most_common(1)[0][0]
+
+
+def _not_turned(rows: list[Row], looks: Sequence[Parsed]) -> None:
+    """A line whose net stands above its gross, on a page that writes gross first: "8.400 9.400", where the 9 is a 7, or the writer's slip. Turned round it is 9.400 and 8.400, looks right, and a person
+    said "This is right" to it: carton 48 of a real entry got 8.200 and 7.200 instead of 7.200 and 6.200 (26 Dec). So the net is left out, and a person has to type it from the paper."""
     for k, row in enumerate(rows):
-        gross, net = row.net, row.net - full
-        if weights <= {*row.doubts} and LINE not in row.doubts and net > 0 and net // 1000 in MISREAD.get(row.gross // 1000, ()):
-            strange = lambda g, n: D.against_the_others([*rows[:k], replace(row, gross=g, net=n), *rows[k + 1:]], sound)[k]
-            if strange(row.gross, row.net) > 3 and strange(gross, net) < 1.5:
-                row.gross, row.net = gross, net
-                vars(row).pop("votes", None)                             # they were for the other weights
+        same = [r for r in (p.sheet.rows[k] for p in looks) if (r.gross, r.net) == (row.gross, row.net)]
+        if row.net and 2 * sum(getattr(r, "turned", False) for r in same) > len(same):
+            row.gross, row.net = row.net, 0
+            D._weights_doubt(row)
+            vars(row).pop("votes", None)
 
 
 def _rows(first: Sequence[Parsed], second: Sequence[Parsed], limit: float, limits: D.Limits = D.LIMITS) -> tuple[list[Row], bool, list[int]]:
@@ -546,6 +542,7 @@ def _rows(first: Sequence[Parsed], second: Sequence[Parsed], limit: float, limit
     for k, found in votes.items():
         if found: rows[k].votes = found                                           # for over.py: a number that was written over needs more of them
     _suggested(rows)
+    _not_turned(rows, (*first, *second))
     return rows, all(sum(pair[i].cost for pair in agreed.values()) <= limits.page for i in (0, 1)), weak
 
 

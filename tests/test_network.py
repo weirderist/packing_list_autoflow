@@ -67,6 +67,20 @@ def test_a_line_that_breaks_before_save_is_no_fault_of_the_sheet(erp, session, s
 
 
 @pytest.mark.parametrize("mute", [False, True], ids=["breaks", "no answer"])
+def test_a_script_of_the_entry_page_that_gets_lost_is_no_fault_of_the_sheet(erp, session, mute):
+    """Without it the page never fills. The sheet was skipped: "The ERP did not show the order details"."""
+    session.page.context.route("**/AxonScripts/*", lambda route: route.continue_())             # as if it were not in the browser's memory yet
+    break_at(erp, session, "_to_entry", pattern="AxonScripts", mute=mute)
+    try:
+        assert session.enter(sheet()).state == "entered"                    # the page could do without it
+    except StopBatch as stop:
+        assert stop.passing and "internet connection" in str(stop) and erp.save_requests == 0
+        erp.cut = ""
+        assert session.enter(sheet()).state == "entered"
+    assert erp.broken and erp.save_requests == 1
+
+
+@pytest.mark.parametrize("mute", [False, True], ids=["breaks", "no answer"])
 def test_an_entry_is_never_overlooked_because_the_list_did_not_come(erp, session, mute):
     """A person has entered this order by hand. The page of the list opens, but its lines get lost on the way: it looks like an empty list."""
     erp.saved.append(dict(BY_HAND))

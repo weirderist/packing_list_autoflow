@@ -166,6 +166,7 @@ class Session:
         self.picture = b""                       # the ERP page at the step that failed, for reports.py
         self._pictures = pictures                # False: no report will be sent, so no time is spent on it
         self._asked: dict[object, float] = {}    # requests that the ERP has not answered yet -> since when
+        self._scripts: dict[object, float] = {}  # the same for the scripts of its pages: without them a page never fills
         self._list_at = -math.inf                # when a saved sheet was found in the list, while that list is still open
         self._refused = False                    # one was answered with an error: an empty list proves nothing then
         self._lost = False                       # one was lost on the way since the page was opened
@@ -193,7 +194,7 @@ class Session:
         self.page.on("dialog", self._on_message)
         self.page.on("response", self._on_response)
         self.page.on("request", self._on_request)
-        self.page.on("requestfinished", lambda request: self._asked.pop(request, None))
+        self.page.on("requestfinished", lambda request: (self._asked.pop(request, None), self._scripts.pop(request, None)))
         self.page.on("requestfailed", self._on_failed)
         return self
 
@@ -274,19 +275,25 @@ class Session:
     def _brings_data(self, request) -> bool:
         return request.resource_type in DATA and request.url.startswith(self.origin + "/")
 
+    def _is_script(self, request) -> bool:
+        return request.resource_type == "script" and request.url.startswith(self.origin + "/")
+
     def _on_request(self, request) -> None:
         if self._brings_data(request):
             self._asked[request] = time.monotonic()
+        elif self._is_script(request):
+            self._scripts[request] = time.monotonic()
 
     def _on_failed(self, request) -> None:
         self._asked.pop(request, None)
+        self._scripts.pop(request, None)
         # Given up because the page went on, or held back by our own gate: not lost.
-        if self._brings_data(request) and "ERR_ABORTED" not in (request.failure or "") and not CHANGES.search(request.url):
+        if (self._brings_data(request) or self._is_script(request)) and "ERR_ABORTED" not in (request.failure or "") and not CHANGES.search(request.url):
             self._lost = True
 
     def _broke(self) -> bool:
         """A request was lost, or waits for its answer for too long. Asked only when a step has failed or a list is empty: then the page says nothing about the sheet."""
-        return self._lost or any(time.monotonic() - since > SILENT for since in self._asked.values())
+        return self._lost or any(time.monotonic() - since > SILENT for since in (*self._asked.values(), *self._scripts.values()))
 
     def _said(self) -> str:
         """What the ERP told us, in its message window or in a browser message."""
@@ -412,6 +419,7 @@ class Session:
         while True:
             self._lost = self._refused = False
             self._asked.clear()
+            self._scripts.clear()
             try:
                 self.page.goto(url, wait_until="domcontentloaded", timeout=2000 * self.patience)
                 return
@@ -603,6 +611,14 @@ class Session:
 
     def known(self) -> Known:
         """Every order that the ERP knows, with its styles, and every packing list in it. Only looks: nothing is typed or chosen."""
+        try:
+            return self._known()
+        except BrowserError as e:
+            if self.page.is_closed():                                   # by a person, or because the program stops
+                raise StopBatch(CLOSED) from e
+            raise
+
+    def _known(self) -> Known:
         self._open_list()
         entries: dict[str, list[Entry]] = {}
         for row in self._settled_rows():

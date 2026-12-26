@@ -394,6 +394,20 @@ def test_without_the_lists_everything_goes_on_as_before(run):
     assert r.states() == ["entered", "skipped"] and r.world.saved == [A]
 
 
+def test_lists_that_do_not_come_again_leave_the_old_ones(run):
+    """26 Dec: the ERP window was closed while the lists were read. After that the program believed that the ERP had no orders and no entries."""
+    r = run()
+    r.world.known = lists(A + " " + B)
+    r.go(A)
+    r.wait()
+    before = r.engine.known
+    r.world.known, r.engine._known_from = "broken", (r.engine._known_from[0], -1e9)
+    copied = r.world.copied
+    r.go(B)
+    r.wait()
+    assert r.world.copied > copied and r.engine.known == before and before.orders and r.world.saved == [A, B]
+
+
 def test_an_unclear_save_is_settled_by_the_list(run):
     r = run()
     r.world.known = lists("100000777 100000888 " + A)
