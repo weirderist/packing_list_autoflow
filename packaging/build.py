@@ -53,8 +53,8 @@ BROWSER_HASH = "ad5d675f6e3c43bcb0f1ed2ca685c9f72ec92227661688460547e2857867dff6
 BROWSER_LANGUAGES = ("en-US.pak", "en-GB.pak", "hi.pak")
 COMPILE = "import compileall, py_compile, sys; compileall.compile_dir(sys.argv[1], quiet=2, invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)"
 LONGEST = 150        # characters of a path inside the package, so that it fits under a long user name (Windows allows 260)
-MODELS, READERS = ROOT / "packflow/reader/models", ("reader_a.onnx", "reader_a_heading.onnx", "reader_b.onnx", "reader_b_heading.onnx", "reader_a2.onnx", "reader_b2.onnx",
-                                                               "reader_a_table.onnx", "reader_b_table.onnx")      # trained here, not in git
+MODELS, READERS = ROOT / "packflow/reader/models", ("reader_a.onnx", "reader_a_heading.onnx", "reader_b.onnx", "reader_b_heading.onnx", "reader_a2.onnx", "reader_b2.onnx")      # trained here, not in git
+FOR_TABLE = ("reader_a_table.onnx", "reader_b_table.onnx")              # only when our own printed table has passed its safety test: without them a person compares it, see forms.py
 RUNTIME_DLLS = ("msvcp140.dll", "msvcp140_1.dll")
 # Not needed at run time. The browsers are not in the package at all: the program uses the Chrome or Edge of the PC.
 LEFT_OUT = re.compile(r"""
@@ -77,6 +77,10 @@ def main(release: bool, version: str = "", out: Path = OUT, kind: Kind = NEW) ->
         if release:
             sys.exit(f"These reader files are missing in {MODELS}: {', '.join(missing)}")
         print(f"WITHOUT {', '.join(missing)}: this package cannot read photos and fails its self-test")
+    there = [name for name in FOR_TABLE if (MODELS / name).is_file()]
+    if len(there) == 1:
+        sys.exit(f"Only {there[0]} is there: both readers of the printed table are needed, or none")
+    print("WITH the readers of the printed table: it goes in by itself" if there else "Without the readers of the printed table: a person compares it")
     folder = out / f"package{kind.edition}"
     shutil.rmtree(folder, ignore_errors=True)
     add_python(folder, out / "downloads", kind)
@@ -198,7 +202,7 @@ def add_program(folder: Path, version: str) -> None:
             target = folder / "app" / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, target)
-    for name in READERS:
+    for name in READERS + FOR_TABLE:
         if (MODELS / name).is_file():
             target = folder / "app/packflow/reader/models" / name
             target.parent.mkdir(exist_ok=True)
