@@ -68,7 +68,7 @@ def join(readings: Sequence[Parsed], limit: float = LIMIT, development: bool = F
         _doubt(out.doubts, LINES)
         out.rows = deepcopy(one.rows)
     elif all(len(p.ink) == len(p.sheet.rows) for p in looks) and not single:
-        out.rows, near, weak, unusual = _rows(looks[::2], looks[1::2], limit)
+        out.rows, near, weak = _rows(looks[::2], looks[1::2], limit)
         _by_the_numbers_around(out.rows, looks)
         alone = Sheet()
         _join_total(alone, readings[::2], readings[1::2], limit)
@@ -80,8 +80,6 @@ def join(readings: Sequence[Parsed], limit: float = LIMIT, development: bool = F
         if not counted or TOTAL in out.doubts or out.total != lines or not _proves(readings[::2], readings[1::2], lines):
             for k in weak:                                              # the page total does not stand behind the pieces
                 _doubt(out.rows[k].doubts, NAMES["pieces"])
-            for k in unusual:
-                D._weights_doubt(out.rows[k])
         if clear and not near:                                          # every line is clear, but too many signs had to be bent for it
             _doubt(out.doubts, TOTAL)
         return out
@@ -285,7 +283,11 @@ def _by_the_page_total(rows: list[Row], total: int, looks: Sequence[Parsed]) -> 
             row.pieces, row.total = left // row.cartons, left
     if sum(r.total for r in rows) == total and all(r.cartons * r.pieces == r.total for r in rows) and (len(open_) == 1 or len(open_) == 2 and all(
             p.ink[k].unknown or p.sheet.rows[k].total == rows[k].total for k in open_ for p in looks)) and all(_both_saw(looks, k, pieces=rows[k].pieces, total=rows[k].total) for k in open_):
+        strange = D.against_the_others(rows, [k for k, r in enumerate(rows) if not r.doubts])
         for k in open_:
+            if strange[k] > D.ODD:                                      # 32 pieces were struck out for 29, and the total was left as it was: only the weight tells
+                D._weights_doubt(rows[k])
+                continue
             rows[k].doubts = [d for d in rows[k].doubts if d not in names or d in getattr(rows[k], "firm", ())]
     if sum(r.total for r in rows) == total and rows[0].first == 1 and not any(names & {*r.doubts} or r.cartons * r.pieces != r.total for r in rows):
         ends = [0]                                                      # no line is missing, so the cartons count themselves
@@ -375,7 +377,7 @@ def _clearest(seen: dict[tuple, list], value: tuple) -> tuple[Ink, dict[str, flo
     sure = {f: max(known.get(f, 0.0) for _, known in looks) for f in FIELDS}
     if not inks:
         return Ink({}), sure                                            # breaks a rule: only parse.py could read it
-    margins, twin, one = {f: max(i.margins[f] for i in inks) for f in FIELDS}, max(i.twin for i in inks), max(i.one for i in inks)
+    margins, twin, one, less = {f: max(i.margins[f] for i in inks) for f in FIELDS}, max(i.twin for i in inks), max(i.one for i in inks), 0.0
     for other, looks_ in seen.items():
         rivals = [ink for ink, _ in looks_ if ink.margins]
         if other == value or not rivals:
@@ -384,9 +386,16 @@ def _clearest(seen: dict[tuple, list], value: tuple) -> tuple[Ink, dict[str, flo
             if other[k] != value[k]:
                 margins[f] -= max(i.margins[f] for i in rivals)
         if other[-2:] != value[-2:]:
-            twin -= max(min(i.twin, D.DEPTH) for i in rivals)
+            less += max(min(i.twin, D.DEPTH) for i in rivals)
+    each = [i for k, i in enumerate(inks) if i not in inks[:k]]
+    others = None
+    if all(i.others is not None for i in each):                         # as `twin` and `steady`, for each other pair of weights by itself: (best look, middle look, thin)
+        others = {v: (max(some) - less, statistics.median(some), any(i.others[v][1] for i in each if v in i.others)) for v in {v for i in each for v in i.others}
+                  for some in [[i.others[v][0] for i in each if v in i.others]]}
+    twin -= less
     steady = statistics.median(i.twin for k, i in enumerate(inks) if i not in inks[:k])
-    return Ink(margins, twin, one, any(i.bare for i in inks), min(i.cost for i in inks), set.intersection(*(i.mended for i in inks)), steady=steady, short=all(i.short for i in inks)), sure
+    return Ink(margins, twin, one, any(i.bare for i in inks), min(i.cost for i in inks), set.intersection(*(i.mended for i in inks)), steady=steady, short=all(i.short for i in inks),
+               others=others), sure
 
 
 HEAVY, LIKE = 5000, (0, 1, 5)   # grams, and the tenths of the gross weight that may be a 3, 4 or 8: a small carton with so much in it is asked then. 5 of 13 weights that all
@@ -492,7 +501,6 @@ def _not_turned(rows: list[Row], looks: Sequence[Parsed]) -> None:
             vars(row).pop("votes", None)
 
 
-PLAIN = 10.0                    # nats: digits of a weight that nobody can take for others. A weight that does not go with its pieces needs that, and the page total for the pieces
 OTHER_BOX = 5.0                 # nats: a carton that is so unlikely does not exist: 9.3 kg in the small box
 
 
@@ -507,9 +515,35 @@ def _may_be_short(rows: list[Row], i: int, sound: Sequence[int]) -> bool:
     return min(odd(row.gross, row.gross - other), odd(row.net + other, row.net)) - odd(row.gross, row.net) < OTHER_BOX
 
 
-def _rows(first: Sequence[Parsed], second: Sequence[Parsed], limit: float, limits: D.Limits = D.LIMITS) -> tuple[list[Row], bool, list[int], list[int]]:
+FAR, SOME = 4.0, 2.5             # nats: how much the other lines can say against another weight, and what the ink has to say in any case. On 92 real sheets 2 of 100 weights lie 3.5 to 7
+                                # deviations away from what the other lines foretell: so "it does not fit" is worth 3.9 to 4.7 nats, however far away it is
+
+
+def _may_be_another(x: Ink, y: Ink, rows: list[Row], i: int, sound: Sequence[int], least: float) -> bool:
+    """A digit of both weights is not quite clear for a reader: 8.200 and 7.200, or 8.800 and 7.800. What the other lines foretell counts too: 7.8 kg do not go with these pieces."""
+    if x.others is None or y.others is None:
+        return True
+    row = rows[i]
+
+    def odd(gross: int, net: int) -> float:
+        tried = [*rows[:i], replace(row, gross=gross, net=net), *rows[i + 1:]]
+        return min(FAR, D.against_the_others(tried, sound)[i] ** 2 / 2) + D.against_its_box(tried)[i]
+    here = odd(row.gross, row.net)
+    for weights in {**x.others, **y.others}:
+        more = None
+        for ink in (x, y):
+            best, middle, thin = ink.others.get(weights, (math.inf, math.inf, False))
+            need, steady = max(D.ONE, least) if thin else least, 0.0 if thin else STEADY
+            if best < need or middle < steady:
+                more = min(FAR, max(0.0, odd(*weights) - here)) if more is None else more
+                if best < max(SOME, need - more) or middle < max(min(SOME, steady), steady - more):
+                    return True
+    return False
+
+
+def _rows(first: Sequence[Parsed], second: Sequence[Parsed], limit: float, limits: D.Limits = D.LIMITS) -> tuple[list[Row], bool, list[int]]:
     """The rows as both readers have them, whether they are near enough to the ink all together, and those whose pieces are only good enough when the
-    page total proves them, and those whose weight is unusual for its pieces but clear in itself. How strange a weight or a size is, is measured against the rows that both agree on: a line that one of them misread
+    page total proves them. How strange a weight or a size is, is measured against the rows that both agree on: a line that one of them misread
     proves nothing."""
     rows, agreed, others, open_ = [], {}, {}, {}
     seen = [(_seen(first, k), _seen(second, k)) for k in range(len(first[0].sheet.rows))]
@@ -545,16 +579,14 @@ def _rows(first: Sequence[Parsed], second: Sequence[Parsed], limit: float, limit
     kept = [rows[k] for k in agreed]
     sound = [i for i, (x, y) in enumerate(agreed.values()) if all(_both(x.margins[f], y.margins[f], D._need(f, limits, x.bare or y.bare)) for f in FIELDS)]
     strange, box = D.against_the_others(kept, sound), D.against_its_box(kept)
-    odd, unusual = D.uneven(kept, strange), []
+    odd = D.uneven(kept, strange)
     for i, (k, (x, y)) in enumerate(agreed.items()):
         row, least = rows[k], min(limits.weight + strange[i] ** 2 / 2 + box[i], D.TWIN)
-        if (x.short or y.short) and _may_be_short(kept, i, sound) or min(x.twin, y.twin) < least or min(x.steady, y.steady) < STEADY or min(x.one, y.one) < max(D.ONE, least):
+        if (x.short or y.short) and _may_be_short(kept, i, sound) or (
+                min(x.twin, y.twin) < least or min(x.steady, y.steady) < STEADY or min(x.one, y.one) < max(D.ONE, least)) and _may_be_another(x, y, kept, i, sound, least):
             D._weights_doubt(row)
-        elif i in odd["net"]:
-            if D.fits_its_box(row) and not {"gross", "net"} & others[k] and min(x.twin, y.twin) >= PLAIN and min(x.steady, y.steady) >= D.TWIN:
-                unusual.append(k)                                       # join() asks when the page total does not prove the pieces
-            else:
-                D._weights_doubt(row)
+        elif i in odd["net"]:                                           # asked however clear it is, and although the page total fits: 32 pieces were struck out for 29 and the total
+            D._weights_doubt(row)                                       # was left as it was (a real sheet). Only the weight told. Tried on 26 Dec without the question, and taken back
         for f in FIELDS:
             need = D._need(f, limits, x.bare or y.bare, strange[i], box[i])
             if f == "size" and i in odd["size"]:
@@ -581,7 +613,7 @@ def _rows(first: Sequence[Parsed], second: Sequence[Parsed], limit: float, limit
         if found: rows[k].votes = found                                           # for over.py: a number that was written over needs more of them
     _suggested(rows)
     _not_turned(rows, (*first, *second))
-    return rows, all(sum(pair[i].cost for pair in agreed.values()) <= limits.page for i in (0, 1)), weak, unusual
+    return rows, all(sum(pair[i].cost for pair in agreed.values()) <= limits.page for i in (0, 1)), weak
 
 
 def _open(x: Row, y: Row, one: dict[tuple, list], two: dict[tuple, list], both: list[tuple], unknown: list[str], unknown2: list[str]) -> Row:

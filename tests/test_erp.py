@@ -132,6 +132,18 @@ def test_a_supplier_who_does_not_see_internal(erp, settings):
     assert got[0].state == "skipped" and "nothing left to pack" in got[0].reason and "Internal" not in got[0].reason and got[1].state == "entered"
 
 
+def test_the_log_says_where_the_time_goes(erp, settings, caplog):
+    """26 Dec: 29 seconds for a sheet of 11 lines in practice, and nobody could see why."""
+    import logging
+    with caplog.at_level(logging.INFO), Session(settings, practice=True, headless=True, patience=6) as s:
+        assert s.enter(sheet()).state == "practised"
+        assert s.enter(replace(sheet(), order="123457200", style="T60S15-ABC-FERN-51")).state == "skipped"
+    said = [r.getMessage() for r in caplog.records]
+    assert any("browser is open after" in t for t in said) and any("signed in to the ERP after" in t for t in said)
+    assert any(t.startswith("practice of ") and "typing" in t and "list again" in t for t in said) and any(t.startswith("no entry of ") for t in said)
+    assert not any(settings.password in t or settings.user in t for t in said)
+
+
 def test_an_order_with_nothing_left_to_pack_is_told_so(erp, settings):
     got = run(settings, replace(sheet(), order="123457200", style="T60S15-ABC-FERN-51"), sheet())
     assert got[0].state == "skipped" and "nothing left to pack for order 123457200, neither under External nor under Internal" in got[0].reason and got[1].state == "entered"

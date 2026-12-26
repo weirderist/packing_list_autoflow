@@ -176,6 +176,7 @@ class Session:
 
     # --- opening and closing -------------------------------------------------------------------------------------
     def __enter__(self) -> "Session":
+        began = time.monotonic()
         _no_password_windows(self.s.profile_dir)
         no_old_windows_bar(self.s.profile_dir)
         self._pw = sync_playwright().start()
@@ -196,6 +197,7 @@ class Session:
         self.page.on("request", self._on_request)
         self.page.on("requestfinished", lambda request: (self._asked.pop(request, None), self._scripts.pop(request, None)))
         self.page.on("requestfailed", self._on_failed)
+        log.info("the browser is open after %.1f s", time.monotonic() - began)
         return self
 
     def __exit__(self, *exc) -> None:
@@ -435,6 +437,7 @@ class Session:
         return self.page.locator("input[type=password]:visible").first
 
     def _login(self) -> None:
+        began = time.monotonic()
         self.logins += 1
         self._in_use = self._inside = self._took_over = False
         if self.logins > 4:
@@ -465,6 +468,7 @@ class Session:
         self._inside = not self._in_use
         if self._in_use:
             raise StopBatch(IN_USE_TEXT, passing=True)
+        log.info("signed in to the ERP after %.1f s", time.monotonic() - began)
 
     def _open_list(self) -> None:
         for _ in range(2):
@@ -535,8 +539,12 @@ class Session:
                 raise SkipSheet(f'The ERP said: "{said}"')
             if self.practice:
                 self._open_list()
+                self._mark("list again")
+                self._log_steps("practice", sheet)
                 return Outcome("practised", "Everything fitted. Practice mode is on, so nothing was saved")
         except SkipSheet as e:
+            self._mark("until it stopped")
+            self._log_steps("no entry", sheet)
             if (e.state == "no_order" or FAILED.search(str(e)) or CAME_NOT.search(str(e))) and self._broke():      # the page did not get what it asked for: no fault of the sheet
                 raise StopBatch(BROKE, passing=True, broke=True, seen=str(e)) from e
             said = self._said()
@@ -557,11 +565,15 @@ class Session:
             saving()
         got = self._save(sheet)
         self._mark("save")
-        log.info("entry of %d lines: %s", len(sheet.rows), ", ".join(f"{name} {b - a:.1f} s" for (_, a), (name, b) in zip(self._marks, self._marks[1:])))
+        self._log_steps("entry", sheet)
         return got
 
     def _mark(self, name: str) -> None:
         self._marks.append((name, time.monotonic()))
+
+    def _log_steps(self, what: str, sheet: Sheet) -> None:
+        """Where the time went, for the reports."""
+        log.info("%s of %d lines: %s", what, len(sheet.rows), ", ".join(f"{name} {b - a:.1f} s" for (_, a), (name, b) in zip(self._marks, self._marks[1:])))
 
     def _begin(self, sheet: Sheet, known: Mapping[str, str] | None) -> None:
         """From the list to the entry of this order."""

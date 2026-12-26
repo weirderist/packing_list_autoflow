@@ -1026,7 +1026,7 @@ def _decoded(lines: list[Written], tables: Sequence[np.ndarray], limits: Limits,
     strange, box = against_the_others(page.rows), against_its_box(page.rows)
     odd = uneven(page.rows, strange)
     read = dict(zip(plain.sources, plain.sheet.rows))
-    out.ink = [Ink(margins, *_twins(tables[i], row, min(margins["gross"], margins["net"]), known), k in page.bare, cost, *_mended(row, cost, read.get(i), lines[i]), short=short_weights(lines[i].text, row.gross, row.net))
+    out.ink = [Ink(margins, *_twins(tables[i], row, min(margins["gross"], margins["net"]), known)[:2], k in page.bare, cost, *_mended(row, cost, read.get(i), lines[i]), others=_twins(tables[i], row, min(margins["gross"], margins["net"]), known)[2], short=short_weights(lines[i].text, row.gross, row.net))
                for k, (row, margins, i, cost) in enumerate(zip(page.rows, page.margins, table.at, page.costs))]
     for i, (row, margins) in enumerate(zip(page.rows, page.margins)):
         if out.ink[i].short or _one_doubt(out.ink[i], min(limits.weight + strange[i] ** 2 / 2 + box[i], TWIN)):
@@ -1102,8 +1102,8 @@ def _line_by_line(out: Parsed, table: Table, meanings: dict, limits: Limits, tab
                 one.values = (*one.values[:2], above[0], *one.values[3:])
                 one.margins["size"] = min(one.margins["size"], above[1])
             row, known = Row(*one.values), {f: sureness(m) for f, m in one.margins.items()}
-            ink.append(Ink(one.margins, *_twins(tables[i], row, min(one.margins["gross"], one.margins["net"]), memory), one.bare, one.cost, *_mended(row, one.cost, plain[i][0] if i in plain else None, lines[i]),
-                           [] if row.size else [NAMES["size"]], short=short_weights(lines[i].text, row.gross, row.net)))
+            ink.append(Ink(one.margins, *_twins(tables[i], row, min(one.margins["gross"], one.margins["net"]), memory)[:2], one.bare, one.cost, *_mended(row, one.cost, plain[i][0] if i in plain else None, lines[i]),
+                           [] if row.size else [NAMES["size"]], others=_twins(tables[i], row, min(one.margins["gross"], one.margins["net"]), memory)[2], short=short_weights(lines[i].text, row.gross, row.net)))
             for f, margin in one.margins.items():
                 if margin < _need(f, limits, one.bare) or f == "size" and not row.size:
                     _doubt(row.doubts, NAMES[f])
@@ -1187,7 +1187,7 @@ TWIN = 8.0                      # nats: the most that is asked of a digit that s
 ONE = 9.0                       # and always of a 1 that may be a 4 or a 7: a thin 4 was read as 1 by both readers with 7.4 and 8.6 (7 of 10 errors in 10,369 made-up pages)
 
 
-def _twins(prob: np.ndarray, row: Row, least: float, known: dict | None = None) -> tuple[float, float]:
+def _twins(prob: np.ndarray, row: Row, least: float, known: dict | None = None) -> tuple[float, float, dict | None]:
     """See _same_digits(). A line that is as it was in the look before is not weighed again."""
     return _once(known, ("twins", id(prob), row.gross, row.net, least), prob, lambda: _same_digits(prob, row, least))
 
@@ -1205,20 +1205,21 @@ def _runs(best: list[int]) -> tuple[list[int], list[int]]:
     return starts, ends + [len(best)] if last else ends
 
 
-def _same_digits(prob: np.ndarray, row: Row, least: float) -> tuple[float, float]:
+def _same_digits(prob: np.ndarray, row: Row, least: float) -> tuple[float, float, dict | None]:
     """One hand wrote both weights: when the same digit in gross and net could be the same other digit (9.4 and 8.4 read as 9.1 and 8.1), the page's rules
     hold for both, and the ink counts once, not twice. How clear the clearer of the two signs is, where that is least; and the same for a 1 that could
-    be a 4 or a 7. `least`: how clear the weights are by their margins."""
+    be a 4 or a 7. `least`: how clear the weights are by their margins. Third: every such other pair of weights, see Ink.others."""
     twin = one = math.inf
+    others: dict[tuple, tuple] = {}
     shared = {*str(row.gross // 100)} & {*str(row.net // 100)}
     if not shared:
-        return twin, one
+        return twin, one, others
     best = prob.argmax(1).tolist()
     starts, ends = _runs(best)
     text = "".join(SIGNS[best[t]] for t in starts)
     where = _weight_digits(text, row.gross, row.net)
     if not where:                                                       # changing the digit in both weights costs at least the margin: the clearer one has half of it
-        return least / 2, least / 2 if "1" in shared else one
+        return least / 2, least / 2 if "1" in shared else one, None
     edges = [0] + [(b + a) // 2 for b, a in zip(ends, starts[1:])] + [len(best)]
     seen = {k: np.log(np.maximum(prob[edges[k]:edges[k + 1]].max(0).astype(float), 1e-12)) for part in where for k, *_ in part}
     for (i, own, high), (j, own2, low) in itertools.product(*where):
@@ -1228,9 +1229,11 @@ def _same_digits(prob: np.ndarray, row: Row, least: float) -> tuple[float, float
             clear = max(float(seen[k][AT[own]] - seen[k][AT[d]]) for k in (i, j))
             thin = own == 1 and d in (4, 7)
             gross, net = row.gross + (d - own) * high, row.net + (d - own) * low
-            if clear < (one if thin else twin) and gross - net in WEIGHS and 0 < net and gross <= MOST:
-                twin, one = (twin, clear) if thin else (clear, one)
-    return twin, one
+            if gross - net in WEIGHS and 0 < net and gross <= MOST:
+                others[gross, net] = min((clear, thin), others.get((gross, net), (math.inf, thin)))
+                if clear < (one if thin else twin):
+                    twin, one = (twin, clear) if thin else (clear, one)
+    return twin, one, others
 
 
 Digits = "list[tuple[int, int, int]]"         # place in the text, digit, what it is worth in grams

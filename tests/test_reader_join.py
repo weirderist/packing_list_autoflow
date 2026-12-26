@@ -103,14 +103,12 @@ def test_one_look_that_saw_something_else(line, total, doubt):
     assert join(out).rows[0].doubts == ([doubt] if doubt else [])
 
 
-@pytest.mark.parametrize("proved", [False, True])
-def test_pieces_that_do_not_fit_the_weight_are_marked_too(proved):
-    """51 pieces were read as 59 by both readers. The weights were right, and only they were marked: a person would have found nothing wrong.
-    When the page total says 59 too, the pieces are what the paper says, and only the unusual weight is asked about, by check()."""
+def test_pieces_that_do_not_fit_the_weight_are_marked_too():
+    """51 pieces were read as 59 by both readers. The weights were right, and only they were marked: a person would have found nothing wrong."""
     pieces = [45, 47, 59, 49, 43, 41]                                           # the third line weighs as much as 51
     weigh = lambda n: 51 if n == 59 else n
     lines = [f"{k + 1}-38-1X{n}-{n}={weigh(n) * 0.2:.1f}00-{weigh(n) * 0.2 + 1:.1f}00" for k, n in enumerate(pieces)]
-    total = sum(pieces) if proved else sum(map(weigh, pieces))
+    total = sum(pieces)
     texts = [*TEXTS[:5], *(("carton", t) for t in lines), ("total", str(total))]
     out = [parse([Written(kind, t, (0.99,) * len(t)) for kind, t in texts]) for _ in range(2)]
     for page in out:
@@ -119,7 +117,7 @@ def test_pieces_that_do_not_fit_the_weight_are_marked_too(proved):
         page.totals = {total: 0.0}
     sheet = join(out)
     rows = sheet.rows
-    assert set(rows[2].doubts) == (set() if proved else {"gross weight", "net weight", "pieces"})
+    assert {"gross weight", "net weight"} <= set(rows[2].doubts)
     assert any(p.row == 2 and p.code in ("piece_weight", "unclear") for p in check(sheet))
     assert not any(r.doubts for k, r in enumerate(rows) if k != 2)
 
@@ -414,11 +412,34 @@ def _pages(lines, total, second=None, **ink):
 RESTS = [*(f"{k + 1}-38-1X{n}-{n}={n * 0.2:.1f}00-{n * 0.2 + 1:.1f}00" for k, n in enumerate([45, 47, 49, 43, 41])), "6-38-1X25-25=5.800-6.800"]          # 25 pieces weigh 5.0 elsewhere
 
 
-def test_an_unusual_weight_that_is_clear_needs_the_page_total():
-    """The last carton of a size, with few pieces, often weighs more than they should: 26 Dec, 7 of 33 questions about office sheets, and all were right."""
-    assert join(_pages(RESTS, 250)).rows[5].doubts == []
-    assert {"gross weight", "net weight"} <= {*join(_pages(RESTS, 251)).rows[5].doubts}                             # the total does not prove the pieces
-    assert {"gross weight", "net weight"} <= {*join(_pages(RESTS, 250, twin=9.0)).rows[5].doubts}                    # a digit that could be another one
+def test_an_unusual_weight_is_asked_although_the_page_total_fits():
+    """A real sheet: 32 pieces struck out, 29 written above, and the total left as it was. The pieces and the total agreed on 32, and only the weight told."""
+    assert {"gross weight", "net weight"} <= {*join(_pages(RESTS, 250)).rows[5].doubts} and not any(r.doubts for r in join(_pages(RESTS, 250)).rows[:5])
+
+
+def test_the_page_total_proves_no_pieces_that_do_not_go_with_the_weight():
+    """The same sheet: one reader was not sure of the 32, the total said 32, and nobody asked about the line any more."""
+    for net, asked in ((5.0, False), (6.4, True)):                                                                   # 25 pieces weigh 5.0 elsewhere
+        pages = _pages([*RESTS[:5], f"6-38-1X25-25={net:.3f}-{net + 1:.3f}"], 250)
+        pages[1].ink[5] = Ink({}, unknown=["pieces", "line total"])
+        pages[1].sheet.rows[5].doubts = ["pieces", "line total"]
+        assert bool(join(pages).rows[5].doubts) == asked
+
+
+def _another(clear, thin=False, other=(9800, 8800), row=2):
+    """45 pieces with 9.2 and 8.2 kg like every other line. Each reader could also take the weights for `other`, by so many nats."""
+    lines = [f"{k + 1}-38-1X45-45=8.200-9.200" for k in range(6)]
+    pages = _pages(lines, 270)
+    for page in pages:
+        page.ink[row] = Ink({f: 9.0 for f in FIELDS}, twin=12.0 if thin else clear, one=clear if thin else 12.0, steady=12.0, others={other: (clear, thin)})
+    return join(pages).rows[row].doubts
+
+
+def test_another_digit_that_does_not_go_with_the_pieces_may_be_less_unclear():
+    """8.200 or 8.800 on a printed table, 26 Dec: 4 of 13 lines were asked, and every reader saw the 2. 600 g more do not go with 45 pieces, 100 g more might."""
+    assert _another(12.0) == [] and _another(3.0) == [] and _another(8.6, thin=True, other=(9500, 8500)) == []
+    assert set(_another(3.0, other=(9300, 8300))) == {"gross weight", "net weight"}
+    assert _another(1.0) and _another(4.0, thin=True, other=(9500, 8500))                                            # the ink has to say something too
 
 
 def test_a_lost_zero_is_asked_only_where_the_other_box_is_possible():

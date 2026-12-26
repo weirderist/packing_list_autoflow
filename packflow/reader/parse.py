@@ -73,6 +73,7 @@ class Ink:
     steady: float = math.inf                                        # `twin` in the middle one of several looks, not in the clearest
     assumed: list[str] = field(default_factory=list)                # what this reader did not see and what was counted on from the line above
     short: bool = False                                             # the weights are written like 9.00 beside 10.000: a digit may be lost there
+    others: dict[tuple, tuple] | None = None                        # the digits behind `twin` and `one`, each other pair of weights -> (nats, whether a thin 4 or 7 was taken for a 1). None: not known
 
 
 @dataclass(frozen=True)
