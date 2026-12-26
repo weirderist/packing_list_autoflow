@@ -204,6 +204,27 @@ class Session:
             pass
         self._pw.stop()
 
+    def sign_in(self) -> None:
+        """As far as one can go before a sheet is there."""
+        self._open_list()
+
+    def aside(self) -> None:
+        """The window out of the way while a person answers what was not clear. We stay signed in: the sheet goes in at once afterwards."""
+        self._window("minimized")
+
+    def back(self) -> bool:
+        """To work again. False: the window is gone or does not answer."""
+        try:
+            self._window("normal")
+            return self.page.evaluate("1") == 1
+        except BrowserError:
+            return False
+
+    def _window(self, state: str) -> None:
+        browser = self._ctx.new_cdp_session(self.page)
+        browser.send("Browser.setWindowBounds", {"windowId": browser.send("Browser.getWindowForTarget")["windowId"], "bounds": {"windowState": state}})
+        browser.detach()
+
     def _sign_out_without_window(self) -> None:
         """Somebody closed the window. The ERP would keep the login open and refuse the next one, ours and the person's."""
         request = urllib.request.Request(self.origin + "/Login/Logout", headers={"Cookie": self._cookies})

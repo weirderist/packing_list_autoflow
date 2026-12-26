@@ -82,6 +82,120 @@ def test_a_clear_sheet_waits_for_one_look_when_that_is_chosen(run):
     assert r.world.saved == [A]
 
 
+def answer(r, number=0):
+    """The person types the weight that could not be read."""
+    record = r.store.sheets(r.engine.batch)[number]
+    form = correct.as_form(record)
+    form["rows"][1]["net"] = "8"
+    assert r.engine.correct(record["id"], form)["ok"]
+
+
+def test_the_erp_stays_open_while_a_person_answers(run):
+    """Opening Chrome and signing in took longer than the entry itself. The window waits out of the way, so that it does not cover the question."""
+    r = run()
+    r.go(A, B + " wrong", C + " wrong")
+    r.wait()
+    until(lambda: r.world.moves == ["aside"])
+    answer(r, 1)
+    until(lambda: r.states() == ["entered", "entered", "skipped"] and r.world.moves == ["aside", "back", "aside"])
+    answer(r, 2)
+    until(lambda: r.world.moves == ["aside", "back", "aside", "back", "closed"])                # nothing is asked any more
+    assert r.world.saved == [A, B, C] and r.world.tries == 1
+
+
+@pytest.mark.parametrize("texts", [(A,), (A, B + " blurred")])
+def test_the_erp_is_closed_at_once_when_no_answer_is_wanted(run, texts):
+    r = run()
+    r.go(*texts)
+    r.wait()
+    assert r.world.moves == ["closed"]
+
+
+def test_the_erp_does_not_stay_open_for_long(run, monkeypatch):
+    """The login is free again for the person, also when nobody answers."""
+    monkeypatch.setattr(engine, "ASIDE", 0.3)
+    r = run()
+    r.go(A + " wrong")
+    until(lambda: r.world.moves == ["aside", "closed"])
+    assert r.engine.mode == "idle" and r.states() == ["skipped"]
+    answer(r)
+    until(lambda: r.states() == ["entered"])
+    assert r.world.tries == 2 and r.world.saved == [A]
+
+
+def test_an_open_erp_is_closed_when_the_question_is_gone(run):
+    r = run()
+    r.go(A + " wrong")
+    until(lambda: r.world.moves == ["aside"])
+    r.engine.remove(r.ids()[0])
+    until(lambda: r.world.moves == ["aside", "closed"])
+
+
+@pytest.mark.parametrize("change", [{"practice": True}, {"user": "another"}, {"erp_url": "http://other.example"}])
+def test_an_open_erp_is_not_used_again_with_other_settings(run, change):
+    """Above all practice mode: a session that was opened for saving must not enter a sheet that is only practised, nor the other way round."""
+    r = run()
+    r.go(A + " wrong")
+    until(lambda: r.world.moves == ["aside"])
+    settings.save(settings.replace(settings.load(), **change))
+    answer(r)
+    until(lambda: r.states() == ["practised" if "practice" in change else "entered"])
+    assert r.world.tries == 2 and r.world.moves[:2] == ["aside", "closed"] and (r.world.saved, r.world.practised) == (([], [A]) if "practice" in change else ([A], []))
+
+
+def test_practice_mode_turned_off_while_the_erp_is_open(run):
+    r = run(practice=True)
+    r.go(A + " wrong")
+    until(lambda: r.world.moves == ["aside"])
+    settings.save(settings.replace(settings.load(), practice=False))
+    answer(r)
+    until(lambda: r.states() == ["entered"])
+    assert r.world.tries == 2 and r.world.saved == [A] and r.world.practised == []
+
+
+def test_a_window_that_a_person_closed_meanwhile_is_opened_again(run):
+    r = run()
+    r.go(A + " wrong")
+    until(lambda: r.world.moves == ["aside"])
+    r.world.window_gone = True
+    answer(r)
+    until(lambda: r.states() == ["entered"])
+    assert r.world.moves[:3] == ["aside", "back", "closed"] and r.world.tries == 2 and not r.engine.stopped_by
+
+
+def test_the_program_closes_an_erp_that_waits(run):
+    r = run()
+    r.go(A + " wrong")
+    until(lambda: r.world.moves == ["aside"])
+    r.engine.close()
+    assert r.world.moves == ["aside", "closed"] and not any(t.is_alive() for t in r.engine._threads)
+
+
+def test_the_erp_is_opened_while_the_first_photo_is_read(run):
+    r = run()
+    gate = r.world.hold("read", A)
+    r.go(A, B)
+    until(lambda: r.world.signed_in == 1)
+    assert r.states() == ["reading", "waiting"]
+    gate.set()
+    r.wait()
+    assert r.world.saved == [A, B] and r.world.tries == r.world.signed_in == 1
+
+
+def test_an_erp_that_cannot_be_opened_pauses_before_the_photo_is_read_and_is_asked_once(run):
+    r = run()
+    r.world.login_fails = "The ERP refused the password"
+    gate = r.world.hold("read", A)
+    r.go(A)
+    r.wait("paused")
+    assert r.engine.stopped_by == "The ERP refused the password" and r.world.tries == 1
+    gate.set()
+    r.world.login_fails = ""
+    r.engine.resume()
+    until(lambda: r.states() == ["entered"])
+    assert r.world.tries == 2
+
+
 def test_a_sheet_that_is_written_in_another_way_is_told_so_first(run):
     """Four suppliers write the values in an order of their own: no line was clear, and the person got a long list of small problems."""
     r = run()
@@ -471,6 +585,30 @@ def test_missing_parts_and_settings_are_said(run, monkeypatch):
     with pytest.raises(Refused, match="not available yet"):
         r.engine.start()
     assert len(photos_kept()) == 1
+
+
+def test_settings_can_be_saved_while_the_program_reads_them(tmp_path, monkeypatch):
+    """Windows refuses to replace a file that is being read: Save in Settings failed now and then."""
+    monkeypatch.setenv("PACKFLOW_HOME", str(tmp_path))
+    settings.save(settings.Settings(user="0"))
+    end, faults = time.monotonic() + 1.5, []
+
+    def read():
+        while time.monotonic() < end:
+            try:
+                assert settings.load().user
+            except Exception as e:
+                faults.append(repr(e))
+    readers = [threading.Thread(target=read) for _ in range(3)]
+    for t in readers:
+        t.start()
+    number = 0
+    while time.monotonic() < end:
+        number += 1
+        settings.save(settings.Settings(user=str(number)))
+    for t in readers:
+        t.join()
+    assert not faults and settings.load().user == str(number)
 
 
 def test_settings_for_the_erp(run):

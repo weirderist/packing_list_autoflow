@@ -35,6 +35,7 @@ SIZES = "The size of a line could not be read clearly"           # how the ERP p
 BREAKS = 3              # so often the line to the ERP may break at one sheet, then it is set aside and the others go on
 RECENT = 600                 # the same while a sheet waits for its order, or before a person is told that the ERP does not have it
 INBOX = "inbox"              # the group of a batch that is arriving through the Inbox folder
+ASIDE = 90                   # seconds for which the ERP window stays signed in, out of the way, while a person answers what was not clear
 QUIET = 90                   # seconds without another photo of a batch that is still arriving; then it is complete
 # A phone gives the photos that were chosen together the same first 16 digits, then how many there are and which one this is.
 PHONE = re.compile(r"([0-9a-f]{16})([0-9a-f]{2})([0-9a-f]{2})[0-9a-f]{12} (.+\.(?:jpg|png))")
@@ -95,6 +96,7 @@ class Engine:
         self._arrived: dict[int, float] = {}     # when the last photo of an arriving batch came
         self._ended = threading.Event()
         self._erp = None                 # the ERP session; it keeps a picture of the step that failed, for reports.py
+        self._opened = False             # the ERP was opened since it was closed the last time, with or without success
         self.typing: int | None = None   # the sheet that is in the ERP now
         self.cancelled = False           # the person skipped it before SAVE
         self.known = Known()             # the ERP's orders and entries. The orders settle numbers that are not clear on the paper
@@ -304,6 +306,7 @@ class Engine:
         with self.changed:
             if not self.store.move(sheet, OPEN, "removed"):
                 raise Refused("Only a skipped sheet can be removed from the list")
+            self.changed.notify_all()                    # perhaps the ERP waited for its answer
 
     def found_in_erp(self, sheet: int, found: bool) -> None:
         with self.changed:
@@ -494,21 +497,42 @@ class Engine:
 
     def _type_sheets(self) -> None:
         session = chosen = None
+        aside = 0.0                      # until when an open session waits for the answers of a person; 0: it is at work, or there is none
         while True:
             try:
                 with self.changed:
                     while (step := self._next_step()) is None:
-                        self.changed.wait()
-                if step in ("rest", "quit"):
-                    self._close_session(session)
-                    session = None
-                    if step == "quit":
-                        return
+                        left = aside - time.monotonic() if aside and self.mode != "running" else None
+                        if left is not None and (left <= 0 or self.mode != "idle" or not self._answers_wanted()):
+                            step = "leave"
+                            break
+                        self.changed.wait(left)
+                if step == "rest" and self.mode == "finishing" and session is not None and self._answers_wanted() and self._put_aside(session):
+                    aside = time.monotonic() + ASIDE
                     self._settle()
                     continue
+                if step in ("rest", "quit", "leave"):
+                    self._close_session(session)
+                    session, aside, self._opened = None, 0.0, False
+                    if step == "quit":
+                        return
+                    if step == "rest":
+                        self._settle()
+                    continue
+                if aside:                # practice mode, the address or the login may be another one by now: never go on with a session of before
+                    aside = 0.0
+                    if self._load_settings() != chosen or not session.back():
+                        self._close_session(session)
+                        session = None
+                self._opened = True
                 if session is None:
                     chosen = self._load_settings()
                     session = self._open_session(chosen)
+                if step == "open":
+                    if session is not None and not self._sign_in(session, chosen):
+                        self._close_session(session)
+                        session = None
+                    continue
                 if step == "orders":
                     if session is not None:
                         self._look_up_orders(session, chosen)
@@ -520,6 +544,18 @@ class Engine:
                 log.exception("typing")
                 self.typing = None
                 self._halt("The program had an internal error. Press Resume to carry on.")
+
+    def _answers_wanted(self) -> bool:
+        """A sheet of this batch goes in as soon as a person has answered."""
+        return any(s["sheet"] for s in self.store.in_state("skipped", batch=self.batch))
+
+    def _put_aside(self, session) -> bool:
+        try:
+            session.aside()
+            return True
+        except Exception as e:
+            log.info("the ERP window is closed instead: %s", e)
+            return False
 
     def _unclear(self) -> set[int]:
         """Sheets of this batch of which nobody knows whether they were saved."""
@@ -602,7 +638,8 @@ class Engine:
         return good
 
     def _next_step(self):
-        """None: wait. A sheet: type it. "orders": copy the ERP's list of orders. "rest": close the ERP, then settle. "quit": end."""
+        """None: wait. A sheet: type it. "orders": copy the ERP's list of orders. "open": sign in while the first photo is read, so that its sheet does not
+        have to wait for that. "rest": close the ERP, then settle. "quit": end."""
         if self.mode == "closed":
             return "quit"
         if self.mode in ("idle", "paused"):
@@ -615,7 +652,7 @@ class Engine:
                     if ready := self.store.in_state("looking", "ready", batch=self.batch):
                         return ready[0]
                     if self.store.in_state("waiting", "reading", batch=self.batch):
-                        return None
+                        return None if self._opened else "open"
                     if self._parts.lists_orders and self._unclear() - self._looked_for:       # the line broke at SAVE: is the sheet in the ERP's list now?
                         return "orders"
                 if not self._advance():
@@ -662,6 +699,17 @@ class Engine:
             log.exception("opening the ERP")
             self._halt("The ERP could not be opened. Check the internet and the ERP address, then press Resume.")
         return None
+
+    def _sign_in(self, session, chosen: settings.Settings) -> bool:
+        try:
+            session.sign_in()
+            self._at_login = 0
+            return True
+        except self._parts.stop_batch as stop:
+            self._halt_for(stop, chosen)
+        except Exception:
+            log.exception("signing in")              # the first sheet tries again, and says what is wrong
+        return False
 
     def _close_session(self, session) -> None:
         if session is not None:

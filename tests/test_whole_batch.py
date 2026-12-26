@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 from dataclasses import replace
 
-from packflow import paths, settings
+from packflow import correct, paths, settings
 from packflow.engine import Engine, Parts, for_erp
 from packflow.erp import ErpSettings, Session, StopBatch
 from packflow.inbox import Inbox
@@ -80,6 +80,35 @@ def test_practice_first_then_for_real(office):
     office.chosen = settings.replace(office.chosen, practice=False)
     office.engine.enter_for_real(office.engine.batch)
     assert finish(office.engine)["b.jpg"][0] == "entered" and office.erp.save_requests == 1
+
+
+@pytest.mark.parametrize("meanwhile", ["", "signed in elsewhere", "window closed"])
+def test_after_an_answer_the_sheet_goes_in_through_the_open_window(office, meanwhile):
+    asked = replace(sheet(), rows=[replace(r, doubts=["net weight"] if i == 2 else []) for i, r in enumerate(sheet().rows)])
+    office.engine._load_parts = lambda: Parts(lambda photo, orders=None: SimpleNamespace(sheet=copy.deepcopy(asked), retake=None, page=None, row_boxes=[]),
+                                              lambda s: Session(for_erp(ErpSettings, s), s.practice, headless=True, patience=6), StopBatch, lists_orders=True)
+    for name in "bcd":
+        (paths.inbox() / f"{name}.jpg").unlink()
+    office.engine.start()
+    assert finish(office.engine)["a.jpg"][0] == "skipped"
+    end = time.monotonic() + 5
+    while office.erp.login_tries < 1 and time.monotonic() < end:
+        time.sleep(0.05)
+    time.sleep(1)
+    assert office.erp.login_tries == 1 and office.erp.logouts == 0 and len(office.erp.sessions) == 1      # still signed in
+    if meanwhile == "signed in elsewhere":
+        office.erp.sessions.clear()
+    if meanwhile == "window closed":
+        office.engine._erp.back = lambda: False
+    record = office.engine.store.sheets(office.engine.batch)[0]
+    form = correct.as_form(record)
+    form["rows"][2]["seen"] = True                          # "This is right"
+    assert office.engine.correct(record["id"], form)["ok"]
+    assert finish(office.engine)["a.jpg"][0] == "entered" and office.erp.save_requests == 1
+    end = time.monotonic() + 10
+    while office.erp.sessions and time.monotonic() < end:
+        time.sleep(0.05)
+    assert not office.erp.sessions and office.erp.login_tries == (2 if meanwhile else 1)
 
 
 def test_wrong_password_pauses_the_batch(office):

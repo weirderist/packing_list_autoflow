@@ -41,6 +41,9 @@ class World:
         self.colours = 1                # of every order
         self.supplier = ""              # under whose name the ERP lists what was saved
         self.looked_up = []
+        self.moves = []                 # what became of the ERP's windows: put aside, taken back, closed
+        self.signed_in = 0              # how often before a sheet was there
+        self.window_gone = False        # somebody closed it while it was aside
 
     def hold(self, place, order):
         self.gates[place, order] = threading.Event()
@@ -101,6 +104,17 @@ class World:
 
             def __exit__(self, *exc):
                 assert threading.get_ident() == world.sessions[-1]
+                world.moves.append("closed")
+
+            def sign_in(self):
+                world.signed_in += 1
+
+            def aside(self):
+                world.moves.append("aside")
+
+            def back(self):
+                world.moves.append("back")
+                return not world.window_gone
 
             def known(self):
                 world.copied += 1
