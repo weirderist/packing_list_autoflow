@@ -528,6 +528,13 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
             memory[key] = model.look(crop, kind)
         return memory[key]
 
+    def looks(crop: np.ndarray, some: list, kinds: Sequence[str] = ("header", "carton")) -> list[str]:
+        """What these readers see in one box, each as every kind, read at the same time."""
+        jobs = {(id(m), kind, crop.shape, crop.tobytes()): (m, crop, kind) for kind in kinds for m in some}
+        waiting = {key: job for key, job in jobs.items() if key not in memory}
+        memory.update(zip(waiting, look_at_all(waiting.values())))
+        return [memory[key][1].text for key in jobs]
+
     def seen_by(some: list, which: Collection[tuple[int, int]]) -> dict[tuple[int, int], list[str]]:
         jobs = {(id(m), "carton", crop.shape, crop.tobytes()): (m, crop, "carton") for at in which for crop in crops[at] for m in some}
         jobs = {key: job for key, job in jobs.items() if key not in memory}
@@ -543,7 +550,7 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
     else:
         return None
     small = [models[0], models[min(1, len(models) - 1)], models[-1]]
-    own = own_readers() if _is_ours(page, table, both, edges, clean_ink(page, LOOKS[0], shared), lambda crop: [read(m, crop, "header")[1].text for m in small]) else []
+    own = own_readers() if _is_ours(page, table, both, edges, clean_ink(page, LOOKS[0], shared), lambda crop: looks(crop, small, ("header",))) else []
     readers = [*own, *models[2:4]] if own else models                   # who reads the values; the printed names stay with the readers that know them
     texts = seen_by(readers, [at for at in crops if table.rows[0] <= at[0] <= table.rows[-1] or at[1] == table.total])
     if both >= 0:
@@ -574,11 +581,11 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
     sums = [r for r in sums if whole in number[r, table.total]][:1] or sorted(sums, key=lambda r: -max(number[r, table.total]))[:1]
     # Without the names of the columns. The rows of the heading may be lower than those of the table, and then the first line that is counted stands below these names.
     top = page.rules[table.rows[0] - 2] if table.rows[0] > 1 else max(0.0, page.rules[0] + (table.rows[0] - 2) * (page.rules[1] - page.rules[0]))
-    head = _heading(page, top, clean_ink(page, LOOKS[0], shared), lambda crop: [read(m, crop, kind)[1].text for kind in ("header", "carton") for m in models])
+    head = _heading(page, top, clean_ink(page, LOOKS[0], shared), lambda crop: looks(crop, models))
     packed, by_box = [], {}
     for name, crop in head:
         if name in ("BOX", "CARTONS"):
-            seen = [read(m, crop, kind)[1].text for kind in ("header", "carton") for m in models]
+            seen = looks(crop, models)
             if name == "BOX":
                 packed.append(_box_size(seen))
             if packed[-1][0] and (n := _so_many(seen, name == "CARTONS")):
