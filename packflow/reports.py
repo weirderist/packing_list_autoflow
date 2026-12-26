@@ -4,7 +4,8 @@ in Settings and the relay belongs to the maker: any other relay has no key for i
 
 The person is never held up: add() only puts something into a queue, one thread with a low priority does the rest. A fault in here never reaches anybody.
 Once a day a small count goes the same way: how many sheets were entered, how many needed a person.
-Never in a report: the password, the phone code, a picture of the screen or of another program, what stands in Settings."""
+With the Report button a person sends one at any time, with a picture of the program's own window.
+Never in a report: the password, the phone code, a picture of another program."""
 from __future__ import annotations
 
 import base64
@@ -109,10 +110,10 @@ class Reports:
         self._thread.start()
         current = self
 
-    def add(self, kind: str, text: str, sheet: int | None = None, state: str = "", page: str = "", erp: bytes = b"", detail: str = "") -> None:
+    def add(self, kind: str, text: str, sheet: int | None = None, state: str = "", page: str = "", erp: bytes = b"", detail: str = "", window: bytes = b"") -> None:
         try:
             if not self._ended.is_set():
-                self._queue.put_nowait({"kind": kind, "text": str(text)[:4000], "sheet": sheet, "state": state, "page": page, "erp": erp, "detail": str(detail)[:20000], "at": time.time()})
+                self._queue.put_nowait({"window": window, "kind": kind, "text": str(text)[:4000], "sheet": sheet, "state": state, "page": page, "erp": erp, "detail": str(detail)[:20000], "at": time.time()})
         except queue.Full:
             pass
 
@@ -201,15 +202,19 @@ class Reports:
         once = f"{item['sheet']} {item['state']}{' by hand' if record and record['by_hand'] else ''}" if item["kind"] in ("sheet", "corrected") else ""
         clean = Cleaner(chosen, notes["secret"])
         if not clean.sure:                           # what may stand in a text cannot be known then
-            item.update(text="The saved password cannot be opened on this PC", detail="", page="", erp=b"")
+            item.update(text="The saved password cannot be opened on this PC", detail="", page="", erp=b"", window=b"")
         alike = re.sub(r"\d+", "#", item["text"]) if item["kind"] in ("error", "page", "halt") else item["text"]
         text = hashlib.sha256(f"{item['kind']} {alike}".encode("utf-8", "replace")).hexdigest()[:16]
-        if notes["sent"] >= A_DAY or notes["texts"].get(text, 0) >= SAME or once and once in notes["once"]:
+        pressed = item["kind"] == "pressed"
+        if notes["texts"].get(text, 0) >= A_DAY if pressed else notes["sent"] >= A_DAY or notes["texts"].get(text, 0) >= SAME or once and once in notes["once"]:
             return
         photo = f"{record['id']} {Path(record['path']).name}" if record else ""
-        data = self._pack(item, record, clean, notes["pc"], with_photo=bool(photo) and photo not in notes["photos"])
+        data = self._pack(item, record, clean, notes["pc"], with_photo=bool(photo) and (pressed or photo not in notes["photos"]))
         self._put(folder, data)
-        notes["sent"] += 1
+        if pressed:
+            self._due = 0.0                          # a person waits for help: now, not in ten minutes
+        else:
+            notes["sent"] += 1
         notes["kinds"][item["kind"]] = notes["kinds"].get(item["kind"], 0) + 1
         notes["texts"][text] = notes["texts"].get(text, 0) + 1
         notes["once"] = [*notes["once"], *([once] if once else [])][-2000:]
@@ -274,24 +279,36 @@ class Reports:
             report["sheet"] = {k: record[k] for k in ("id", "batch", "pos", "name", "state", "order_no", "sheet", "problems", "confirmed", "erp_no", "supplier", "updated", "boxes")}
             report["read_as"] = json.loads(record["by_hand"]) if record["by_hand"] else None       # what the reader had before a person corrected it
             report["events"] = self._events(record["id"])
+        if item["kind"] == "pressed":
+            report["recent"] = self._recent()
         files = {"report.json": json.dumps(clean.all(report), ensure_ascii=False, indent=1).encode("utf-8", "replace")}
         # With a password that cannot be opened nothing can be cleaned of it.
         if clean.sure:
             files["log.txt"] = clean(_log_tail()).encode("utf-8", "replace")
             if page := _page(item["page"]):
                 files["page.html"] = clean(page).encode("utf-8", "replace")
-            if item["erp"][:3] == b"\xff\xd8\xff":
-                files["erp.jpg"] = item["erp"]
+            for name in ("erp", "window"):
+                if item[name][:3] == b"\xff\xd8\xff":
+                    files[name + ".jpg"] = item[name]
         for side, quality in ((1700, 70), (1200, 50)):
             if with_photo and record and (photo := _smaller(Path(record["path"]), side, quality)):
                 files["photo.jpg"] = photo
             if len(data := _zip(files)) <= LARGEST:
                 return data
-        for name in ("erp.jpg", "photo.jpg", "page.html", "log.txt"):
+        for name in ("erp.jpg", "photo.jpg", "window.jpg", "page.html", "log.txt"):
             files.pop(name, None)
             if len(data := _zip(files)) <= LARGEST:
                 return data
         raise ValueError("too large")
+
+    def _recent(self) -> list[dict]:
+        """The last sheets and what became of them: people press Report for something that happened a while ago."""
+        try:
+            last = [r["id"] for r in self._store._all("select id from sheets where state != 'removed' order by updated desc limit 10")]
+            return [{**{k: r[k] for k in ("id", "batch", "pos", "name", "state", "order_no", "erp_no", "updated")}, "problems": [p["text"] for p in r["problems"]], "confirmed": r["confirmed"], "events": self._events(r["id"])}
+                    for r in map(self._store.sheet, last) if r]
+        except Exception:
+            return []
 
     def _events(self, sheet: int) -> list[str]:
         try:

@@ -587,9 +587,27 @@ class Engine:
             self.known, self._known_from = found, (chosen.erp_url, time.monotonic())
             self._looked_for |= self._unclear()
             log.info("the ERP knows %d orders and has entries for %d", len(found.orders), len(found.entries))
+            self._keep_orders(chosen.erp_url)
             self._settle_by_lists()
             self.changed.notify_all()
         return True
+
+    def _keep_orders(self, address: str) -> None:
+        """For the first sheets of the next start: the lists take minutes to come on a slow PC."""
+        if self.known.orders:
+            try:
+                fresh = paths.orders().with_suffix(".new")
+                fresh.write_text(json.dumps({"address": address, "orders": self.known.orders}), encoding="utf-8")
+                os.replace(fresh, paths.orders())
+            except OSError as error:
+                log.info("the orders were not kept: %s", error)
+
+    def _orders_of_before(self, address: str) -> dict[str, list[str]]:
+        try:
+            kept = json.loads(paths.orders().read_text(encoding="utf-8"))
+            return kept["orders"] if kept["address"] == address and all(isinstance(styles, list) for styles in kept["orders"].values()) else {}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return {}
 
     def _settle_by_lists(self) -> None:
         """Sheets that waited for the ERP: their order is there now, or a save that was not clear turns out to be there."""
@@ -852,7 +870,7 @@ class Engine:
         if twin := self.store.same_photo(record, fingerprint, chosen.practice):
             return "already", {"problems": [reason(f"The same photo {_where(twin)}")]}
         try:
-            orders = {no: styles for no, styles in self.known.orders.items() if len(no) == 9}         # the ERP's list settles only the usual ones, a person every other
+            orders = self.known.orders or self._orders_of_before(chosen.erp_url)                       # only to settle what is not clear on the paper. Whether an order is there, the ERP itself says
             reading = self._parts.read_photo(photo, orders=orders) if orders else self._parts.read_photo(photo)
             values = {"page": str(reading.page or ""), "boxes": [[int(n) for n in box] for box in reading.row_boxes or []]}
             sheet = reading.sheet

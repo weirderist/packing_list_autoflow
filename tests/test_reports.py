@@ -422,6 +422,40 @@ def test_settings_are_never_in_the_picture_of_the_page(page, home, relay):
     page.get_by_role("button", name="Batch", exact=True).click()
 
 
+def test_the_report_button_sends_everything_with_one_click_from_every_screen(page, home, relay, monkeypatch):
+    """Owner, 26 Dec: they call and say something is wrong, and no report has come. The person does nothing but click."""
+    taken = []
+    monkeypatch.setattr(server, "window_picture", lambda: taken.append(1) or b"\xff\xd8\xff the window")
+    start(page, home, "100000001 unclear")
+    until(lambda: copies(relay) == 1)                                     # the one that is sent by itself
+    page.get_by_role("button", name="Open sheet 1").click()
+    button = page.get_by_role("button", name="Report", exact=True)
+    button.click()
+    page.get_by_text("Thank you. The report is sent.").wait_for()
+    assert button.is_disabled()                                           # nobody sends ten of them
+    until(lambda: copies(relay) == 2)
+    [got] = [r for r in opened(relay) if r["report"]["kind"] == "pressed"]                    # the maker has collected both
+    assert got["window.jpg"] == b"\xff\xd8\xff the window" and "page.html" in got and "log.txt" in got and got["report"]["sheet"]["order_no"] == "100000001"
+    assert got["report"]["recent"][0]["problems"] and got["report"]["recent"][0]["events"]
+    for n, name in enumerate(("Batch", "History", "Settings", "Update", "Phones"), 1):
+        page.get_by_role("button", name=name, exact=True).click()
+        page.wait_for_timeout(200)
+        page.evaluate("document.getElementById('report').disabled = false")
+        assert button.is_visible() and button.bounding_box()["x"] > page.locator("#view > *").first.bounding_box()["width"]
+        button.click()
+        until(lambda: copies(relay) == n)
+    last = [r for r in opened(relay) if r["report"]["kind"] == "pressed"]
+    assert len(last) == 6 and len(taken) == 5 and sum("window.jpg" in r for r in last) == 5          # not of the screen with the phone code
+    assert not any("page.html" in r for r in last if r["report"]["text"].endswith(("settings", "phones")))
+
+
+def test_the_report_button_without_the_address_says_what_to_do(page, home, relay):
+    settings.save(settings.replace(settings.load(), phone_pairing="", phone_address=""))
+    page.get_by_role("button", name="Report", exact=True).click()
+    page.get_by_text("Reports are off on this PC. Fill in the address for phone photos in Settings").wait_for()
+    assert copies(relay) == 0 and not list((home / "Reports").glob("*.zip"))
+
+
 def test_a_halted_batch_and_an_error_of_the_log(page, home, relay):
     page.world.login_fails = "The ERP did not accept the user name or password"
     page.app.engine._erp = type("Made", (), {"picture": b"\xff\xd8\xff the ERP"})()
@@ -451,7 +485,7 @@ def test_nobody_notices_when_no_report_can_be_sent(page, home, silent, kind):
         begin = time.monotonic()
         assert page.evaluate("fetch('/api/state').then(r => r.status)") == 200
         times.append(time.monotonic() - begin)
-        seen.append(page.locator("body").inner_text())
+        seen.extend(page.locator("#view, #message").all_inner_texts())        # the Report button stands beside them, always
     start(page, home, "100000001 unclear")
     page.get_by_role("button", name="Open sheet 1").click()
     for _ in range(5):

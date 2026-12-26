@@ -16,7 +16,8 @@ PAIRS = ((1000, 700), (1200, 900), (1100, 900))
 SEEN = {(1100, (60, 30, 40)), (900, (60, 30, 20))}      # other boxes that the owner has seen on real sheets: they are no question any more
 # Unclear letters here do not stop a sheet: the ERP step compares the style with the order's own style, asks for the colour when
 # the order has more than one, and the article number is typed nowhere.
-ERP_DECIDES = ("style", "colour", "article number")
+FROM_LIST = "style from the ERP's list"          # the order number was clear and the style was not: the ERP step takes it only when the sizes prove the order, see driver._fill
+ERP_DECIDES = ("style", "colour", "article number", FROM_LIST)
 WHOLE = {BLANK: "The paper has no ruled lines. Compare every line with the photo", PRINTED: "This is a printed form. Compare the whole sheet with the photo once"}
 HEAVIEST = 12000       # grams per carton; the ERP refuses more and sets the weight to 0
 # Unusual, but it can be true: a person who has looked into the carton may say so. "paper": the paper contradicts itself on this line.
@@ -26,6 +27,8 @@ CONFIRM = ("piece_weight", "quantity", "paper", "colour", "same_colour", "new_bo
 # something without which nothing can be typed: the order number, sea or air, a box size, a number that is none, a carton that is too heavy for the ERP.
 ANYWAY = ("weights", "carton_order", "size_order", "total")
 FORCED = "Entered anyway: "      # stands before the text of a problem that a person has overruled
+NO_QUESTIONS = FORCED + "the values as they stand in the table"      # among the answers of a sheet: a person pressed "Enter anyway", so the ERP part asks nothing either (owner, 26 Dec 2026)
+IN_ERP = " is already in the ERP: "                  # the one question that stays: the same packing list could be entered twice
 BOXED = " | Boxes: "              # and behind a weight, with the box of every line
 
 

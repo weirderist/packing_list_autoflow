@@ -41,6 +41,11 @@ def settings() -> Path:
     return home() / "settings.json"
 
 
+def orders() -> Path:
+    """The ERP's order numbers and styles as they were last seen."""
+    return home() / "orders.json"
+
+
 def free_name(folder: Path, name: str) -> Path:
     """A path in the folder that does not exist yet: photo.jpg, photo (2).jpg, ..."""
     path, n = folder / name, 1

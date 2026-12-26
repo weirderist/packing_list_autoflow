@@ -13,10 +13,10 @@ from ..checks import check
 from ..sheet import Sheet
 from .decode import above_the_table, decode_page
 from .join import Orders, join, row_sources
-from .parse import HEAD, HEADER, LINES, TOTAL, TWO_X, Parsed, Written, is_columns, is_heading, is_total_word
+from .parse import HEAD, HEADER, LINES, TOTAL, TWO_X, Parsed, Written, beside_the_total, is_columns, is_heading
 from .recognise import Text
 
-STAGES = [(look, pair) for look in (0, 2, 1, 3, 4, 5, 6) for pair in (0, 1)]      # which of lines.LOOKS, and which two readers: the small ones, then the big ones
+STAGES = [(look, pair) for look in (0, 2, 1, 3, 4, 5, 6) for pair in (0, 1, 2)]   # which of lines.LOOKS, and which two readers: the small ones, the big ones, then the third pair
 # In turns, because a slow PC does not get to the end: 419 clear lines instead of 399 on 40 sheets when there was a third of the time.
 HEADING = 3          # the heading is always read in this many looks: no sum shows a wrong digit in the order number, only another look does
 LONGEST = 15.0       # seconds for one page on a slow PC: after that only the heading is still looked at, and what is unclear stays unclear
@@ -43,7 +43,7 @@ def each_stage(kinds: Sequence[str], see: See, pairs: int = 1, development: bool
         for i, both in found.items():
             if kinds[i] == "header" and any(is_columns(text.text) for _, text in both):
                 kinds[i] = "names"                                  # the names of the columns say nothing, however else they are read
-            if kinds[i] == "total" and kinds.count("total") > 1 and all(is_total_word(text.text) for _, text in both):
+            if kinds[i] == "total" and kinds.count("total") > 1 and all(beside_the_total(text.text) for _, text in both):
                 kinds[i] = "names"                                  # the number beside the word is the total
             for k, (table, text) in enumerate(both):
                 lines[k][i], tables[k][i] = Written(kinds[i], text.text, text.confidence) if kinds[i] != "names" else Written("names", ""), table
@@ -79,6 +79,7 @@ def each_stage(kinds: Sequence[str], see: See, pairs: int = 1, development: bool
                 kinds[i] = "names"
                 lines[0][i] = lines[1][i] = Written("names", "")
         pages += [decode_page(lines[k], tables[k], known=known[k]) for k in (0, 1)]
+        pages[-2].pair = pages[-1].pair = pair
         sheet = join(pages, development=development, orders=orders)
         yield pair, sheet, list(pages)
 

@@ -167,10 +167,13 @@ def read_page(page, models: list, development: bool = False, orders: dict[str, l
 def _missed_line(places: list[tuple[float, float]], lines: list, first: dict) -> bool:
     """Is one of these rows below the table a carton line that was not found? Not when it was read as one thing that belongs there, like "TOTAL CARTONS 15" or
     "SHIP MODE SEA": carton lines have more numbers than one."""
-    from .parse import Written, settle
+    from .parse import Written, beside_the_total, settle
 
     def known(top: float, bottom: float) -> bool:
         here = [i for i, line in enumerate(lines) if line.kind in ("total", "note") and top <= line.box[1] + line.box[3] / 2 < bottom and i in first]
+        if len(here) == 2:                                              # "TOTAL = 476" in two pieces: the word, and the number beside it
+            number = [i for i in here if not all(beside_the_total(text.text) and len(text.text.strip()) > 1 for _, text in first[i])]
+            return len(number) == 1 and all(re.fullmatch(r"\W*\d{2,4}\W*", text.text) for _, text in first[number[0]])
         return len(here) == 1 and all(settle([Written("note", text.text)])[0].kind in ("total", "count", "ship", "word", "header") for _, text in first[here[0]])
     return any(not known(*place) for place in places)
 

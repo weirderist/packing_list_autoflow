@@ -57,6 +57,20 @@ function pageNow() {
   for (const script of copy.querySelectorAll("script")) script.remove();
   return copy.outerHTML;
 }
+// The Report button: one click, and the maker gets the window as it is now, the log and the last sheets. The person goes on at once.
+$("report").addEventListener("click", async () => {
+  const b = $("report"), here = place;
+  b.disabled = true;
+  setTimeout(() => { b.disabled = false; }, 5000);
+  let page = "";
+  try { page = ["settings", "phones"].includes(here.name) ? "" : pageNow(); } catch { }
+  try {
+    const { sent } = await api("report", JSON.stringify({ kind: "pressed", text: `Report was pressed on the screen ${here.name}`, sheet: ["sheet", "correct"].includes(here.name) ? here.id : null, page, picture: here.name !== "phones" }));
+    say(sent ? "Thank you. The report is sent." : "Reports are off on this PC. Fill in the address for phone photos in Settings, then press Report again.", !sent);
+  } catch (error) {
+    say(fault(error), true);
+  }
+});
 function fault(error) {
   if (!error.answered) tell("page", `${error.name}: ${error.message}`, error.stack);
   return error.message;
@@ -513,26 +527,20 @@ function correctScreen(s, title, from) {
       const first = answer.problems.find(p => !p.confirmed);
       body.rows[first.row]?.scrollIntoView({ block: "center" });
       if (first.row === null) scrollTo(0, 0);
-      say(`Not entered yet. ${first.text}.${answer.anyway.over.length ? " If the table is right all the same, click Enter anyway." : ""}`.replace("..", "."), true);
+      say(`Not entered yet. ${first.text}. ${answer.anyway.first.length ? "" : "If the table is right, click Enter anyway."}`.replace("..", ".").trim(), true);
     });
   }, "main big");
-  // The person overrules the rules of this program: with every broken rule in front of them, and only after comparing the whole sheet. The ERP's own checks stay.
+  // One click, no question: what is in the table goes into the ERP. Only what the ERP cannot do without is missed.
   const anyway = button("Enter anyway", async () => {
     clearTimeout(timer);
-    let answer;
-    try { answer = await api("check?id=" + s.id, JSON.stringify(form)); } catch (error) { return say(fault(error), true); }
-    if (!list.isConnected) return;
-    judge(answer);
-    const { first, over, answers } = answer.anyway;
-    if (first.length) return say(`This comes first. ${first[0]}`, true);
-    if (!await ask(over.length ? "These points do not fit the rules of this program. The values are typed into the ERP exactly as they stand in the table." : "The values are typed into the ERP exactly as they stand in the table.",
-      "Enter anyway", "Cancel", over, "I compared every line with the paper. The table is right.")) return;
-    form.confirmed = [...form.confirmed, ...answers];
-    form.seen = true;
-    for (const r of form.rows) r.seen = true;
-    lines();
-    send.click();
-  }, "", { hidden: true });
+    await enterSheet(s, { ...form, anyway: true }, key, from, answer => {
+      judge(answer);
+      const first = answer.problems.find(p => !p.confirmed && p.text === answer.anyway.first[0]) || answer.problems.find(p => !p.confirmed);
+      if (first.row === null) scrollTo(0, 0); else body.rows[first.row]?.scrollIntoView({ block: "center" });
+      say(`The ERP needs this first. ${first.text}.`.replace("..", "."), true);
+      tell("question", `Enter anyway was not possible: ${first.text}`, answer.problems.map(p => p.text).join("\n"));
+    });
+  });
 
   let timer = 0, asked = 0, all = false;
   const changed = () => { asked++; clearTimeout(timer); timer = setTimeout(look, 250); };       // an answer that is still on its way is about the old values
@@ -570,7 +578,6 @@ function correctScreen(s, title, from) {
     if (short) list.append(el("li", {}, button(`Show ${rest.length - SHOWN} more`, () => { all = true; judge(answer); }, "small")));
     const wrongSize = r => sizes.has(r.size.trim()), stays = !open.length && (refused.length > 0 && refused.every(same) || form.rows.some(wrongSize));         // nothing was changed since the ERP refused it
     if (!open.length && !stays) list.append(el("li", { class: "good" }, tables.get(key) ? "Everything fits. Compare the whole sheet with the photo once: is every line there, also the last one? Then send it." : "Everything fits."));
-    anyway.hidden = !answer.anyway.over.length;
     list.classList.toggle("fits", !open.length && !stays);
     for (const name of refused) document.querySelector(`.facts .${name} input`)?.classList.toggle("unclear", same(name));
     if (sizes.size) [...body.rows].forEach((row, i) => row.querySelector(".size").classList.toggle("unclear", wrongSize(form.rows[i])));

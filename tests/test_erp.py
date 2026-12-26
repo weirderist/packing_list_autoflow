@@ -344,7 +344,7 @@ def test_unclear_letters_in_style_and_colour_are_settled_by_the_order_in_the_erp
     two_colours = replace(of_colour("RED"), doubts=["colour"])
     got = run(settings, other, two_colours, slips)
     assert [g.state for g in got] == ["skipped", "skipped", "entered"], got
-    assert "style on the sheet" in got[0].reason and "RED, GREEN" in got[1].reason and "could not be read clearly" in got[1].reason
+    assert "style on the sheet" in got[0].reason and got[1].questions == ("The sheet says RED. The ERP has RED for order 123456900. Is this the same colour?",)
     assert erp.save_requests == 1
 
 
@@ -362,6 +362,15 @@ def test_a_colour_spelled_nearly_alike_is_asked_and_never_chosen(erp, settings):
     assert unclear.questions == asked.questions[:1]
     assert run(settings, of_colour("GREEN", 20, 30), confirmed=asked.questions).state == "entered"
     assert {r["colour"] for r in erp.saved[0]["rows"]} == {"GREEN"}
+
+
+def test_enter_anyway_asks_nothing_in_the_erp_either(erp, settings):
+    from packflow.checks import NO_QUESTIONS
+    odd = of_colour("GRENE", 20, 30)                                                    # another spelling, and more pieces than ordered
+    refused = run(settings, replace(odd, rows=[odd.rows[0], replace(odd.rows[1], size="99")]), confirmed=[NO_QUESTIONS])
+    assert refused.state == "skipped" and "99" in refused.reason and erp.save_requests == 0         # what the ERP does not have cannot be entered
+    assert run(settings, odd, confirmed=[NO_QUESTIONS]).state == "entered"
+    assert {r["colour"] for r in erp.saved[0]["rows"]} == {"GREEN"} and erp.saved[0]["quantity"] == 50
 
 
 def test_one_number_with_several_styles_is_chosen_by_the_exact_style(erp, settings):

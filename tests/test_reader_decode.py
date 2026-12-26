@@ -347,6 +347,15 @@ def test_a_size_that_one_look_read_otherwise_is_asked():
     assert not any(r.doubts for r in join([look(0.3), clear, clear, clear]).rows)               # that look saw both, nearly alike
 
 
+def test_what_two_readers_agree_on_counts_and_not_the_first_look():
+    """Both saw 9.400 and 8.400, but 30 or 38 pieces. The very first look showed 9.430 and 8.430: only the pieces were asked, and the wrong weights went in."""
+    other = lambda: read([ROWS[0].replace("4x30-120", "4x38-152"), *ROWS[1:]], total=str(TOTAL + 32))
+    odd = read([ROWS[0].replace("9.400 8.400", "9.430 8.430"), *ROWS[1:]])
+    assert odd.sheet.rows[0].gross == 9430
+    row = join([odd, other(), read(), read(), other(), read()]).rows[0]
+    assert (row.gross, row.net) == (9400, 8400) and {"pieces", "line total"} <= {*row.doubts}
+
+
 def test_another_carton_number_on_the_paper_is_asked():
     """14 to 22 = 11 cartons: the count and the lines around it prove 12 to 22, but both readers saw what is written there. One look in four is enough."""
     first, rest = ROWS[1].split("-", 1)

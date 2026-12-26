@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-KINDS = {"error": "Fault in the program", "page": "Fault on the page", "question": "Same question again", "halt": "Entering stopped", "sheet": "Sheet needs a person", "corrected": "Corrected by a person"}
+KINDS = {"pressed": "Report button","error": "Fault in the program", "page": "Fault on the page", "question": "Same question again", "halt": "Entering stopped", "sheet": "Sheet needs a person", "corrected": "Corrected by a person"}
 ERRORS = ("error", "page", "question", "halt")               # the program did something wrong or could not go on
 ACTIVE = 7                                                  # days without a word, then a PC does not count as active
 NAME = re.compile(r"[\w.-]{1,120}\.zip")
@@ -60,7 +60,7 @@ class Box:
         with zipfile.ZipFile(folder() / "reports" / name) as z:
             has = z.namelist()
         return {"file": name, "kind_name": KINDS.get(report.get("kind"), str(report.get("kind"))), "report": report, "log": self.part(name, "log.txt").decode("utf-8", "replace"),
-                "has": [n for n in ("photo.jpg", "page.html", "erp.jpg") if n in has]}
+                "has": [n for n in ("photo.jpg", "page.html", "erp.jpg", "window.jpg") if n in has]}
 
     def page(self, name: str) -> bytes:
         """The program's page as that person had it, complete in one file: our own style sheet and the photo of the report go into it."""

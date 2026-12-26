@@ -184,6 +184,45 @@ def _margin_scraps(page: Page, labels: np.ndarray, stats: np.ndarray, good: np.n
     return [i for i in np.flatnonzero(upright) if colour(i) > min(5.0, pen / 2 + 2)]
 
 
+def _without_braces(labels: np.ndarray, stats: np.ndarray, centre: np.ndarray, good: np.ndarray, top: float, left: float) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """The strokes without braces and what stands behind them. Where a brace touches the last digit before it, 60, only the brace goes."""
+    braces, behind = _braces(stats, centre, good, top, left)
+    if not braces:
+        return labels, stats, centre, good
+    good = good.copy()
+    usual = float(np.median(stats[braces, 2]))
+    for i in braces:
+        x, y, w, h = (int(v) for v in stats[i, :4])
+        if w > 1.4 * usual:
+            part = labels[y:y + h, x:x + w - int(usual)]
+            ys, xs = np.nonzero(part == i)
+            if len(ys) >= 12:
+                part[ys, xs] = len(stats)
+                box = [x + xs.min(), y + ys.min(), xs.max() - xs.min() + 1, ys.max() - ys.min() + 1, len(ys)]
+                stats, centre, good = np.vstack([stats, np.array([box], stats.dtype)]), np.append(centre, box[1] + box[3] / 2), np.append(good, True)
+    good[braces + behind] = False
+    return labels, stats, centre, good
+
+
+def _braces(stats: np.ndarray, centre: np.ndarray, good: np.ndarray, top: float, left: float) -> tuple[list[int], list[int]]:
+    """Some makers put a brace behind the totals of two lines, "96 }" and "13 }", and what they make together behind it: 109. The brace was read as one more digit, and the
+    sum as a part of one of the lines. The strokes of the braces and of these sums, when at least two braces stand below each other: one tall stroke may be anything."""
+    tall = [i for i in np.flatnonzero(good) if stats[i, 1] > top and stats[i, 0] > left and 1.15 * PITCH < stats[i, 3] < 2.7 * PITCH and 0.25 * PITCH < stats[i, 2] < 1.1 * PITCH
+            and stats[i, 4] < 0.4 * stats[i, 2] * stats[i, 3]]
+    found = [i for i in tall if any(j != i and abs(stats[i, 0] + stats[i, 2] - stats[j, 0] - stats[j, 2]) < 0.8 * PITCH and abs(stats[i, 1] - stats[j, 1]) > PITCH for j in tall)]
+    out = []
+    for i in found:
+        x, y, w, h = stats[i, :4]
+        end = x + w
+        inside = [k for k in np.flatnonzero(good) if k != i and stats[k, 0] > x + 0.4 * w and y < centre[k] < y + h and stats[k, 3] < PITCH]
+        for k in sorted(inside, key=lambda k: stats[k, 0]):
+            if stats[k, 0] - end > 0.5 * PITCH or stats[k, 0] + stats[k, 2] > x + w + 2 * PITCH:
+                break
+            out.append(int(k))
+            end = max(end, stats[k, 0] + stats[k, 2])
+    return [int(i) for i in found], out
+
+
 def _is_bar(labels: np.ndarray, stats: np.ndarray, i: int) -> bool:
     """A long stroke, as drawn over and under the page total: at nearly every x it is only a pen's width high."""
     x, y, w, h, area = stats[i]
@@ -283,6 +322,7 @@ def find_all(page: Page, look: Look = LOOKS[0], shared: dict | None = None) -> l
     ink = clean_ink(page, look, shared)
     labels, stats, centre, good = _strokes(ink)
     good[_margin_scraps(page, labels, stats, good, shared)] = False
+    labels, stats, centre, good = _without_braces(labels, stats, centre, good, page.red_y, page.margin_x + 5 * PITCH)
     lower = _bands(page)
     upper = np.concatenate([[page.red_y + 0.05 * PITCH], lower[:-1]])
     ids = np.flatnonzero(good)
@@ -472,12 +512,41 @@ def _header(ink: np.ndarray, labels: np.ndarray, stats: np.ndarray, use: np.ndar
     if not peaks:
         return []
     near = np.abs((cy - slant * cx + 200)[:, None] - np.array(peaks)).argmin(1)
+    second = _second_column(stats, use, near, len(peaks))
     out = []
-    for k in range(len(peaks)):
-        got = _crop(ink, (use & (near == k))[labels], 0, 0, grow=grow)
-        if got:
-            out.append(Line("header", *got))
+    for right in (False, True) if second else (False,):                     # the left column first, then the one beside it
+        for k in range(len(peaks)):
+            of = use & (near == k)
+            if k in second:
+                of &= (stats[:, 0] >= second[k]) == right
+            elif right:
+                continue
+            got = _crop(ink, of[labels], 0, 0, grow=grow)
+            if got:
+                out.append(Line("header", *got))
     return out
+
+
+def _second_column(stats: np.ndarray, use: np.ndarray, near: np.ndarray, rows: int) -> dict[int, int]:
+    """Some makers write the heading in two columns: "ORDER NO: 990000001" and far to the right "MODE: SEA". Read as one line, the second became a part of the order number.
+    Heading line -> where its second column begins. There are at least three such lines, they begin below each other, and what stands to the left of the gap is a name with
+    its value: a name alone, with a wide gap before its value, is no column."""
+    found = {}
+    for k in range(rows):
+        parts = sorted((int(stats[i, 0]), int(stats[i, 0] + stats[i, 2])) for i in np.flatnonzero(use & (near == k)) if stats[i, 3] > 0.2 * PITCH)
+        end, gaps = parts[0][1] if parts else 0, []
+        for a, b in parts[1:]:
+            gaps.append((a - end, a))
+            end = max(end, b)
+        wide = max(gaps, default=(0, 0))
+        if wide[0] > 2.5 * PITCH:
+            left = max((b for a, b in parts if a < wide[1]), default=0) - parts[0][0]
+            found[k] = wide[1], left > 4 * PITCH and any(0.35 * PITCH < gap < 2.5 * PITCH and a < wide[1] for gap, a in gaps)
+    if not found:
+        return {}
+    usual = float(np.median([a for a, _ in found.values()]))
+    kept = {k: (a, named) for k, (a, named) in found.items() if abs(a - usual) < 1.2 * PITCH}
+    return {k: a - int(0.1 * PITCH) for k, (a, _) in kept.items()} if len(kept) >= 3 and sum(named for _, named in kept.values()) >= 2 else {}
 
 
 def _slope(digits: np.ndarray, bars: list[float]) -> float:
@@ -588,8 +657,9 @@ def _tick_beside(parts: list[int], labels: np.ndarray, stats: np.ndarray) -> int
 def same_lines(lines: list[Line], others: list[Line]) -> list[Line | None]:
     """For every line of one look the same line in another look at the page, or None where that look has not found it."""
     middle = lambda line: line.box[1] + line.box[3] / 2
+    beside = lambda line, other: line.kind == "header" and min(line.box[0] + line.box[2], other.box[0] + other.box[2]) < max(line.box[0], other.box[0])      # the other column
     out = []
     for line in lines:
-        near = min((other for other in others if other.kind == line.kind), key=lambda other: abs(middle(other) - middle(line)), default=None)
+        near = min((other for other in others if other.kind == line.kind and not beside(line, other)), key=lambda other: abs(middle(other) - middle(line)), default=None)
         out.append(near if near and abs(middle(near) - middle(line)) < 0.5 * line.box[3] else None)
     return out

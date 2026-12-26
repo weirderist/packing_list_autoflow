@@ -97,11 +97,14 @@ async function open_(p) {
     el("ul", { class: "reasons" }, String(r.text || "").split("\n").map(t => el("li", {}, t))),
     el("div", { class: "report" },
       got.has.includes("page.html") && el("section", { class: "wide" }, el("h3", {}, "The page as the person had it"), el("iframe", { src: "/api/page?file=" + file, title: "The page as the person had it", sandbox: "" })),
+      got.has.includes("window.jpg") && el("section", { class: "wide" }, el("h3", {}, "The window when Report was pressed"), el("img", { src: "/api/picture?of=window&file=" + file, alt: "The window of the program" })),
       got.has.includes("photo.jpg") && el("section", {}, el("h3", {}, "Photo"), el("img", { src: "/api/picture?file=" + file, alt: "Photo of the sheet" })),
       got.has.includes("erp.jpg") && el("section", {}, el("h3", {}, "The ERP at that moment"), el("img", { src: "/api/picture?of=erp&file=" + file, alt: "The ERP page" })),
       sheet && el("section", {}, el("h3", {}, "What the program has"), el("p", { class: "quiet", style: "margin-bottom: 8px" }, [sheet.order, sheet.style, sheet.colour, sheet.ship, sheet.box, `total ${sheet.total ?? "not read"}`].filter(Boolean).join(", ")),
         table(["Cartons", "Size", "#Pieces", "#Gross kg", "#Net kg", "Not clear"], sheet.rows.map(x => el("tr", {}, el("td", {}, x.first === x.last ? x.first : `${x.first} to ${x.last}`), el("td", {}, x.size), ...[x.pieces, kg(x.gross), kg(x.net)].map(n => el("td", { class: "number" }, n)), el("td", {}, x.doubts.join(", ")))))),
       r.events?.length > 0 && el("section", {}, el("h3", {}, "What happened to the sheet"), el("pre", {}, r.events.join("\n"))),
+      r.recent?.length > 0 && el("section", { class: "wide" }, el("h3", {}, "The last sheets on this PC"), table(["Changed", "Sheet", "Order", "State", "What"], r.recent.map(s => el("tr", {}, el("td", {}, when(s.updated)), el("td", {}, `${s.batch}/${s.pos}`),
+        el("td", {}, s.order_no), el("td", {}, s.state), el("td", { class: "what" }, [...s.problems, ...s.events.slice(-3)].join(" | ")))))),
       r.detail && el("section", { class: "wide" }, el("h3", {}, "Details"), el("pre", {}, r.detail)),
       got.log && el("section", { class: "wide" }, el("h3", {}, "Log of the program"), el("pre", {}, got.log))));
   for (const pre of document.querySelectorAll("pre")) pre.scrollTop = pre.scrollHeight;

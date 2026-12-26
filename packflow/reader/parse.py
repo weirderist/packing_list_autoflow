@@ -45,7 +45,9 @@ class Parsed:
     orders_end: float = 0.0                                         # what was not looked at costs at least this
     ink: list["Ink"] = field(default_factory=list)                  # for each row what decode.py knows about it: join() judges two readers together
     totals: dict[int, float] = field(default_factory=dict)          # every page total that the ink allows -> its cost in nats
+    boxes: list[tuple[str, int]] = field(default_factory=list)      # the usual box sizes that a line of the heading shows by its digits, and how many of these are wrong
     modes: list["Mode"] = field(default_factory=list)               # what stands behind "SHIP :", and every other SEA or AIR
+    pair: int = 0                                                   # which pair of readers it comes from
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,8 @@ class Ink:
     unknown: list[str] = field(default_factory=list)                # what this reading does not know: another one may
     asks: list[str] = field(default_factory=list)                   # what the paper itself leaves open: no reading can know it
     steady: float = math.inf                                        # `twin` in the middle one of several looks, not in the clearest
+    assumed: list[str] = field(default_factory=list)                # what this reader did not see and what was counted on from the line above
+    short: bool = False                                             # the weights are written like 9.00 beside 10.000: a digit may be lost there
 
 
 @dataclass(frozen=True)
@@ -189,6 +193,12 @@ def _grams(s: str) -> tuple[_Weight, ...]:
     return ()
 
 
+def _kilos(s: str) -> tuple[_Weight, ...]:
+    """11 beside 10: whole kilograms, without a dot."""
+    s = s.strip(" -=")
+    return (_Weight(int(s) * 1000, 0, False),) if re.fullmatch(r"[1-9]|1[0-2]", s) else ()
+
+
 def _complete(one: _Weight, two: _Weight) -> bool:
     """5.00 beside 6.000 may be 5.000 with its last zero cut off, or 5.300 with the 3 lost: both fit a box, so neither counts."""
     if one.decimals == two.decimals == 1:
@@ -203,20 +213,21 @@ SPACE, SPACE_DIGIT, STRAY = re.compile(r"[ \-=~]*"), re.compile(r"[ \-=~]*\d"), 
 TWO_WEIGHTS = re.compile(rf"[ \-=~]*({WEIGHT})(?: *[\-=~]+ *| +)({WEIGHT})(?: [ \-]*[\dX])?[ \-.]*")
 
 
-def _weights(t: str, a: int) -> tuple[int, int, bool, Span, Span] | None:
-    """First and second weight in grams. Without clear dots only a split that fits a known box counts."""
-    if not (w := _weights_of(t[a:])):
+def _weights(t: str, a: int, short: bool = False) -> tuple[int, int, bool, Span, Span] | None:
+    """First and second weight in grams. Without clear dots only a split that fits a known box counts. `short`: take 10.000 beside 9.00, and 11 beside 10, as they stand;
+    whoever asks for that has to make sure that no digit was lost."""
+    if not (w := _weights_of(t[a:], short)):
         return None
     one, two, clear, (b, c), (d, e) = w
     return one, two, clear, (a + b, a + c), (a + d, a + e)
 
 
 @lru_cache(1 << 14)
-def _weights_of(t: str) -> tuple[int, int, bool, Span, Span] | None:
+def _weights_of(t: str, short: bool = False) -> tuple[int, int, bool, Span, Span] | None:
     a = 0
     if m := TWO_WEIGHTS.fullmatch(t, a):
         one, two = *_grams(m[1]), *_grams(m[2])
-        return (one.grams, two.grams, True, m.span(1), m.span(2)) if _complete(one, two) else None
+        return (one.grams, two.grams, True, m.span(1), m.span(2)) if short or _complete(one, two) else None
     a = SPACE.match(t, a).end()
     found = {}
     ends = {len(t.rstrip(" -.=")), len(STRAY.sub("", t))}
@@ -224,15 +235,26 @@ def _weights_of(t: str) -> tuple[int, int, bool, Span, Span] | None:
         for k in range(a + 1, end):
             if not t[k - 1].isdigit() or not SPACE_DIGIT.match(t, k, end):
                 continue
-            for one in _grams(t[a:k]):
-                for two in _grams(t[k:end]):
+            for one in _grams(t[a:k]) + (_kilos(t[a:k]) if short else ()):
+                for two in _grams(t[k:end]) + (_kilos(t[k:end]) if short else ()):
                     dots = one.sure and two.sure or one.decimals == two.decimals
-                    if dots and abs(one.grams - two.grams) in WEIGHS and _complete(one, two):
+                    if dots and abs(one.grams - two.grams) in WEIGHS and (short or _complete(one, two)):
                         found[one.grams, two.grams] = (a, k), (k, end)
     if len(found) != 1:
         return None
     (values, spans), = found.items()
     return *values, False, *spans
+
+
+def short_weights(text: str, gross: int, net: int) -> bool:
+    """Whether these weights stand in the text in a way in which a digit may be lost: 10.000 beside 9.00 may be 9.300 without its 3."""
+    if gross % 1000 and net % 1000:
+        return False
+    t = _plain(text)
+    for m in re.finditer(r"(?<=\d)[ \-=]+(?=\d)", t):
+        if (w := _weights_of(t[m.end():], True)) and {*w[:2]} == {gross, net}:
+            return _weights_of(t[m.end():]) is None
+    return True
 
 
 def _after(t: str, x: int, count: int) -> Iterator[tuple[dict, bool, bool, dict[str, Span], str]]:
@@ -400,6 +422,8 @@ def spare(kind: str, text: str) -> list[Span]:
     """Words in a line that only name what the numbers are: they count as a gap."""
     if kind in ("carton", "correction"):
         return [m.span() for m in UNITS.finditer(text.upper())]
+    if kind == "total" and (m := re.fullmatch(r"\W*\d[\d ]*\d( +P[A-Z0-9]{2,6}\W*)", text.upper())):       # "2060 Pack", read as "2060 P900"
+        return [m.span(1)]
     return []
 
 
@@ -451,7 +475,7 @@ LABELS = {"style": ("STYLENO", "STYLE", "STYLENAME", "STYLENUMBER"), "order": ("
           "box": ("BOXSIZE", "CARTONSIZE", "CTNSIZE", "BOX", "BOXES", "BOXNO")}
 # Lines at the top that say nothing about the packing. "PAGE 2" is not one of them: a list on two pages must stop.
 HARMLESS = re.compile(r"\W*(?:DATE|DT|BUYER|SUPPLIER|PACKING ?LIST)\b")
-STYLE_LIKE = re.compile(r"(?:[A-Z]{1,2}[ .\-]+)?[A-Z]\d\d[A-Z]\d\d[ .\-]+[A-Z][A-Z .\-]*[ .\-]\d{2,4}[A-Z]?")         # no colour looks like this
+STYLE_LIKE = re.compile(r"(?:[A-Z\d]{1,3}[ .\-=]*)?[A-Z]\d\d[A-Z]\d\d[ .\-]+(?:[A-Z]\d?[\dO][ .\-]*)?[A-Z][A-Z .\-]*[ .\-]*\d{2,4}[A-Z]?")         # no colour looks like this
 BOX_COUNT = re.compile(r"(\d\d ?[X×*] ?\d\d ?[X×*] ?\d\d) ?[=\-:.] ?(\d{1,3})(?!\d| ?[X×*])")       # 40x30x40 = 12: so many cartons of that size
 BOX_NAMED = re.compile(r"(\d\d ?[X×*] ?\d\d ?[X×*] ?\d\d ?[=\-:.] ?\d{1,3}) ?B ?0? ?[X×*]?(?:ES)?(?=[^A-Z\d]|$)")       # = 18 BOX
 # "= 18 Box" read as 1880 or 1860: no page has a thousand cartons of one size. The size stays, the count is not known.
@@ -461,6 +485,14 @@ BOX_WORDS = re.compile(r"\b(?:FULL|BIG|LARGE|SMALL|HALF|AND|CTN|CARTON)\b")
 DATE = re.compile(r"\D{0,8}(?:0?[1-9]|[12]\d|3[01])[-./ ]{1,3}(?:0?[1-9]|1[0-2])[-./ ]{1,3}(?:20)?\d\d\W*")
 MODE_LIKE = str.maketrans("5814", "SSIA")
 MODES = {"SEA": "SEA", "BYSEA": "SEA", "AIR": "AIR", "BYAIR": "AIR"}
+
+
+def near_mode(word: str) -> str:
+    """SEA for SEAA: the dot behind it was read as a letter. The two words have no letter in the same place, so one sign too many cannot make one out of the other."""
+    for mode in ("SEA", "AIR"):
+        if len(word) == 4 and (word[:3] == mode and word[3] in "AILJCOD" or word[1:] == mode and word[0] in "ILJT"):
+            return mode
+    return word
 
 
 def _mode(text: str) -> str:
@@ -476,7 +508,11 @@ def modes(lines: Iterable[Written]) -> list[Mode]:
         text = line.text.upper()
         signs = [i for i, c in enumerate(text) if c.isalnum()]
         word = "".join(text[i] for i in signs[-3:])
-        labelled = line.kind == "header" and _label(text)[0] == "ship"
+        name, at = _label(text)
+        labelled = line.kind == "header" and name == "ship"
+        if labelled and word not in MODES and len(value := [i for i in signs if i >= at]) == 4 and (mode := near_mode("".join(text[i] for i in value))) in MODES:
+            word, start = mode, value[0] if text[value[0]] == mode[0] else value[1]
+            signs = [i for i in signs if i < start + 3]
         if labelled:
             label = re.sub("BY$", "", "".join(text[i] for i in signs[:-3])).replace("0", "O").replace("1", "I")
             # "SHIPMENT : A1R SEA": both words stand there and one of them is circled. The first is no part of the label.
@@ -556,11 +592,24 @@ def _box_line(value: str) -> str:
     value = BOX_WORDS.sub(" ", value).replace("O", "0").replace("I", "1")
     value = re.sub(r"(?<=\d) ?T ?(?=\d\d(?!\d))", "X", value)                                                    # 40x30T20
     value = BOX_NO_COUNT.sub(r"\1 ", BOX_NAMED.sub(r"\1", value))
+    value = re.sub(r"(?<!\d)\d(?=\d\d ?[X×*] ?\d\d ?[X×*] ?\d\d(?!\d))", "", value)                               # ",40x30x20" read as 140x30x20: no side has three digits
     return re.sub(r"(?<!\d)([1-9]\d)([1-9]\d) ?(?=[X×*] ?\d\d(?!\d| ?[X×*]))", r"\1X\2", value)               # 4030x40: no side of a carton has four digits
 
 
 def _boxes_in(value: str) -> list[tuple[int, int, int]] | None:
     return box_sizes(BOX_COUNT.sub(r"\1 ", _box_line(value)))
+
+
+def usual_boxes(lines: Iterable[Written]) -> list[tuple[str, int]]:
+    """Both usual boxes in one line, told by their twelve digits although the signs between them cannot be read: "3000:4Ox30:40,40x30x 20". One digit may be wrong or too many."""
+    out, big, small = [], "403040", "403020"
+    for line in (entry for whole in lines if whole.kind == "header" for entry in entries(whole)):
+        digits = re.sub(r"\D", "", line.text.upper().replace("O", "0"))
+        if 11 <= len(digits) <= 18:
+            cost, text = min((distance(digits[i:], a + b), box_text(box_sizes(f"{a[:2]}x{a[2:4]}x{a[4:]}, {b[:2]}x{b[2:4]}x{b[4:]}"))) for a, b in ((big, small), (small, big)) for i in range(len(digits) - 10))
+            if cost <= 1:
+                out.append((text, cost))
+    return out
 
 
 def _by_box(values: Iterable[str]) -> dict[str, int]:
@@ -580,6 +629,12 @@ def _header(lines: list[tuple[int, Written]], sheet: Sheet, head: dict[str, floa
         sure = _sure(line, (at, len(line.text)))
         if is_columns(line.text):
             continue
+        below = "order" in seen and len({"article", "box", "colour"} & {*seen}) >= 1       # far down in the heading: the names of the columns, badly read, "Carton No" as "COLON"
+        if below and (name in ("colour", "style") and name in seen or name == "colour" and re.search(r"\d\D?\d", value) or not name and "style" in seen and STYLE_LIKE.fullmatch(value)):
+            continue
+        if name == "article" and re.fullmatch(r"\d{9}", value.replace(" ", "")):         # "OR.NO" read as "AR.NO": articles have 6 digits, orders 9
+            name = "order"
+            _doubt(sheet.doubts, HEAD["order"])
         if name:
             seen.setdefault(name, []).append((value, sure if name != "box" else _sure_of_boxes(line, at)))
         elif TWO_X.search(value) and _boxes_in(re.sub(r"^[^\d:]{0,14}[ :.\-=]*(?=\d)", "", value)):       # nothing else has two x between numbers
@@ -588,8 +643,8 @@ def _header(lines: list[tuple[int, Written]], sheet: Sheet, head: dict[str, floa
             seen.setdefault("ship", []).append((_mode(line.text), sure))
         elif STYLE_LIKE.fullmatch(value):
             seen.setdefault("style", []).append((value, sure))
-        elif m := re.search(r"(?<!\d)(\d{9})[ ./:,\-]*$", line.text):
-            seen.setdefault("order", []).append((m[1], sure))
+        elif m := re.search(r"(?<!\d)(\d{9})[ ./:,\-]*$", line.text):               # nothing else has 9 digits, so how clear the label is does not matter
+            seen.setdefault("order", []).append((m[1], _sure(line, m.span(1))))
         elif (m := re.fullmatch(r"[A-Z]{0,2}[ .:\-]*(\d{6})", value)) and not BOX_LIKE.fullmatch(m[1]):       # only "No" before it
             seen.setdefault("article", []).append((m[1], sure))
         elif len(re.sub(r"[^A-Z0-9]", "", line.text.upper())) > 1 and not HARMLESS.match(line.text.upper()) and not DATE.fullmatch(line.text):
@@ -653,7 +708,7 @@ def _header(lines: list[tuple[int, Written]], sheet: Sheet, head: dict[str, floa
             value = re.sub(r"[ .,:\-=]+", "-", value)
             clear &= len(value) >= 8
         elif name == "ship":
-            word = re.sub(r"[^A-Z0-9]", "", value).replace("8", "S").replace("5", "S").replace("1", "I")
+            word = near_mode(re.sub(r"[^A-Z0-9]", "", value).replace("8", "S").replace("5", "S").replace("1", "I"))
             clear &= word in MODES
             value = MODES.get(word, "")
         elif name == "box":                             # one line for each box, or both in one
@@ -685,6 +740,16 @@ def is_total_word(text: str) -> bool:
     return len(word) in (5, 6) and distance(word, "TOTAL") <= 1
 
 
+TOTAL_LIKE = ("T71LIJ", "O0QDCU", "T71LIJ", "A9R4NHXO0", "L1IC6")        # what the five letters look like to the readers
+
+
+def beside_the_total(text: str) -> bool:
+    """One of several things below the table that is no number for sure: the word TOTAL, however badly it is read ("10 1x1-", "LOLRL"), or a scribble like "." or "5".
+    Page totals have 2 to 4 digits."""
+    word = re.sub(r"[^A-Z0-9]", "", text.upper())
+    return len(word) <= 1 or is_total_word(text) or len(word) == 5 and sum(c in like for c, like in zip(word, TOTAL_LIKE)) >= 4
+
+
 def _is_corrections(text: str) -> bool:
     word = re.sub(r"[^A-Z0-9]", "", text.upper())
     return min(distance(word, "CORRECTIONS"), distance(word, "CORRECTION")) <= 3
@@ -713,6 +778,7 @@ def parse(lines: list[Written]) -> Parsed:
     lines = settle(lines)
     _header([(i, w) for i, w in enumerate(lines) if w.kind == "header"], sheet, out.head)
     out.modes = modes(lines)
+    out.boxes = usual_boxes(lines)
     gross_first: list[bool | None] = []
     alone: list[bool] = []                              # single cartons: without their total?
     without: list[Row] = []

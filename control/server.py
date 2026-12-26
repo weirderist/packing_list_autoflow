@@ -82,7 +82,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if url.path == "/api/state": self._json(box.state())
             elif url.path == "/api/report": self._json(box.one(ask.get("file", "")))
-            elif url.path == "/api/picture": self._send(200, box.part(ask.get("file", ""), "erp.jpg" if ask.get("of") == "erp" else "photo.jpg"), "image/jpeg")
+            elif url.path == "/api/picture": self._send(200, box.part(ask.get("file", ""), {"erp": "erp.jpg", "window": "window.jpg"}.get(ask.get("of"), "photo.jpg")), "image/jpeg")
             elif url.path == "/api/page":          # a page from another PC: it may show itself and do nothing else
                 self._send(200, box.page(ask.get("file", "")), "text/html; charset=utf-8", {"X-Frame-Options": "SAMEORIGIN",
                            "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"})

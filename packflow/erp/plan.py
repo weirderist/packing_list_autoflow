@@ -71,7 +71,8 @@ def our_colour(sheet: Sheet, colours: list[str]) -> tuple[str, str]:
 def nearest_colour(sheet: Sheet, colours: list[str]) -> str:
     """The one colour of the order that is spelled nearly like the one on the sheet, to ask a person about; "" when none is close or two are."""
     near = sorted(((SequenceMatcher(None, colour_key(c), colour_key(sheet.colour), autojunk=False).ratio(), c) for c in colours), reverse=True) if sheet.colour else []
-    return near[0][1] if near and near[0][0] >= 0.7 and (len(near) == 1 or near[1][0] <= near[0][0] - 0.1) else ""
+    least, apart = (0.45, 0.15) if "colour" in sheet.doubts else (0.7, 0.1)                 # read badly: more may differ, but then no other colour may be as near
+    return near[0][1] if near and near[0][0] >= least and (len(near) == 1 or near[1][0] <= near[0][0] - apart) else ""
 
 
 def other_colour(sheet: Sheet, name: str) -> bool:

@@ -154,29 +154,20 @@ def test_what_the_erp_found_unusual_can_be_confirmed():
 
 
 def anyway(rec, form):
-    """What the page does after "Enter anyway" and the tick."""
-    told = correct.judge(rec, form)[1]["anyway"]
-    assert not told["first"], told
-    return {**copy.deepcopy(form), "confirmed": [*form["confirmed"], *told["answers"]], "seen": True, "rows": [{**r, "seen": True} for r in form["rows"]]}
+    return correct.judge(rec, {**form, "anyway": True})
 
 
-def test_a_person_enters_a_sheet_anyway_with_every_broken_rule_and_every_box_in_front_of_them():
+def test_enter_anyway_takes_the_table_as_it_stands_without_a_question():
+    """Owner, 26 Dec 2026: one click, nothing to tick."""
     sheet = odd_carton(); sheet.rows[1].pieces = sheet.rows[1].total = 8; sheet.total = 180; sheet.rows[2].gross = 10400           # 1.300: no box; and the total is 178
-    rec, form = record(sheet), correct.as_form(record(sheet))
-    told = correct.judge(rec, form)[1]["anyway"]
-    assert told["over"] == ["Cartons 7 to 9: gross 10.400 and net 9.100 do not fit a known box", "The lines add up to 178, the page total says 180",
-                            "Boxes in the ERP: 40x30x40 for cartons 1 to 5, 7 to 9; 40x30x20 for carton 6"]
-    only_total = correct.judge(rec, {**form, "rows": [*form["rows"][:2], {**form["rows"][2], "gross": "10.100"}]})[1]["anyway"]["over"]
-    assert only_total[0].startswith("The lines add up to 178") and only_total[1].startswith("Boxes in the ERP: 40x30x40 for cartons 1 to 5, 7 to 9")       # the boxes are always shown
-    question = record(good(A), [{"code": "quantity", "text": QUESTION, "row": None}])
-    assert correct.judge(question, correct.as_form(question))[1]["anyway"]["over"] == []       # no rule is broken: the question has a tick of its own
-    done = anyway(rec, form)
-    fixed, answer = correct.judge(rec, done)
-    assert answer["ok"] and fixed.rows[2].gross == 10400 and fixed.total == 180 and len(answer["confirmed"]) == 2 and answer["anyway"]["over"] == []
-    done["rows"][2]["gross"] = "10.500"                                                 # the answer was about another number
-    assert not correct.judge(rec, done)[1]["ok"]
-    done["rows"][2]["gross"], done["box"] = "10.400", "40x30x40, 40x30x30"              # and about other boxes
-    assert "do not fit a known box" in " ".join(texts(correct.judge(rec, done)[1]))
+    sheet.doubts, sheet.rows[0].doubts = ["order number", "ship mode"], ["size"]
+    rec, form = record(sheet, [{"code": "quantity", "text": QUESTION, "row": None}]), correct.as_form(record(sheet))
+    assert not correct.judge(rec, form)[1]["ok"]
+    fixed, answer = anyway(rec, form)
+    assert answer["ok"] and fixed.rows[2].gross == 10400 and fixed.total == 180 and checks.NO_QUESTIONS in answer["confirmed"]
+    assert checks.unanswered(checks.check(fixed), answer["confirmed"], fixed) == []                 # the ERP part finds nothing to ask either
+    form["rows"][2]["gross"] = "10.500"
+    assert anyway(rec, form)[0].rows[2].gross == 10500                                              # what stands there now counts
 
 
 def test_the_question_about_look_alikes_has_a_click_of_its_own():
@@ -186,8 +177,7 @@ def test_the_question_about_look_alikes_has_a_click_of_its_own():
     text = "Order 100010: the ERP has the same style in 100020 too. Does the paper say 100010?"
     fixed, answer = correct.judge(rec, form, orders)
     assert fixed is None and texts(answer) == [text] and answer["problems"][0]["confirm"]
-    form["rows"][0]["net"] = "9.999"                                          # a broken rule too: "Enter anyway" does not answer the question
-    assert text in correct.judge(rec, form, orders)[1]["anyway"]["first"]
+    assert correct.judge(rec, {**form, "anyway": True}, orders)[0].order == "100010"
     form = correct.as_form(rec); form["seen"] = True; form["confirmed"] = [text]
     fixed, answer = correct.judge(rec, form, orders)
     assert fixed.order == "100010" and answer["ok"] and answer["confirmed"] == [text]
@@ -203,20 +193,19 @@ def test_enter_anyway_never_skips_what_the_erp_needs(change, words):
     rec, form = record(sheet), correct.as_form(record(sheet))
     for key, value in change.items():
         (form if key in form else form["rows"][2])[key] = value
-    answer = correct.judge(rec, form)[1]
-    assert words in " ".join(answer["anyway"]["first"])
-    assert correct.judge(rec, {**form, "confirmed": [*answer["anyway"]["answers"], *(checks.FORCED + p["text"] for p in answer["problems"]), *(p["text"] for p in answer["problems"])]})[0] is None
+    fixed, answer = anyway(rec, form)
+    assert fixed is None and words in " ".join(answer["anyway"]["first"])
+    assert correct.judge(rec, {**form, "confirmed": [checks.NO_QUESTIONS, *(checks.FORCED + p["text"] for p in answer["problems"]), *(p["text"] for p in answer["problems"])]})[0] is None
 
 
-def test_enter_anyway_does_not_answer_for_the_top_of_the_page_or_the_erp():
-    sheet = odd_carton(); sheet.rows[1].pieces = sheet.rows[1].total = 8; sheet.total = 178; sheet.rows[2].gross = 10400; sheet.doubts = ["order number"]
+def test_enter_anyway_still_asks_about_a_list_that_is_in_the_erp_already():
+    """The one question that stays: the same packing list must not go in twice."""
     asked = f"Order {A} is already in the ERP: X-1, 40 pieces. Is that another colour than BLUE?"
-    rec = record(sheet, [{"code": "colour", "text": asked, "row": None}])
+    rec = record(good(A), [{"code": "colour", "text": asked, "row": None}])
     form = correct.as_form(rec)
-    told = correct.judge(rec, form)[1]["anyway"]
-    assert told["first"] == ["Compare the top of the page with the paper, then tick it", asked] and all(asked not in t for t in told["over"] + told["answers"])
-    form = {**form, "seen": True, "confirmed": [asked]}
-    assert correct.judge(rec, form)[1]["anyway"]["first"] == [] and correct.judge(rec, anyway(rec, form))[1]["ok"]
+    fixed, answer = anyway(rec, form)
+    assert fixed is None and answer["anyway"]["first"] == [asked]
+    assert anyway(rec, {**form, "confirmed": [asked]})[1]["ok"]
 
 
 def test_a_colour_that_is_spelled_nearly_alike_takes_the_spelling_of_the_erp_after_a_yes():
@@ -225,7 +214,7 @@ def test_a_colour_that_is_spelled_nearly_alike_takes_the_spelling_of_the_erp_aft
     rec = record(sheet, [{"code": "same_colour", "text": same, "row": None}, {"code": "colour", "text": other, "row": None}])
     form = correct.as_form(rec)
     answer = correct.judge(rec, form)[1]
-    assert texts(answer) == [same] and same.startswith(f"The sheet says LAVENDER. The ERP has LAVANDER for order {A}.") and answer["anyway"]["first"] == [same]
+    assert texts(answer) == [same] and same.startswith(f"The sheet says LAVENDER. The ERP has LAVANDER for order {A}.") and correct.judge(rec, {**form, "anyway": True})[1]["anyway"]["first"] == [other]
     answer = correct.judge(rec, {**form, "confirmed": [same]})[1]                       # yes: now the question about the other list comes
     assert texts(answer) == [other] and answer["confirmed"] == [same]
     fixed, answer = correct.judge(rec, {**form, "confirmed": [same, other]})

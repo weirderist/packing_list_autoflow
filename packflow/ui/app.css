@@ -16,7 +16,7 @@ nav button.here { border-bottom-color: var(--accent); font-weight: 600; }
 .strip { background: var(--warn-back); border-bottom: 1px solid #d8bd62; padding: 7px 24px; font-weight: 600; }
 #message { position: sticky; top: 0; z-index: 2; padding: 9px 24px; background: #fff; border-bottom: 1px solid var(--line); border-left: 6px solid var(--accent); }
 #message.bad { border-left-color: var(--bad); color: var(--bad); font-weight: 600; }
-main { padding: 20px 24px 32px; max-width: 1400px; margin: 0 auto; }
+main { padding: 20px 44px 32px 24px; max-width: 1400px; margin: 0 auto; }
 
 button, .button { font: inherit; color: var(--ink); background: #fff; border: 1px solid #7d8791; border-radius: 3px; padding: 8px 18px; min-height: 42px; cursor: pointer; text-decoration: none; display: inline-block; }
 button:hover, .button:hover { background: #e9edf1; }
@@ -186,6 +186,8 @@ td.act button + button { margin-left: 8px; }
 .form > .buttons { position: sticky; bottom: 0; background: #fff; padding: 14px 0; }
 
 #drop { position: fixed; inset: 0; background: #fffffff2; border: 6px solid var(--accent); display: flex; align-items: center; justify-content: center; font-size: 28px; font-weight: 600; pointer-events: none; }
+#report { position: fixed; right: 0; top: 42%; z-index: 3; writing-mode: vertical-rl; min-height: 0; padding: 16px 5px; border-right: 0; border-radius: 3px 0 0 3px; background: var(--accent); color: #fff; font-weight: 600; }
+#report:disabled { background: var(--calm); }
 dialog { border: 1px solid #7d8791; border-radius: 3px; padding: 24px; max-width: 560px; font-size: 18px; color: var(--ink); }
 dialog::backdrop { background: #1b1f2466; }
 dialog p { margin-bottom: 20px; }
@@ -208,6 +210,7 @@ dialog .tick input { flex: none; }
   .values.edit button { padding: 2px 7px; }
   .field { grid-template-columns: 250px 1fr; }
   main, header, .strip, #message { padding-left: 16px; padding-right: 16px; }
+  main { padding-right: 40px; }
   .panel { padding: 16px; gap: 16px; }
   .values td, .values th { padding: 5px 7px; }
   button.big { padding: 11px 28px; }

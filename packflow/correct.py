@@ -1,6 +1,6 @@
 """A person puts right what the reader could not read or the writer got wrong. The page sends the whole table as text; the rules are the same as
 for a sheet that was read. A person can answer for what can be seen by looking into the carton. For a sum, a carton number or a box that breaks a rule there is
-only "Enter anyway": after comparing the whole sheet, with every broken rule in front of them (owner, 25 Dec 2026)."""
+only "Enter anyway": one click, no question, as long as everything that the ERP needs is there (owner, 26 Dec 2026)."""
 from __future__ import annotations
 
 import re
@@ -43,6 +43,9 @@ def as_form(record: dict) -> dict:
 
 def judge(record: dict, form: dict, orders: Mapping[str, list[str]] = MappingProxyType({})) -> tuple[Sheet | None, dict]:
     """The sheet, or None while something is wrong, and what the page shows: problems, line totals and sums. `orders`: what the ERP knows."""
+    anyway = form.get("anyway") is True
+    if anyway:                                                          # one click for everything: what is in the table is entered when it is complete
+        form = {**form, "seen": True, "rows": [{**row, "seen": True} for row in form["rows"]]}
     sheet, problems = _read(form)
     said = {str(t) for t in form.get("confirmed", [])}
     if record["sheet"]:
@@ -52,6 +55,8 @@ def judge(record: dict, form: dict, orders: Mapping[str, list[str]] = MappingPro
         asked = {str(d) for d in form.get("unclear") or []} if form.get("seen") else set()
         sheet.doubts = [d for d in old.doubts if d in ERP_KNOWS and d not in asked and getattr(sheet, ERP_KNOWS[d]) == _text(vars(old), ERP_KNOWS[d])]
     same = _same_colour(record, sheet)
+    if anyway:
+        said |= {p.text for p in same}
     if same and same[0].text in said:                                                       # yes: from here on it is the ERP's spelling
         sheet.colour, sheet.doubts = checks.SAME_COLOUR.fullmatch(same[0].text)[2], [d for d in sheet.doubts if d != "colour"]
     if not problems:
@@ -64,6 +69,8 @@ def judge(record: dict, form: dict, orders: Mapping[str, list[str]] = MappingPro
     for i, row in enumerate(form["rows"]):
         if row.get("unclear") and not row.get("seen"):
             problems.append(Problem("look" if row.get("doubts") else "compare", f"{_name(row, i)}: compare this line with the paper, then tick it", i))
+    if anyway:
+        said |= {checks.answer_to(p, sheet) for p in problems if checks.IN_ERP not in p.text}
     left = checks.unanswered(problems, said, sheet)
     if not left and (never := checks.impossible(sheet)):
         problems, left = problems + never, never
@@ -74,7 +81,7 @@ def judge(record: dict, form: dict, orders: Mapping[str, list[str]] = MappingPro
             "net": checks.kg(sum(r.net * r.cartons for r in rows)), "gross": checks.kg(sum(r.gross * r.cartons for r in rows))}
     lines = [f"{r.cartons} x {r.pieces} = {r.total}" if r.cartons > 0 and r.pieces else "" for r in rows]
     return None if left else sheet, {"ok": not left, "problems": shown, "sums": sums, "lines": lines,
-                                     "confirmed": [t for t in answer.values() if t and t in said], "anyway": _anyway(sheet, left), "whole": whole(record),
+                                     "confirmed": [t for t in answer.values() if t and t in said] + [checks.NO_QUESTIONS] * (anyway and not left), "anyway": _anyway(sheet, left), "whole": whole(record),
                                      "colour": sheet.colour if same and same[0].text in said else ""}
 
 
@@ -91,13 +98,11 @@ def whole(record: dict) -> bool:
 
 
 def _anyway(sheet: Sheet, left: list[Problem]) -> dict:
-    """For "Enter anyway", which is there when a rule is broken: what a person must settle first, what they overrule, and the answers that say so. A question about the ERP (is that entry another
-    colour?) and the unclear top of the page keep ticks of their own: "I compared every line" does not answer them."""
-    own = lambda p: p.code in ("colour", "same_colour", "order_twin") or p.code == "look" and p.row is None
+    """What "Enter anyway" would say: `first`, what the ERP needs and the table does not have, and `over`, the rules of this program that are overruled. Nothing else is asked (owner, 26 Dec 2026),
+    except whether an entry that is already in the ERP is this packing list."""
+    own = lambda p: checks.IN_ERP in p.text
     over = [p for p in left if checks.answer_to(p, sheet) and not own(p)]
-    if not any(p.code in checks.ANYWAY for p in over):                                      # no rule is broken: what is still open has a tick of its own
-        over = []
-    first = [p.text for p in left if p not in over and (own(p) or p.code not in ("look", "compare"))]
+    first = [p.text for p in left if p not in over and p.code not in ("look", "compare")]
     if not any(p.code == "typed" for p in left):
         first += [p.text for p in checks.impossible(sheet) if p.text not in first]
     boxes = [f"Boxes in the ERP: {checks.boxes_as_text(sheet)}"] if over else []

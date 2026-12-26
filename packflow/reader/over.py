@@ -8,10 +8,11 @@ import cv2
 import numpy as np
 
 from ..sheet import Sheet
-from .parse import NAMES, parse_line
+from .parse import LINE, NAMES, TOTAL, parse_line
 from .prepare import PITCH
 from .recognise import HEIGHT, LIMIT, SCALE, TALL, Text
 
+VOTES = 36.0            # nats: so sure the six readers must be together of weights that were written over, see join._votes. On 40 real sheets 4 such lines, all right
 DENSE = 2.5             # times as much ink around a point as usual on the page. Of 45 such places on 40 real sheets, nearly all were written over
 
 
@@ -74,8 +75,11 @@ def not_proved(over: set[str] | None) -> list[str]:
 
 def doubt(sheet: Sheet, sources: Sequence[int], first: dict[int, tuple], places: dict[int, list[float]]) -> None:
     """Gives the rows of the sheet a doubt where a number was written over and nothing confirms it. `first`: what both small readers saw in the first look
-    at each line, `places`: line -> what spots() found there."""
+    at each line, `places`: line -> what spots() found there. The page total proves the pieces: one that was read as 59 where 51 was meant would not add up."""
+    count = {NAMES["pieces"], NAMES["total"]}
+    adds_up = TOTAL not in sheet.doubts and sheet.total == sum(r.total for r in sheet.rows) and not any(count & {*r.doubts} or LINE in r.doubts for r in sheet.rows)
     for row, i in zip(sheet.rows, sources):
         if places.get(i) and i in first:
             seen = [names for table, text in first[i] if (names := columns(table, text, places[i])) is not None]
-            row.doubts += [name for name in not_proved(set().union(*seen) if seen else None) if name not in row.doubts]
+            proved = {*(count if adds_up else ()), *(NAMES[f] for f in ("gross", "net") if getattr(row, "votes", {}).get(f, 0.0) >= VOTES)}
+            row.doubts += [name for name in not_proved(set().union(*seen) if seen else None) if name not in row.doubts and name not in proved]

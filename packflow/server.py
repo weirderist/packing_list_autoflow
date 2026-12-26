@@ -29,6 +29,7 @@ from .inbox import Refused
 from .known import sure_pieces
 from .older import no_old_windows_bar, own_browser, without_end
 from .phones import Phones, Stuck
+from .picture import window_picture
 from .store import OPEN, Store, to_sheet
 
 log = logging.getLogger("packflow")
@@ -75,6 +76,11 @@ class App:
     def report(self, form: dict) -> dict:
         """A fault that the page noticed in itself, or a question that comes again and again."""
         sheet = form.get("sheet")
+        if form.get("kind") == "pressed":
+            on = bool(settings.load().phone_address)
+            if on:
+                reports.add("pressed", str(form.get("text", "")), sheet=sheet if type(sheet) is int else None, page=str(form.get("page") or ""), window=window_picture() if form.get("picture") else b"")
+            return {"sent": on}
         reports.add("question" if form.get("kind") == "question" else "page", str(form.get("text", "")), sheet=sheet if type(sheet) is int else None,
                     page=str(form.get("page") or ""), detail=str(form.get("detail") or ""))
         return {}

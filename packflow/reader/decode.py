@@ -22,7 +22,7 @@ from ..checks import CONFIRM, PAIRS, size_numbers, check
 from ..older import together
 from ..sheet import Row, Sheet
 from .parse import (CORRECTIONS, FIELDS, HEAD, HEADER, LINE, Ink, NAMES, TOTAL, WEIGHS, Parsed, Written, _before, _cartons, _corrects, _counted, _doubt, _label, _mode, _plain, _size, _weights,
-                    entries, in_order, parse, parse_line, parts, settle, spare)
+                    entries, in_order, parse, parse_line, parts, settle, short_weights, spare)
 from .recognise import ALPHABET
 
 
@@ -258,7 +258,7 @@ def _pieces_total(text: str, count: int) -> tuple:
 
 @lru_cache(1 << 15)
 def _two_weights(text: str) -> tuple:
-    w = _weights(_plain(text), 0)
+    w = _weights(_plain(text), 0, short=True)
     if not w or w[0] % 100 or min(w[:2]) <= 0 or max(w[:2]) > MOST or not any(abs(w[0] - w[1]) in pair for pair in PAIRS):
         return ()
     return ((max(w[:2]), min(w[:2]), w[0] > w[1]),)
@@ -626,6 +626,8 @@ def _digits(prob: np.ndarray, name: str, several: bool = False) -> tuple[dict[st
             cut = NUMBER.search(text)                                   # the label stands before the number, and is the same for most texts
             label, at = _label(text[:cut.start() + 1] if cut else text)
             value = re.sub(r"[ .,:\-/()]", "", text[at:])
+            if name == "order" and not label and (m := re.search(r"(?<!\d)(\d{9})[ ./:,\-]*$", text)):
+                label, value = name, m[1]
             if label == name and value.isdigit() and len(value) == length:
                 _add(values, value, cost)
     return values, min(whole, full)
@@ -773,10 +775,63 @@ def _quick(lines: Sequence[Written], but: Collection[int] = ()) -> list[Written]
     return [replace(line, confidence=()) if line.kind in ("carton", "correction") and i not in but else line for i, line in enumerate(lines)]
 
 
+NUMBERLESS = re.compile(r'[ .,\-]*("|\d{0,3})[ .,\-]*(?=\d{1,2} ?[X×*] ?\d)')
+
+
+def _counted_on(lines: list[Written], tables: Sequence[np.ndarray], memory: dict) -> tuple[list[Written], list[np.ndarray], dict[int, list[str]]]:
+    """A carton line without its number or its size, "\" 1x5 5 3.200-2.500" (the 21 before it has a ring around it), or a last one whose number goes back, 74 and then 70: read as if the
+    number that follows from the line above stood there, and a ditto mark for the size. Everything behind it is read as always. Gives which line has what of that: join() asks about
+    it unless somebody has seen it or the page proves it."""
+    lines, tables, assumed, last, numbers_, chain = list(lines), list(tables), {}, 0, set(), True
+    end = max((i for i, line in enumerate(lines) if line.kind == "carton"), default=-1)
+    for i, line in enumerate(lines):
+        if line.kind != "carton":
+            continue
+        row, way = parse_line(line.text, "40")
+        cut, names, cartons, text = None, [], 1, _plain(line.text)
+        if way is None and last and (m := NUMBERLESS.match(text)) and m.end() < len(text):
+            cut, names = m.end(), [name for name, seen in ((NAMES["first"], m[1] == str(last + 1)), (NAMES["size"], m[1] == '"')) if not seen]
+            cartons = int(re.match(r"\d+", text[cut:])[0])
+            start = '"-'
+        elif way is not None and i == end and chain and last and row.first <= last and row.cartons >= 1 and "size" in way.spans and (row.first, row.last) not in numbers_:      # else it is a line written again
+            cut, names, cartons, start = way.spans["size"][0], [NAMES["first"]], row.cartons, ""
+        if cut is None or len(text) != len(line.text):
+            chain &= way is not None and row.first == last + 1 and row.last - row.first + 1 == row.cartons
+            last = row.last if way is not None else 0
+            numbers_.add((row.first, row.last))
+            continue
+        first, last = last + 1, last + cartons
+        numbers_.add((first, last))
+        begin = (f"{first}-" if cartons == 1 else f"{first}-{last}-") + start
+        made = _once(memory, ("counted", id(tables[i]), begin, cut), tables[i], lambda: _begun(tables[i], line.text, cut, begin))
+        if made is None:
+            continue
+        tables[i], sure = made[0], line.confidence
+        lines[i] = replace(line, text=begin + line.text[cut:], confidence=(1.0,) * len(begin) + tuple(sure[cut:]) if len(sure) == len(line.text) else sure)
+        assumed[i] = names
+    return lines, tables, assumed
+
+
+def _begun(table: np.ndarray, text: str, cut: int, begin: str) -> tuple[np.ndarray] | None:
+    """The table of a line with another beginning: `begin`, surely, and then what the reader saw from sign `cut` of its text on."""
+    best = table.argmax(1)
+    starts = [t for t, c in enumerate(best) if c and (t == 0 or c != best[t - 1])]
+    if len(starts) != len(text) or not 0 < cut < len(starts):
+        return None
+    before = next(t for t in range(starts[cut - 1], len(best)) if best[t] != best[starts[cut - 1]])
+    p = np.full((2 * len(begin), table.shape[1]), 1e-7, np.float32)
+    p[::2, 0] = 1
+    for i, sign in enumerate(begin):
+        p[2 * i + 1, SIGNS.index(sign)] = 1
+    return (np.concatenate([p, table[(before + starts[cut]) // 2:]]).astype(np.float32),)
+
+
 def decode_page(lines: Sequence[Written], tables: Sequence[np.ndarray], limits: Limits = LIMITS, known: dict | None = None) -> Parsed:
     """`lines` as parse() takes them, `tables` the same recogniser's probabilities for each line. The result goes to join() like parse()'s.
     `known`: an empty dict, given again with every look at the same page, saves working out what has not changed."""
-    lines, raw = settle(lines), tables
+    lines = settle(lines)
+    lines, tables, assumed = _counted_on(lines, tables, known if known is not None else {})
+    raw = tables
     tables = [without(prob, line.kind) for line, prob in together(lines, tables)]
     plain = parse(_quick(lines))
     out = _header(plain, lines, tables, limits, known, raw)
@@ -787,7 +842,10 @@ def decode_page(lines: Sequence[Written], tables: Sequence[np.ndarray], limits: 
         table = _table(lines, meanings, limits)
         plain = plain if table else parse(lines)
         out.sheet.rows, out.sheet.total, out.sources, out.sure = plain.sheet.rows, plain.sheet.total, plain.sources, plain.sure
-        return _line_by_line(out, table, meanings, limits, tables, lines, known, raw) if table else _refused(out)
+        out = _line_by_line(out, table, meanings, limits, tables, lines, known, raw) if table else _refused(out)
+        for i, ink in zip(out.sources, out.ink):
+            ink.assumed = assumed.get(i, [])
+        return out
     page, table = found
     sheet = out.sheet
     sheet.rows, sheet.total = page.rows, page.total
@@ -802,10 +860,10 @@ def decode_page(lines: Sequence[Written], tables: Sequence[np.ndarray], limits: 
             _doubt(sheet.doubts, NAMES["cartons"])
     odd, strange, box = uneven(page.rows), against_the_others(page.rows), against_its_box(page.rows)
     read = dict(zip(plain.sources, plain.sheet.rows))
-    out.ink = [Ink(margins, *_twins(tables[i], row, min(margins["gross"], margins["net"])), k in page.bare, cost, *_mended(row, cost, read.get(i), lines[i]))
+    out.ink = [Ink(margins, *_twins(tables[i], row, min(margins["gross"], margins["net"])), k in page.bare, cost, *_mended(row, cost, read.get(i), lines[i]), short=short_weights(lines[i].text, row.gross, row.net))
                for k, (row, margins, i, cost) in enumerate(zip(page.rows, page.margins, table.at, page.costs))]
     for i, (row, margins) in enumerate(zip(page.rows, page.margins)):
-        if _one_doubt(out.ink[i], min(limits.weight + strange[i] ** 2 / 2 + box[i], TWIN)):
+        if out.ink[i].short or _one_doubt(out.ink[i], min(limits.weight + strange[i] ** 2 / 2 + box[i], TWIN)):
             _weights_doubt(row)
         for f, margin in margins.items():
             if margin < _need(f, limits, i in page.bare, strange[i], box[i]) or i in odd.get(f, ()) and (f != "size" or margin < STEP):
@@ -813,6 +871,8 @@ def decode_page(lines: Sequence[Written], tables: Sequence[np.ndarray], limits: 
     out.mended, out.mended_total = [seen.mended for seen in out.ink], page.costs[-1] > MENDED and plain.sheet.total != page.total
     _size_changed(page.rows, table, meanings, out.ink)
     _same_size_same_doubt(page.rows)
+    for i, ink in zip(out.sources, out.ink):
+        ink.assumed = assumed.get(i, [])
     return out
 
 
@@ -877,7 +937,7 @@ def _line_by_line(out: Parsed, table: Table, meanings: dict, limits: Limits, tab
                 one.margins["size"] = min(one.margins["size"], above[1])
             row, known = Row(*one.values), {f: sureness(m) for f, m in one.margins.items()}
             ink.append(Ink(one.margins, *_twins(tables[i], row, min(one.margins["gross"], one.margins["net"])), one.bare, one.cost, *_mended(row, one.cost, plain[i][0] if i in plain else None, lines[i]),
-                           [] if row.size else [NAMES["size"]]))
+                           [] if row.size else [NAMES["size"]], short=short_weights(lines[i].text, row.gross, row.net)))
             for f, margin in one.margins.items():
                 if margin < _need(f, limits, one.bare) or f == "size" and not row.size:
                     _doubt(row.doubts, NAMES[f])
@@ -893,7 +953,7 @@ def _line_by_line(out: Parsed, table: Table, meanings: dict, limits: Limits, tab
     sound = [i for i, r in enumerate(rows) if not r.doubts and i not in literal]
     kept = [rows[i] for i in sound]
     for i, strange, box in list(zip(sound, against_the_others(kept), against_its_box(kept))):
-        if _one_doubt(ink[i], min(limits.weight + strange ** 2 / 2 + box, TWIN)):
+        if ink[i].short or _one_doubt(ink[i], min(limits.weight + strange ** 2 / 2 + box, TWIN)):
             _weights_doubt(rows[i])
         for f in ("gross", "net"):
             if ink[i].margins.get(f, DEPTH) < _need(f, limits, strange=strange, box=box):
@@ -1038,9 +1098,11 @@ def _need(name: str, limits: Limits, bare: bool = False, strange: float = 0.0, b
 
 def _header(plain: Parsed, lines: Sequence[Written], tables: Sequence[np.ndarray], limits: Limits, known: dict | None = None, raw: Sequence[np.ndarray] = ()) -> Parsed:
     """The header as parse() has it, with the order and article number looked up in the tables."""
-    out = Parsed(replace(plain.sheet, rows=[], doubts=[*plain.sheet.doubts]), [], [], dict(plain.head), modes=plain.modes)
+    out = Parsed(replace(plain.sheet, rows=[], doubts=[*plain.sheet.doubts]), [], [], dict(plain.head), modes=plain.modes, boxes=plain.boxes)
     for name in ("order", "article"):
         at = [i for i, line in enumerate(lines) if line.kind == "header" for entry in entries(line) if _label(entry.text)[0] == name]
+        if not at and name == "order":                                  # "LO NO: 990000001": nothing else has 9 digits
+            at = [i for i, line in enumerate(lines) if line.kind == "header" and not _label(line.text)[0] and re.search(r"(?<!\d)\d{9}[ ./:,\-]*$", line.text)]
         values, end = _once(known, (name, id(raw[at[0]])) if known is not None else (), raw[at[0]] if known is not None else tables[at[0]],
                             lambda: _digits(tables[at[0]], name, len(parts(lines[at[0]].text)) > 1)) if len(at) == 1 else ({}, 0.0)
         if not values:

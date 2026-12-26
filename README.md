@@ -61,7 +61,8 @@ on the phone says so.
 
 Where the address for phone photos is filled in, the program sends a report to its maker by itself when something goes wrong, for example when a sheet needs a person or a step in
 the ERP fails: the sheet with its photo, a picture of the program's own page or of the ERP page, and the program's log. Once a day it sends a small count of
-finished sheets. Reports are encrypted, and only the maker can open them. Passwords, the phone code, the Settings page and other programs are never in them.
+finished sheets. With the button **Report** at the right edge a person sends one at any time, with a picture of the program's window and what became of the last sheets.
+Reports are encrypted, and only the maker can open them. Passwords, the phone code and other programs are never in them.
 
 ## Update and remove
 

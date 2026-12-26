@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import sync_playwright
 
-from ..checks import FROM_LIST, cartons_of, check, impossible, only_sizes, same_colour, too_heavy, unanswered
+from ..checks import FROM_LIST, IN_ERP, NO_QUESTIONS, cartons_of, check, impossible, only_sizes, same_colour, too_heavy, unanswered
 from ..known import Entry, Known, by_style, compare, neighbour, not_found, style_of, twins
 from ..older import no_old_windows_bar, own_browser, together
 from ..sheet import Sheet, colour_key
@@ -725,6 +725,8 @@ class Session:
             if wrong and (near := nearest_colour(sheet, colours)):              # always a question, also when it was answered: the answer changes the sheet itself
                 asks, mine = [same_colour(sheet, near)], near
                 sheet = replace(sheet, colour=near)                             # what else there is to ask when the answer is yes
+            elif "colour" in sheet.doubts and mine:                             # not read clearly, but one of the ERP's colours: one click
+                asks = [same_colour(sheet, mine)]
             elif "colour" in sheet.doubts:
                 raise SkipSheet(f"This order has the colours {', '.join(colours)} in the ERP. The colour on the sheet could not be read clearly. Write it as the ERP has it")
             elif wrong:
@@ -743,7 +745,10 @@ class Session:
         wrong = quantity_problems(sheet, ordered, self.s.difference_percent)
         if self._near and self._near not in self._confirmed and (wrong or len(colours) == 1 and asks):
             twin = [self._near]
-        if left := twin + asks + [w for w in wrong if w not in self._confirmed or w.endswith(NOT_ORDERED)]:
+        left = twin + asks + [w for w in wrong if w not in self._confirmed or w.endswith(NOT_ORDERED)]
+        if NO_QUESTIONS in self._confirmed:
+            left = [w for w in left if w.endswith(NOT_ORDERED) or IN_ERP in w]
+        if left:
             raise SkipSheet("; ".join(left), () if any(w.endswith(NOT_ORDERED) for w in left) else left)
         if len(colours) > 1:
             self._only_colour(mine)

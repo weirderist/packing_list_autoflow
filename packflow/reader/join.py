@@ -5,12 +5,14 @@ counts when both readers saw the same values in it, in whatever look, and never 
 from __future__ import annotations
 
 import math
+import re
 import statistics
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from copy import deepcopy
+from dataclasses import replace
 
-from ..checks import BOXES, _pair, box_text
+from ..checks import BOXES, FROM_LIST, _pair, box_text
 from ..sheet import Row, Sheet, same_style
 from . import decode as D
 from .parse import FIELDS, HEAD, HEADER, LINE, LINES, NAMES, TOTAL, Ink, Parsed, _doubt, distance
@@ -66,6 +68,12 @@ def join(readings: Sequence[Parsed], limit: float = LIMIT, development: bool = F
         out.rows = deepcopy(one.rows)
     elif all(len(p.ink) == len(p.sheet.rows) for p in looks) and not single:
         out.rows, near, weak = _rows(looks[::2], looks[1::2], limit)
+        if max(p.pair for p in looks) >= 2:                             # only where six readers looked at what is open
+            _by_the_numbers_around(out.rows, looks)
+            alone = Sheet()
+            _join_total(alone, readings[::2], readings[1::2], limit)
+            if TOTAL not in alone.doubts and alone.total:
+                _by_the_page_total(out.rows, alone.total, looks)
         clear, lines = not any(r.doubts for r in out.rows), sum(r.total for r in out.rows)
         _join_total(out, readings[::2], readings[1::2], limit, lines if clear else None)
         if not clear or TOTAL in out.doubts or out.total != lines or not _proves(readings[::2], readings[1::2], lines):
@@ -111,6 +119,14 @@ def _join_heading(out: Sheet, first: Sequence[Parsed], second: Sequence[Parsed],
                 out.ship, doubt = mode, False
         if doubt:
             _doubt(out.doubts, HEAD[name])
+            if name == "colour":                                        # the doubt stays: with several colours in the ERP a person says yes
+                out.colour = _by_words((*first, *second)) or out.colour
+    if not out.box or HEAD["box"] in out.doubts:                        # each reader sees the digits of the usual boxes, one of its looks has them all right, and nobody saw any other box
+        seen = [[b for p in family for b in p.boxes] for family in (first, second)]
+        texts = {text for some in seen for text, _ in some}
+        if len(texts) == 1 and all(any(cost == 0 for _, cost in some) for some in seen) and all({*p.sheet.box.split(", ")} - {""} <= USUAL for p in (*first, *second)):
+            out.box = texts.pop()
+            out.doubts = [d for d in out.doubts if d != HEAD["box"]]
     for size in out.box.split(", "):                                    # so many cartons of that size, when both readers saw the same number most of the time
         one, two = (Counter(p.sheet.by_box[size] for p in family if size in p.sheet.by_box) for family in (first, second))
         n, times = max((one + two).items(), key=lambda v: v[1], default=(0, 0))
@@ -121,6 +137,59 @@ def _join_heading(out: Sheet, first: Sequence[Parsed], second: Sequence[Parsed],
         if len(found) == 1:
             out.order = found.pop()
             out.doubts.remove(HEAD["order"])
+        elif _listed_with_its_style(out.order, first, second, orders, limit):
+            out.doubts.remove(HEAD["order"])
+    if orders and out.order in orders and HEAD["order"] not in out.doubts:
+        styles = orders[out.order]
+        if len(styles) == 1 and {HEAD["style"], HEADER} & {*out.doubts} and not same_style(out.style, styles[0]):
+            out.style = styles[0]
+            _doubt(out.doubts, FROM_LIST)
+        if HEADER in out.doubts and out.box:                            # order and box are known. The only thing left that such a line could say is the ship mode, and that is asked when it is not clear
+            out.doubts.remove(HEADER)
+
+
+WORDS = ("BLACK WHITE BLUE NAVY RED GREEN GREY GRAY YELLOW ORANGE PINK PURPLE BROWN BEIGE CREAM IVORY OLIVE KHAKI MAROON WINE LAVENDER LILAC MINT AQUA TURQUOISE TEAL ROYAL SKY LIGHT DARK MELANGE "
+         "DENIM INDIGO STONE SAND CAMEL TAUPE MOCHA COFFEE CHOCOLATE RUST CORAL PEACH MUSTARD GOLD SILVER CHARCOAL ANTHRACITE PETROL BORDEAUX BURGUNDY FUCHSIA MAGENTA VIOLET ROSE LIME NATURAL ECRU "
+         "OFF MULTI PRINT PRINTED STRIPE STRIPED CHECK FLORAL").split()
+
+
+def _colour_words(text: str) -> tuple[str, int, int]:
+    """An unclear colour with each word put right to the nearest word that colours are made of: LOLUE to BLUE. Gives also how many words are known now, and how many are not."""
+    known = unknown = 0
+    def right(m: re.Match) -> str:
+        nonlocal known, unknown
+        word = m[0].translate(str.maketrans("01586", "OISBG"))
+        near = sorted((distance(word, w) - (len(w) > 5) / 2, w) for w in WORDS) if len(word) > 2 else []
+        if near and near[0][0] <= max(1, len(word) // 3 + (len(word) > 4)) and near[1][0] > near[0][0]:
+            known += 1
+            return near[0][1]
+        unknown += 1
+        return m[0]
+    return re.sub(r"[A-Z0-9]+", right, text.upper()), known, unknown
+
+
+def _by_words(looks: Iterable[Parsed]) -> str:
+    """The colour that the looks of all readers come to when their words are put right: the one with the most words known, and then the most frequent. "" when no two looks see the same word."""
+    seen, words = Counter(), Counter()
+    for p in looks:
+        text, known, unknown = _colour_words(p.sheet.colour)
+        if known and not (known == 1 and text.split()[0] in ("OFF", "LIGHT", "DARK") and not unknown):
+            seen[known - unknown, text] += 1
+            words.update({w for w in re.findall("[A-Z]+", text) if w in WORDS})
+    best = max(seen, key=lambda k: (k[0], seen[k]), default=None)
+    return best[1] if best and any(words[w] >= 2 for w in re.findall("[A-Z]+", best[1])) else ""
+
+
+def _listed_with_its_style(number: str, first: Sequence[Parsed], second: Sequence[Parsed], orders: Orders, limit: float) -> bool:
+    """A number without 9 digits is never clear by itself, because its neighbours are real orders too. But when each reader sees it clearly in two looks, and no other order of the list in any,
+    and each sees exactly the style that this order has in the ERP, then both say the same."""
+    if number not in orders:
+        return False
+    seen = [[re.sub(r"\D", "", p.sheet.order) for p in family] for family in (first, second)]
+    if any(n != number and n in orders for some in seen for n in some):
+        return False
+    return all(sum(n == number and p.head.get("order", 0.0) >= limit for n, p in zip(some, family)) >= 2 and any(same_style(p.sheet.style, s, True) for p in family for s in orders[number])
+               for some, family in zip(seen, (first, second)))
 
 
 def _mode_by_letters(first: Sequence[Parsed], second: Sequence[Parsed], limit: float) -> str:
@@ -155,6 +224,52 @@ def _join_total(out: Sheet, first: Sequence[Parsed], second: Sequence[Parsed], l
     # Both had to mend it to make the page fit: then it is wrong on the paper.
     if len(clear[0] & clear[1]) != 1 or all(all(p.mended_total for p in family if p.sheet.total == out.total) for family in (first, second)):
         _doubt(out.doubts, TOTAL)
+
+
+def _by_the_numbers_around(rows: list[Row], looks: Sequence[Parsed]) -> None:
+    """The line above ends with 19, the line below begins with 24, and there are 4 cartons between them: 20 to 23, whatever 33 looks like. A line that was not found shows here:
+    then the numbers around leave more room than the line has cartons. Below the last line nothing proves that, so there some reader must have seen the number."""
+    asked, count = NAMES["first"], NAMES["cartons"]
+    for k, row in enumerate(rows):
+        above, below = rows[k - 1] if k else None, rows[k + 1] if k + 1 < len(rows) else None
+        first = above.last + 1 if above else 1
+        last = first + row.cartons - 1
+        if LINE in row.doubts or row.cartons < 1 or above and (asked in above.doubts or LINE in above.doubts) or row.cartons * row.pieces != row.total:
+            continue
+        if (row.first, row.last) == (first, last) and asked not in row.doubts:
+            continue
+        if below:
+            proved = below.first == last + 1 and asked not in below.doubts and LINE not in below.doubts
+        else:
+            proved = (row.first, row.last) == (first, last) or any((p.sheet.rows[k].first, p.sheet.rows[k].last) == (first, last) for p in looks) or (
+                row.cartons == 1 and str(row.first) == f"1{first}")              # 118 for 18: a stroke in front of it
+        if proved:
+            row.first, row.last, row.doubts = first, last, [d for d in row.doubts if d not in (asked, count)]
+
+
+def _by_the_page_total(rows: list[Row], total: int, looks: Sequence[Parsed]) -> None:
+    """A page total that is clear by itself proves the pieces of every line when they add up to it. When one line is open, it says what stands there, and some reader must have
+    seen it. Two lines that are open may both be wrong by the same number, so they count only when nothing else was seen there."""
+    names = {NAMES["pieces"], NAMES["total"]}
+    if any(LINE in r.doubts or r.cartons < 1 for r in rows):
+        return
+    open_ = [k for k, r in enumerate(rows) if names & {*r.doubts}]
+    if len(open_) == 1:
+        row = rows[open_[0]]
+        left = total - sum(r.total for r in rows) + row.total
+        if left > 0 and left % row.cartons == 0 and (left == row.total or any(p.sheet.rows[open_[0]].total == left for p in looks)):
+            row.pieces, row.total = left // row.cartons, left
+    if sum(r.total for r in rows) == total and all(r.cartons * r.pieces == r.total for r in rows) and (len(open_) == 1 or len(open_) == 2 and all(
+            p.ink[k].unknown or p.sheet.rows[k].total == rows[k].total for k in open_ for p in looks)):
+        for k in open_:
+            rows[k].doubts = [d for d in rows[k].doubts if d not in names]
+    if sum(r.total for r in rows) == total and rows[0].first == 1 and not any(names & {*r.doubts} or r.cartons * r.pieces != r.total for r in rows):
+        ends = [0]                                                      # no line is missing, so the cartons count themselves
+        for r in rows:
+            ends.append(ends[-1] + r.cartons)
+        if 3 * sum(r.last == end for r, end in zip(rows, ends[1:])) >= 2 * len(rows):
+            for r, before, end in zip(rows, ends, ends[1:]):
+                r.first, r.last, r.doubts = before + 1, end, [d for d in r.doubts if d not in (NAMES["first"], NAMES["cartons"])]
 
 
 def _proves(first: Sequence[Parsed], second: Sequence[Parsed], total: int) -> bool:
@@ -245,7 +360,7 @@ def _clearest(seen: dict[tuple, list], value: tuple) -> tuple[Ink, dict[str, flo
         if other[-2:] != value[-2:]:
             twin -= max(min(i.twin, D.DEPTH) for i in rivals)
     steady = statistics.median(i.twin for k, i in enumerate(inks) if i not in inks[:k])
-    return Ink(margins, twin, one, any(i.bare for i in inks), min(i.cost for i in inks), set.intersection(*(i.mended for i in inks)), steady=steady), sure
+    return Ink(margins, twin, one, any(i.bare for i in inks), min(i.cost for i in inks), set.intersection(*(i.mended for i in inks)), steady=steady, short=all(i.short for i in inks)), sure
 
 
 HEAVY, LIKE = 5000, (0, 1, 5)   # grams, and the tenths of the gross weight that may be a 3, 4 or 8: a small carton with so much in it is asked then. 5 of 13 weights that all
@@ -255,6 +370,55 @@ NUMBERS = 0.25                  # the same for the carton numbers: 3 of 11 wrong
                                 # and 3 of 522 real lines
 
 SAID = 2.0                      # nats: from here on a size is asked when even one look read another one and the page made it fit. A 44 that looked like 55 became 42
+
+# nats: from here on, all readers of three pairs together prove a value that two of them alone leave open. See _votes(). A size has more to prove: the order in the ERP settles
+# what is left there, and where 46 was made into 48 on the paper, all six readers saw the 48 with 26.
+VOTES = {"first": 27.0, "last": 27.0, "size": 36.0, "cartons": 20.0, "pieces": 20.0, "total": 20.0, "gross": 20.0, "net": 20.0}
+PRIOR = 12.0                    # nats: how much the weight of the other lines can add
+
+
+def _votes(first: Sequence[Parsed], second: Sequence[Parsed], k: int, value: tuple) -> dict[str, float]:
+    """What the six readers know together about each value of a line. Each has one vote, up to 9 nats: how clearly it saw this value in its best look, less how clearly it saw
+    another one, or what its text said before the rules of the page bent it. Empty when they are not six."""
+    if max(p.pair for p in first) < 2:
+        return {}
+    votes: dict[str, float] = dict.fromkeys((*FIELDS, "twin", "one"), 0.0)
+    for family in (first, second):
+        for pair in range(3):
+            looks = [(_values(p.sheet.rows[k]), p.ink[k]) for p in family if p.pair == pair and not p.ink[k].unknown]
+            for name in votes:
+                own, other = 0.0, 0.0
+                for seen, ink in looks:
+                    if name in ("twin", "one"):
+                        same, clear = seen[-2:] == value[-2:], getattr(ink, name)
+                    else:
+                        same, clear = seen[FIELDS.index(name)] == value[FIELDS.index(name)], ink.margins.get(name, SLIP)
+                    if not same:
+                        other = max(other, min(clear, D.DEPTH))
+                    elif ink.margins:
+                        own = max(own, min(clear, D.DEPTH) - (ink.cost if any(f == name for f, _ in ink.said) else 0.0))
+                votes[name] += own - other
+    twins = min(votes.pop("twin"), votes.pop("one"))                    # a digit that stands in both weights is one digit
+    votes["gross"], votes["net"] = min(votes["gross"], twins), min(votes["net"], twins)
+    return votes
+
+
+def _heavier(rows: list[Row], k: int, looks: Sequence[Parsed]) -> float:
+    """How much the pieces speak for the weights of a line against every other pair of weights that some look saw there, in nats: 6 pieces with 1.6 kg, and not with 0.6."""
+    row = rows[k]
+    others = {(p.sheet.rows[k].gross, p.sheet.rows[k].net) for p in looks if p.ink[k].margins} - {(row.gross, row.net)}
+    if not others:
+        return 0.0
+    sound = [i for i, r in enumerate(rows) if i != k and not r.doubts]
+
+    def odd(gross: int, net: int) -> float:
+        tried = [*rows[:k], replace(row, gross=gross, net=net), *rows[k + 1:]]
+        return D.against_the_others(tried, sound)[k] ** 2 / 2 + D.against_its_box(tried)[k]
+    here = odd(row.gross, row.net)
+    return max(-PRIOR, min(PRIOR, min(odd(*other) for other in others) - here))
+
+
+SLIP = 4.0                      # nats: how much a look counts whose values break a rule of the page: its own margins are not known
 
 
 def _written(seen: dict[tuple, list], value: tuple) -> set[tuple]:
@@ -279,18 +443,21 @@ def _rows(first: Sequence[Parsed], second: Sequence[Parsed], limit: float, limit
     """The rows as both readers have them, whether they are near enough to the ink all together, and those whose pieces are only good enough when the
     page total proves them. How strange a weight or a size is, is measured against the rows that both agree on: a line that one of them misread
     proves nothing."""
-    rows, agreed, others = [], {}, {}
+    rows, agreed, others, open_ = [], {}, {}, {}
     seen = [(_seen(first, k), _seen(second, k)) for k in range(len(first[0].sheet.rows))]
     ways = _in_order([_agreed(one, two) for one, two in seen])
     for k, (x, y) in enumerate(zip(first[0].sheet.rows, second[0].sheet.rows)):
         one, two = seen[k]
         both = ways[k]
         asks = {name for p in (*first, *second) for name in p.ink[k].asks}
+        asks |= {name for name in (NAMES["first"], NAMES["size"]) if not all(any(p.ink[k].margins and name not in p.ink[k].assumed for p in family) for family in (first, second))
+                 and any(name in p.ink[k].assumed for p in (*first, *second))}
         if len(both) != 1:
             rows.append(_open(x, y, one, two, both, first[0].ink[k].unknown, second[0].ink[k].unknown))
             continue
         row = Row(*both[0], sorted(asks))
         rows.append(row)
+        open_[k] = [*row.doubts]                                        # what the paper itself leaves open, whatever the readers say
         for f in {f for f, _ in _written(one, both[0]) & _written(two, both[0])}:
             _doubt(row.doubts, NAMES[f])
         (ink, sure), (ink2, sure2) = _clearest(one, both[0]), _clearest(two, both[0])
@@ -312,7 +479,7 @@ def _rows(first: Sequence[Parsed], second: Sequence[Parsed], limit: float, limit
     odd = D.uneven(kept, strange)
     for i, (k, (x, y)) in enumerate(agreed.items()):
         row, least = rows[k], min(limits.weight + strange[i] ** 2 / 2 + box[i], D.TWIN)
-        if min(x.twin, y.twin) < least or min(x.steady, y.steady) < STEADY or min(x.one, y.one) < max(D.ONE, least) or i in odd["net"]:
+        if x.short or y.short or min(x.twin, y.twin) < least or min(x.steady, y.steady) < STEADY or min(x.one, y.one) < max(D.ONE, least) or i in odd["net"]:
             D._weights_doubt(row)
         for f in FIELDS:
             need = D._need(f, limits, x.bare or y.bare, strange[i], box[i])
@@ -325,9 +492,19 @@ def _rows(first: Sequence[Parsed], second: Sequence[Parsed], limit: float, limit
     for row in rows:                                                    # one digit, 6.1 for 6.4, turns a full carton into a small one, and every rule still fits
         if full - small == 300 and row.gross - row.net == small and row.net >= HEAVY and row.gross // 100 % 10 in LIKE:
             D._weights_doubt(row)
+    votes = {k: _votes(first, second, k, _values(rows[k])) for k in open_}
+    for k, found in votes.items():
+        if found and set(rows[k].doubts) - set(open_[k]):
+            if {NAMES["gross"], NAMES["net"]} & {*rows[k].doubts}:
+                more = _heavier(rows, k, (*first, *second))
+                found["gross"], found["net"] = found["gross"] + more, found["net"] + more
+            rows[k].doubts = [d for d in rows[k].doubts if d in open_[k] or any(NAMES[f] == d and found[f] < VOTES[f] for f in FIELDS)]
+    voted = {k for k, found in votes.items() if found and min(found[f] - VOTES[f] for f in ("cartons", "pieces", "total")) >= 0}
     D._same_size_same_doubt(rows)
     # A weight that does not fit the other lines may just as well be right, and the pieces misread: 51 was read as 59 by both.
-    weak = [k for i, (k, (x, y)) in enumerate(agreed.items()) if "pieces" in others[k] or strange[i] > D.ODD or not all(_both(x.margins[f], y.margins[f], SUMS) for f in ("cartons", "pieces", "total"))]
+    weak = [k for i, (k, (x, y)) in enumerate(agreed.items()) if k not in voted and ("pieces" in others[k] or strange[i] > D.ODD or not all(_both(x.margins[f], y.margins[f], SUMS) for f in ("cartons", "pieces", "total")))]
+    for k, found in votes.items():
+        rows[k].votes = found                                           # for over.py: a number that was written over needs more of them
     return rows, all(sum(pair[i].cost for pair in agreed.values()) <= limits.page for i in (0, 1)), weak
 
 
@@ -341,6 +518,10 @@ def _open(x: Row, y: Row, one: dict[tuple, list], two: dict[tuple, list], both: 
         for name in [NAMES[f] for k, f in enumerate(FIELDS) if any(v[k] != best[k] for v in (*one, *two))] if one and two else ():
             _doubt(row.doubts, name)
         return row
+    if both:                                                            # what they agree on in most looks. The first look may show something else, and nobody would be asked about that
+        most = max(both, key=lambda v: sum(len(seen.get(v, ())) for seen in (one, two)))
+        x, y = Row(*most), Row(*most)
+        unknown, unknown2 = [], []
     row = Row(*_values(y if LINE in unknown and LINE not in unknown2 else x), [*unknown])
     others = [_values(x), _values(y)] if not both else both
     for name in [*unknown2, *([] if LINE in row.doubts + unknown2 else [NAMES[f] for f, *v in zip(FIELDS, *others) if len(set(v)) > 1])]:
