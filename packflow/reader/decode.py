@@ -22,7 +22,7 @@ from ..checks import CONFIRM, PAIRS, size_numbers, check
 from ..older import together
 from ..sheet import Row, Sheet
 from .parse import (CORRECTIONS, FIELDS, HEAD, HEADER, LINE, Ink, NAMES, TOTAL, WEIGHS, Parsed, Written, _before, _cartons, _corrects, _counted, _doubt, _label, _mode, _plain, _size, _weights,
-                    entries, in_order, parse, parse_line, parts, settle, short_weights, spare)
+                    distance, entries, in_order, parse, parse_line, parts, settle, short_weights, spare)
 from .recognise import ALPHABET
 
 
@@ -479,6 +479,8 @@ def size_by_itself(prob: np.ndarray, kept: dict | None = None) -> tuple[str, flo
 def _usual(size: str) -> bool:
     """All 1,020 real lines have an even number, or a pair that begins with one: 44/46, or 18/19 for children. 41/42 is a misread 40/42."""
     n = size_numbers(size)
+    if len(n) == 1 and 0 < n[0] < 10:
+        return True                                                     # only small_sizes() lets a size of one digit in
     return size == DITTO or len(n) in (1, 2) and n[0] % 2 == 0 and (len(n) == 1 or n[1] - n[0] in (1, 2))
 
 
@@ -858,6 +860,79 @@ def _quick(lines: Sequence[Written], but: Collection[int] = ()) -> list[Written]
     return [replace(line, confidence=()) if line.kind in ("carton", "correction") and i not in but else line for i, line in enumerate(lines)]
 
 
+# --- the sizes of children: "01-01  5  01x40  40  8.9  9.9". Such small numbers are no sizes on any other page: beside a carton number they could be a part of it. So only a page whose carton
+# numbers are all written with two digits, one after the other from 01-01 on, with such a size behind them, is read this way, with a number of its own for every size.
+
+BY_X = re.compile(r"(?<!\d)(?:[O0] ?(\d)|(\d{1,2})) ?[X×*] ?[O0]?\d")
+SMALLEST, LARGEST_SMALL = 2, 16
+small_code = lambda size: str(20 + 2 * size)                            # 5 is read as 30, 12 as 44: even numbers in the same order
+
+
+def small_sizes(lines: Sequence[Written], known: bool = False) -> dict[int, tuple[int, int, str, list[str], int]]:
+    """For such a page: carton line -> its first and last carton, its size ('"': as above), what of that is not sure, and where its number of cartons stands. Empty for any other page.
+    `known`: an earlier look has shown that it is such a page."""
+    out, last, hits, exact, seen, above = {}, 0, 0, 0, 0, 0
+    for i, line in enumerate(lines):
+        if line.kind != "carton":
+            continue
+        text = line.text.upper()
+        m = BY_X.search(text)
+        front = re.sub(r"\D", "", text[:m.start()].replace("O", "0")) if m else ""
+        if not out and not front.startswith("01"):
+            continue                                                    # still the heading
+        seen += 1
+        count = int(m[1] or m[2]) if m else 0
+        own = (int(front[:2]), int(front[2:4])) if len(front) >= 4 else (0, 0)
+        ways = [(last + 1, last + count)] if (last or not out) and count else []
+        if last < own[0] <= own[1] and own not in ways:
+            ways.append(own)                                            # the paper says 03-06 and 06x38: what stands there counts, and the rules of the page ask about it
+        if not count or not ways:
+            last = 0
+            continue
+        ditto, found = '"' in text[:m.start()], []
+        for way in ways:
+            named = f"{way[0]:02}{way[1]:02}"
+            off = 0.75 * (last > 0 and way[0] != last + 1)              # a number of cartons that was misread above must not move all lines below it
+            costs = {str(n): off + distance(front, f"{named}{n}") + 2 * (n < above) for n in range(SMALLEST, LARGEST_SMALL + 1)}           # sizes do not go down
+            costs['"'] = off + min(distance(front, named) + (0 if ditto else 1.5), distance(front, named + "11") + 0.5) if above else 9
+            size, other = sorted(costs, key=costs.get)[:2]
+            found.append((costs[size], costs[other], way, size, named))
+        cost, second, (first, end), size, named = min(found, key=lambda w: w[0])
+        unsure = [NAMES["first"]] * (not front.startswith(named)) + [NAMES["size"]] * (cost > 0.5 or second - cost < 0.5)
+        out[i] = first, end, size, unsure, m.start(1 if m[1] else 2)
+        above = above if size == '"' else int(size)
+        last, hits, exact = end, hits + (cost <= 1 and front[:2] == f"{first:02}"), exact + (cost == 0)
+    return out if known or hits >= max(4, 0.6 * seen) and exact >= max(3, 0.4 * seen) else {}
+
+
+def _small(lines: list[Written], tables: Sequence[np.ndarray], memory: dict) -> tuple[list[Written], list[np.ndarray], dict[int, list[str]], bool]:
+    found = small_sizes(lines, "small" in memory)
+    if found:
+        memory["small"] = True
+    else:
+        return lines, list(tables), {}, False
+    lines, tables, assumed = list(lines), list(tables), {}
+    for i, line in enumerate(lines):
+        if line.kind == "carton" and i < min(found):
+            lines[i] = replace(line, kind="header")
+    for i, (first, last, size, unsure, cut) in found.items():
+        begin = f"{first}-" + (f"{last}-" if last > first else "") + ('"-' if size == '"' else f"{small_code(int(size))}-")
+        made = _once(memory, ("small", id(tables[i]), begin, cut), tables[i], lambda: _begun(tables[i], lines[i].text, cut, begin))
+        if made is not None:
+            sure = lines[i].confidence
+            tables[i], lines[i] = made[0], replace(lines[i], text=begin + lines[i].text[cut:], confidence=(1.0,) * len(begin) + tuple(sure[cut:]) if len(sure) == len(lines[i].text) else ())
+            assumed[i] = unsure
+    return lines, tables, assumed, True
+
+
+def _as_written(out: Parsed) -> Parsed:
+    """The sizes as they stand on the paper again."""
+    back = {small_code(n): str(n) for n in range(SMALLEST, LARGEST_SMALL + 1)}
+    for row in out.sheet.rows:
+        row.size = back.get(row.size, row.size)
+    return out
+
+
 NUMBERLESS = re.compile(r'[ .,\-]*("|\d{0,3})[ .,\-]*(?=\d{1,2} ?[X×*] ?\d)')
 
 
@@ -912,8 +987,15 @@ def _begun(table: np.ndarray, text: str, cut: int, begin: str) -> tuple[np.ndarr
 def decode_page(lines: Sequence[Written], tables: Sequence[np.ndarray], limits: Limits = LIMITS, known: dict | None = None) -> Parsed:
     """`lines` as parse() takes them, `tables` the same recogniser's probabilities for each line. The result goes to join() like parse()'s.
     `known`: an empty dict, given again with every look at the same page, saves working out what has not changed."""
-    lines = settle(lines)
+    lines, tables, unsure, small = _small(settle(lines), tables, known if known is not None else {})
+    if small:
+        out = _decoded(lines, tables, limits, known, unsure)
+        return _as_written(out)
     lines, tables, assumed = _counted_on(lines, tables, known if known is not None else {})
+    return _decoded(lines, tables, limits, known, assumed)
+
+
+def _decoded(lines: list[Written], tables: Sequence[np.ndarray], limits: Limits, known: dict | None, assumed: dict[int, list[str]]) -> Parsed:
     raw = tables
     tables = [_once(known, ("without", id(prob), line.kind), prob, lambda: without(prob, line.kind)) for line, prob in together(lines, tables)]
     plain = parse(_quick(lines))

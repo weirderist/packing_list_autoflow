@@ -63,6 +63,16 @@ def test_what_the_reports_say_together(data):
     assert pcs["aaaaaa"]["supplier"] == "DEMO GARMENTS" and pcs["aaaaaa"]["errors"] == 1 and got["synced"] == ""
 
 
+def test_sheets_that_a_report_calls_entered_are_counted_before_the_next_count_comes(data):
+    """Owner, 26 Dec: two lists were entered, and the page said 0, because the PCs send their count only now and then."""
+    entered = lambda n, when: {"id": n, "batch": 1, "pos": n, "state": "entered", "order_no": "100000001", "updated": when, "sheet": {}, "events": []}
+    put(data, "one", {"kind": "corrected", "text": "ship", "at": at(), "pc": "aaaaaa", "version": "0.9.7", "windows": "", "sheet": entered(7, at())})
+    put(data, "two", {"kind": "pressed", "text": "Report", "at": at(), "pc": "aaaaaa", "version": "0.9.8", "windows": "", "sheet": None, "recent": [entered(7, at()), entered(5, at(hours=2)), {**entered(8, at()), "state": "skipped"}]})
+    put(data, "new", {"kind": "corrected", "text": "ship", "at": at(), "pc": "cccccc", "version": "0.9.7", "windows": "", "sheet": entered(1, at())})          # it has never sent a count
+    done = Box().state()["done"]
+    assert (done["today"]["entered"], done["week"]["entered"], done["all"]["entered"]) == (3 + 2, 7 + 2, 55 + 2)            # 7 once, 5 is in the count already
+
+
 def test_damaged_and_strange_files_are_shown_and_break_nothing(data):
     (data / "reports/broken.zip").write_bytes(b"PK this is no zip")
     put(data, "strange", {"kind": "usage", "pc": "dddddd", "at": at(minutes=1), "days": {"x": 5, day(0): {"entered": "many"}}, "total": {"entered": -4}, "windows": "new"})

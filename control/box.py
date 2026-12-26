@@ -92,10 +92,12 @@ class Box:
     def _pcs(reports: list[dict], now: datetime) -> list[dict]:
         out = {}
         for r in reports:                                   # the newest first
-            pc = out.setdefault(r["pc"], {"pc": r["pc"], "heard": r["at"], "version": r["version"], "windows": _windows(r["windows"]), "count": None, "errors": 0})
+            pc = out.setdefault(r["pc"], {"pc": r["pc"], "heard": r["at"], "version": r["version"], "windows": _windows(r["windows"]), "count": None, "errors": 0, "later": {}})
             if r["kind"] == "usage" and pc["count"] is None:
                 pc["count"] = r
             pc["errors"] += r["kind"] in ERRORS
+            for sheet, when in (r.get("entered") or {}).items():
+                pc["later"][sheet] = max(when, pc["later"].get(sheet, ""))
         today, week = f"{now:%Y-%m-%d}", f"{now - timedelta(days=6):%Y-%m-%d}"
         for pc in out.values():
             count = pc.pop("count") or {}
@@ -104,6 +106,10 @@ class Box:
             pc.update(supplier=str(count.get("supplier") or ""), since=str(count.get("since") or "")[:10], practice=bool(count.get("practice")), seconds=count.get("seconds"), counted=count.get("at", ""),
                       active=pc["heard"] >= f"{now - timedelta(days=ACTIVE):%Y-%m-%d %H:%M:%S}", total={k: _whole(v) for k, v in total.items()},
                       done={"today": span(today), "week": span(week), "all": {k: _whole(total.get(k)) for k in ("entered", "without", "questions")}})
+            for when in pc.pop("later").values():                   # a PC sends its count a while after the work, but a report at once
+                if when > pc["counted"]:
+                    for name in ["all"] + ["week"] * (when >= week) + ["today"] * (when >= today):
+                        pc["done"][name]["entered"] += 1
         return list(out.values())
 
     def look(self, names: list[str] | None) -> None:
@@ -168,6 +174,9 @@ def _head(file: Path) -> dict:
             r = json.loads(z.read("report.json").decode("utf-8"))
         out = {k: str(r.get(k) or "") for k in ("kind", "text", "at", "version", "windows", "pc")}
         datetime.fromisoformat(out["at"])
+        if out["kind"] != "usage":                          # sheets that this report says were entered: they are newer than the last count
+            sheets = [r["sheet"]] if isinstance(r.get("sheet"), dict) else []
+            out["entered"] = {str(s["id"]): str(s["updated"]) for s in [*sheets, *(r.get("recent") or [])] if s.get("state") == "entered" and s.get("updated")}
         return {**out, **({k: r.get(k) for k in ("total", "days", "supplier", "since", "seconds", "practice", "problems")} if out["kind"] == "usage" else {})}
     except (OSError, ValueError, KeyError, AttributeError, zipfile.BadZipFile):
         at = datetime.fromtimestamp(file.stat().st_mtime).isoformat(" ", "seconds")

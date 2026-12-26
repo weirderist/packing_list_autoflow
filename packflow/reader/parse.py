@@ -432,7 +432,7 @@ def spare(kind: str, text: str) -> list[Span]:
     """Words in a line that only name what the numbers are: they count as a gap."""
     if kind in ("carton", "correction"):
         return [m.span() for m in UNITS.finditer(text.upper())]
-    if kind == "total" and (m := re.fullmatch(r"\W*\d[\d ]*\d( +P[A-Z0-9]{2,6}\W*)", text.upper())):       # "2060 Pack", read as "2060 P900"
+    if kind == "total" and (m := re.fullmatch(r"\W*\d[\d ]*\d( +[A-Z][A-Z0-9]{1,6}\W*)", text.upper())) and min(distance(re.sub(r"\W", "", m[1]).translate(MODE_LIKE), mode) for mode in ("SEA", "AIR")) > 1:       # "2060 Pack", read as "2060 P900"
         return [m.span(1)]
     return []
 
@@ -678,6 +678,10 @@ def _header(lines: list[tuple[int, Written]], sheet: Sheet, head: dict[str, floa
             loose.append((value, sure))
             if not seen:
                 top.append(loose[-1])
+    # "ORDER NO: 990000001    COL: RED" in one line: nothing else on the page has 9 digits.
+    nine = {m[0]: _sure(line, m.span()) for _, line in lines for m in re.finditer(r"(?<!\d)\d{9}(?!\d)", line.text)}
+    if len(nine) == 1 and not any(re.fullmatch(r"\d{9}", re.sub(r"[ .,:\-]", "", v)) for v, _ in seen.get("order", ())):
+        seen["order"] = [*nine.items()]
     # "O.NO 100010" is the order, but the reader also takes "A.NO" of the article for it. So only when the article stands elsewhere and no other order does.
     short = [(x, m[1]) for x in loose if (m := re.fullmatch(r"[O0]\W*N[O0]?\W*(\d[\d ]{3,14})", x[0]))]
     if "order" not in seen and "article" in seen and len(short) == 1:

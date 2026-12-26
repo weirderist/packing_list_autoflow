@@ -13,9 +13,9 @@ import numpy as np
 
 from ..checks import check
 from ..sheet import Sheet
-from .decode import above_the_table, decode_page
+from .decode import above_the_table, decode_page, small_sizes
 from .join import Orders, join, row_sources
-from .parse import HEAD, HEADER, LINES, TOTAL, TWO_X, Parsed, Written, beside_the_total, is_columns, is_heading
+from .parse import HEAD, HEADER, LINES, TOTAL, TWO_X, Parsed, Written, beside_the_total, is_columns, is_heading, settle
 from .recognise import Text
 
 STAGES = [(look, pair) for look in (0, 2, 1, 3, 4, 5, 6) for pair in (0, 1, 2)]   # which of lines.LOOKS, and which two readers: the small ones, the big ones, then the third pair
@@ -80,6 +80,11 @@ def each_stage(kinds: Sequence[str], see: See, pairs: int = 1, development: bool
                     break
                 kinds[i] = "header"
                 look_at(look, pair, [i])
+            starts = [min(small_sizes(settle([line for line in some if line])), default=0) for some in lines]
+            if starts[0] == starts[1] and all(line for some in lines for line in some):
+                for i in (i for i in range(starts[0]) if kinds[i] == "carton"):          # above carton 01-01 is the heading, however far down it goes
+                    kinds[i] = "header"
+                    look_at(look, pair, [i])
             above = [above_the_table(lines[k], tables[k]) for k in (0, 1)]
             for i in above[0] if above[0] == above[1] else ():
                 kinds[i] = "names"

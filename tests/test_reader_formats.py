@@ -139,6 +139,40 @@ def test_a_style_that_cannot_be_read_comes_from_the_list_and_the_erp_part_must_p
     assert clear.style == "XX-GGG-777-Q" and FROM_LIST not in clear.doubts
 
 
+# --- the sizes of children
+
+SMALL = ['01-01 5 01x40 40 8.9 9.9', '02-02 " 01x17 17 3.8 4.5', "03-06 6 04x38 152 8.9 9.9", "07-11 7 05x35 175 8.8 9.8", '12-12 " 01x32 32 8.0 9.0', "13-14 8 02x30 60 8.0 9.0", "15-16 10 02x27 54 8.0 9.0",
+         '17-17 " 01x07 07 2.0 2.7', "18-18 12 01x28 28 8.8 9.8"]
+
+
+def test_small_sizes_behind_carton_numbers_of_two_digits():
+    seen = read(SMALL, total="565")
+    sheet = join([seen, seen])
+    assert [(r.first, r.last, r.size, r.cartons, r.pieces) for r in sheet.rows] == [(1, 1, "5", 1, 40), (2, 2, "5", 1, 17), (3, 6, "6", 4, 38), (7, 11, "7", 5, 35), (12, 12, "7", 1, 32), (13, 14, "8", 2, 30),
+                                                                                  (15, 16, "10", 2, 27), (17, 17, "10", 1, 7), (18, 18, "12", 1, 28)]
+    assert check(sheet) == [] and sheet.total == 565
+
+
+@pytest.mark.parametrize("line, text, size", [(3, "07-117 05x35 175 8.8 9.8", "7"), (5, "13-148 02x30 60 8.0 9.0", "8"), (6, "15-16 60 02x27 54 8.0 9.0", "10")])
+def test_a_small_size_that_runs_into_the_carton_numbers(line, text, size):
+    seen = read([*SMALL[:line], text, *SMALL[line + 1:]], total="565")
+    assert [r.size for r in join([seen, seen]).rows][line] == size and [r.last for r in seen.sheet.rows] == [1, 2, 6, 11, 12, 14, 16, 17, 18]
+
+
+def test_cartons_that_do_not_fit_their_number_are_asked():
+    """The paper says 03-06 and 06x38: nobody but a person can know what is right."""
+    seen = read([*SMALL[:2], "03-06 6 06x38 228 8.9 9.9", *SMALL[3:]], total="641")
+    sheet = join([seen, seen])
+    assert [r.first for r in sheet.rows] == [1, 2, 3, 7, 12, 13, 15, 17, 18] and any(p.row == 2 for p in check(sheet))
+
+
+def test_no_other_page_is_read_so():
+    from packflow.reader.decode import small_sizes
+    lines = lambda rows: [Written("carton", t, ()) for t in rows]
+    assert small_sizes(lines(ROWS)) == {} and small_sizes(lines([r.replace("36/38", "36").replace("40/42", "40") for r in ROWS])) == {}
+    assert len(small_sizes(lines(SMALL))) == len(SMALL) and small_sizes(lines([f"{i:02}-{i:02} 3{i} 01x2{i} 2{i} 8.0 9.0" for i in range(1, 9)])) == {}
+
+
 # --- below the table
 
 def test_the_number_of_cartons_beside_the_number_of_pieces():

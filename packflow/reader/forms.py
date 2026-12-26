@@ -526,7 +526,8 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
                                                             if a * b in number.get((r, table.total), ())), (0, 0))])
     # Below the lines stand sums of one size, and the total of the page: the one that the lines add up to, or the largest.
     sums = [r for r in sums if whole in number[r, table.total]][:1] or sorted(sums, key=lambda r: -max(number[r, table.total]))[:1]
-    top = page.rules[table.rows[0] - 2] if table.rows[0] > 1 else 0         # without the names of the columns
+    # Without the names of the columns. The rows of the heading may be lower than those of the table, and then the first line that is counted stands below these names.
+    top = page.rules[table.rows[0] - 2] if table.rows[0] > 1 else max(0.0, page.rules[0] + (table.rows[0] - 2) * (page.rules[1] - page.rules[0]))
     head = _heading(page, top, clean_ink(page, LOOKS[0], shared), lambda crop: [read(m, crop, kind)[1].text for kind in ("header", "carton") for m in models])
     packed, by_box = [], {}
     for name, crop in head:
