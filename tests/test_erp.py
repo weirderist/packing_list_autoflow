@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import json
+import time
 from dataclasses import replace
 
 import pytest
@@ -73,6 +74,13 @@ def test_practice_never_saves_and_the_same_order_is_not_entered_twice(erp, setti
     first, second = run(settings, sheet(), sheet())
     assert first.state == "entered" and second.state == "already" and "already in the ERP" in second.reason
     assert erp.save_requests == 1
+
+
+def test_an_order_is_found_although_the_company_loads_late(erp, settings):
+    """0.9.7 pressed LIST too early in the real ERP: "nothing left to pack", for orders that were not entered at all."""
+    erp.mode = "late_company"
+    began = time.monotonic()
+    assert run(settings, sheet()).state == "entered" and erp.save_requests == 1 and time.monotonic() - began < 40
 
 
 def test_an_order_with_nothing_left_to_pack_is_told_so(erp, settings):

@@ -160,7 +160,7 @@ async function refresh() {
 
 const SCREENS = {
   main(s) {
-    draw(...practisedPanel(s), s.mode !== "idle" ? runPanel(s) : s.missing.length ? firstPanel(s) : idlePanel(s), ...phoneNotes(s.phone), ...statusPart(s),
+    draw(updateBar(s.update), ...practisedPanel(s), s.mode !== "idle" ? runPanel(s) : s.missing.length ? firstPanel(s) : idlePanel(s), ...phoneNotes(s.phone), ...statusPart(s),
       s.inbox.other.length > 0 && el("p", { class: "notice" }, "Not used, because only JPG and PNG photos can be read: " + s.inbox.other.join(", ")),
       ...queueTable(s), ...attentionTable(s.attention), ...noOrderTable(s.no_order), ...alreadyTable(s), ...(s.batch ? lastBatch(s.batch, s.mode) : []));
   },
@@ -840,6 +840,13 @@ async function newCode(path) {
 }
 
 // --- update
+
+function updateBar(u) {        // on the first page, so that nobody goes on with an old version for days
+  return u.installed && u.step === "available" && el("section", { class: "panel update" },
+    el("div", { class: "grow" }, el("h2", {}, `Version ${u.version} is out. Please update.`),
+      el("p", {}, u.busy ? "Update when the batch is finished." : "It takes a few minutes. Your lists, photos and settings stay.")),
+    el("div", { class: "buttons" }, button("Update now", () => { go("update"); installing = true; act("update_get"); }, "main", { disabled: u.busy })));
+}
 
 let installing = false;         // the person pressed Install and stayed on this screen, so the last step needs no other press
 

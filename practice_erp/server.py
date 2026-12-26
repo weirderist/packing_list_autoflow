@@ -37,7 +37,7 @@ def demo_orders() -> dict[str, dict]:
 
 class PracticeErp(ThreadingHTTPServer):
     """`mode` changes how it misbehaves: "", "silent_save" (no message), "refuse_save", "lost_save" (says saved, keeps nothing),
-    "late_list" (the list stays empty for a second), "embed" (an entry opens in a frame
+    "late_list" (the list stays empty for a second), "late_company" (LIST finds nothing until the company has been loaded), "embed" (an entry opens in a frame
     that covers the list, as in the real one). Several can be combined: "embed lost_save".
     "bad_line": the list page fails five times before it opens. `in_use`: somebody is signed in with
     this login, and so does a session that was never signed out. "spoil": the page sends other numbers than it shows; "wrong_size": another size than it shows.
@@ -108,6 +108,7 @@ class Handler(BaseHTTPRequestHandler):
                   .replace("{{DELAY}}", str(self.server.delay_ms))
                   .replace("{{SPOIL}}", "1" if "spoil" in self.server.mode else "0").replace("{{WRONGSIZE}}", "1" if "wrong_size" in self.server.mode else "0")
                   .replace("{{EMBED}}", "true" if "embed" in self.server.mode else "false")
+                  .replace("{{COMPANY}}", "2500" if "late_company" in self.server.mode else "0")
                   .replace("{{LATE}}", "1000" if "late_list" in self.server.mode else "0"))
 
     def do_GET(self):

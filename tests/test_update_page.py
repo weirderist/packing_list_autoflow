@@ -69,6 +69,30 @@ def small(tmp_path, version="2.0.0", **more):
     return pack(make_version(tmp_path / "made" / version, version, **more), tmp_path / f"{version}.zip")
 
 
+def test_a_bar_on_the_first_page_reminds_of_a_new_version(page, releases, folder, tmp_path, monkeypatch):
+    """The program looks by itself. Without internet, and without a new version, nobody sees anything."""
+    updater, bar = page.world.app.updater, page.get_by_text("is out. Please update.")
+    updater.remind()                                                                    # there is no release at all
+    until(lambda: updater.state()["step"] == "newest")
+    page.wait_for_timeout(300)
+    expect(bar).to_have_count(0)
+    updater.remind()                                                                    # not again so soon
+    updater._remind_at, online = 0, updater._open
+    monkeypatch.setattr(updater, "_open", lambda *a, **k: (_ for _ in ()).throw(OSError("no internet")))
+    updater.remind()
+    until(lambda: not updater._thread.is_alive())
+    assert updater.state()["step"] == "newest" and updater._remind_at > 0
+    updater._remind_at = 0
+    monkeypatch.setattr(updater, "_open", online)
+    releases.publish("2.0.0", small(tmp_path))
+    updater.remind()
+    expect(page.get_by_role("heading", name="Version 2.0.0 is out. Please update.")).to_be_visible(timeout=10000)
+    page.screenshot(path=str(tmp_path / "bar.png"))
+    press(page, "Update now")                                                           # no other press is needed
+    until(lambda: (folder / "current.txt").read_text() == "2.0.0" or updater.state()["step"] in ("ready", "failed"), 60)
+    assert updater.state()["step"] != "failed"
+
+
 def test_no_new_version_and_no_internet(page, releases):
     press(page, "Update")
     expect(page.get_by_text("You have the newest version, 1.0.0.")).to_be_visible()

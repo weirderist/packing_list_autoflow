@@ -12,6 +12,7 @@ header { display: flex; align-items: center; justify-content: space-between; pad
 nav { display: flex; }
 nav button { border-color: transparent; background: none; padding: 6px 14px; border-radius: 0; border-bottom: 3px solid transparent; }
 nav button.here { border-bottom-color: var(--accent); font-weight: 600; }
+.panel.update { border-left: 6px solid var(--accent); }
 .strip { background: var(--warn-back); border-bottom: 1px solid #d8bd62; padding: 7px 24px; font-weight: 600; }
 #message { position: sticky; top: 0; z-index: 2; padding: 9px 24px; background: #fff; border-bottom: 1px solid var(--line); border-left: 6px solid var(--accent); }
 #message.bad { border-left-color: var(--bad); color: var(--bad); font-weight: 600; }

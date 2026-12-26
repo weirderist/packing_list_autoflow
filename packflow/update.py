@@ -42,6 +42,7 @@ AGENT = {"User-Agent": "updater/1.0"}
 VERSION = re.compile(r"\d{1,4}\.\d{1,4}\.\d{1,4}")
 CHUNK = 256 * 1024
 SPARE = 100 * 1024 * 1024      # free space that must be left after an update
+REMIND, REMIND_AGAIN = 3 * 3600, 600      # seconds between two looks for the bar on the first page, and after one without internet
 TEST_TIME = 300                # seconds; the first start on a slow PC waits for the virus scanner
 
 
@@ -69,6 +70,7 @@ class Updater:
         self._closed = threading.Event()
         self._thread: threading.Thread | None = None
         self._offer: Offer | None = None
+        self._remind_at = 0.0
         self._state = {"step": "idle", "version": "", "percent": 0, "text": ""}
 
     # --- for the page
@@ -80,6 +82,23 @@ class Updater:
     def check(self) -> None:
         """Ask whether there is a newer version."""
         self._begin("checking", "Looking for a new version", self._look)
+
+    def remind(self) -> None:
+        """The same by itself, now and then, for the bar on the first page. Nobody sees it, and nobody is told when it did not work."""
+        if self._folder is None or self._state["step"] not in ("idle", "newest") or self._thread and self._thread.is_alive() or time.monotonic() < self._remind_at:
+            return
+        self._remind_at = time.monotonic() + REMIND
+
+        def look() -> None:
+            before = self._state
+            try:
+                self._look()
+            except Exception as error:
+                log.info("no look for a new version: %s", error)
+                self._state = before
+                self._remind_at = time.monotonic() + REMIND_AGAIN
+        self._thread = threading.Thread(target=look, daemon=True)
+        self._thread.start()
 
     def start(self) -> None:
         """Get the version that check() found, until step is "ready"."""

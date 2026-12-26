@@ -490,6 +490,7 @@ def _wait_for_the_end(app: App, tick: float = 5) -> None:
     while not app.ended.wait(tick):
         quiet = 0 if app.active.is_set() else quiet + tick
         app.active.clear()
+        app.updater.remind()
         if quiet >= QUIET and app.engine.mode in ("idle", "paused"):
             app.ended.set()
 
