@@ -60,7 +60,7 @@ def test_the_list_of_orders_is_only_looked_at(erp, settings, login, mode):
     with Session(replace(settings, login=login), practice=False, headless=True, patience=6) as s:
         known = s.known()
         found = known.orders
-        assert set(found) == {"123456700", "123456800", "123456900", "123457000", "123457100", "123457200"} and len(found["123457000"]) == 2
+        assert set(found) == {"123456700", "123456800", "123456900", "123457000", "123457100", "123457200", "123457300"} and len(found["123457000"]) == 2
         assert same_style("T10554-ABC-R0SE-551", found["123456700"][0]) and s.enter(sheet()).state == "entered"         # the page is ready for work again
     assert erp.save_requests == 1
 
