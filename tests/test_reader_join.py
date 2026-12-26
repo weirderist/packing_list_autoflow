@@ -103,19 +103,24 @@ def test_one_look_that_saw_something_else(line, total, doubt):
     assert join(out).rows[0].doubts == ([doubt] if doubt else [])
 
 
-def test_pieces_that_do_not_fit_the_weight_are_marked_too():
-    """51 pieces were read as 59 by both readers. The weights were right, and only they were marked: a person would have found nothing wrong."""
+@pytest.mark.parametrize("proved", [False, True])
+def test_pieces_that_do_not_fit_the_weight_are_marked_too(proved):
+    """51 pieces were read as 59 by both readers. The weights were right, and only they were marked: a person would have found nothing wrong.
+    When the page total says 59 too, the pieces are what the paper says, and only the unusual weight is asked about, by check()."""
     pieces = [45, 47, 59, 49, 43, 41]                                           # the third line weighs as much as 51
     weigh = lambda n: 51 if n == 59 else n
     lines = [f"{k + 1}-38-1X{n}-{n}={weigh(n) * 0.2:.1f}00-{weigh(n) * 0.2 + 1:.1f}00" for k, n in enumerate(pieces)]
-    texts = [*TEXTS[:5], *(("carton", t) for t in lines), ("total", str(sum(pieces)))]
+    total = sum(pieces) if proved else sum(map(weigh, pieces))
+    texts = [*TEXTS[:5], *(("carton", t) for t in lines), ("total", str(total))]
     out = [parse([Written(kind, t, (0.99,) * len(t)) for kind, t in texts]) for _ in range(2)]
     for page in out:
         assert not any(r.doubts for r in page.sheet.rows), page.sheet.rows
         page.ink = [Ink({f: 9.0 for f in FIELDS}, twin=12.0, one=12.0) for _ in lines]
-        page.totals = {sum(pieces): 0.0}
-    rows = join(out).rows
-    assert set(rows[2].doubts) == {"gross weight", "net weight", "pieces"}
+        page.totals = {total: 0.0}
+    sheet = join(out)
+    rows = sheet.rows
+    assert set(rows[2].doubts) == (set() if proved else {"gross weight", "net weight", "pieces"})
+    assert any(p.row == 2 and p.code in ("piece_weight", "unclear") for p in check(sheet))
     assert not any(r.doubts for k, r in enumerate(rows) if k != 2)
 
 
@@ -384,5 +389,49 @@ def test_a_carton_number_between_its_neighbours_is_suggested_and_still_asked():
     assert (row.first, row.last, row.doubts) == (8, 8, ["carton numbers"])
     row = _asked((7, dict(first=85, last=85, doubts=[])))[7]                                        # nobody would be asked: nothing is changed
     assert (row.first, row.last) == (85, 85)
+    row = _asked((7, dict(first=6, last=8, cartons=0, doubts=["line"])))[7]                         # "6-8" with 1 x 20 = 20, between 7 and 9
+    assert (row.first, row.last, row.cartons, row.doubts) == (8, 8, 1, ["line"])
+    row = _asked((7, dict(first=6, last=8, cartons=0, pieces=9, doubts=["line"])))[7]
+    assert (row.first, row.last, row.cartons) == (6, 8, 0)                                          # 1 x 9 is not 20
     rows = _asked((7, dict(first=85, last=85, doubts=["carton numbers"])), (8, dict(first=10, last=10)))
     assert (rows[7].first, rows[7].last) == (85, 85)                                                # the line below does not follow
+
+
+# --- 0.9.10: what the rest of the page proves, and what it never replaces
+
+def _pages(lines, total, second=None, **ink):
+    """Two readers, one look each: `second` = what the other reader saw in some lines."""
+    out = []
+    for change in ({}, second or {}):
+        texts = [*TEXTS[:5], *(("carton", change.get(k, t)) for k, t in enumerate(lines)), ("total", str(total))]
+        page = parse([Written(kind, t, (0.99,) * len(t)) for kind, t in texts])
+        page.ink = [Ink({f: 9.0 for f in FIELDS}, **{"twin": 12.0, "one": 12.0, "steady": 12.0, **ink}) for _ in lines]
+        page.totals = {total: 0.0}
+        out.append(page)
+    return out
+
+
+RESTS = [*(f"{k + 1}-38-1X{n}-{n}={n * 0.2:.1f}00-{n * 0.2 + 1:.1f}00" for k, n in enumerate([45, 47, 49, 43, 41])), "6-38-1X25-25=5.800-6.800"]          # 25 pieces weigh 5.0 elsewhere
+
+
+def test_an_unusual_weight_that_is_clear_needs_the_page_total():
+    """The last carton of a size, with few pieces, often weighs more than they should: 26 Dec, 7 of 33 questions about office sheets, and all were right."""
+    assert join(_pages(RESTS, 250)).rows[5].doubts == []
+    assert {"gross weight", "net weight"} <= {*join(_pages(RESTS, 251)).rows[5].doubts}                             # the total does not prove the pieces
+    assert {"gross weight", "net weight"} <= {*join(_pages(RESTS, 250, twin=9.0)).rows[5].doubts}                    # a digit that could be another one
+
+
+def test_a_lost_zero_is_asked_only_where_the_other_box_is_possible():
+    lines = [f"{k + 1}-38-1X45-45=9.100-10.100" for k in range(5)]
+    heavy, light = [*lines, "6-38-1X45-45=9.000-10.000"], [*lines, "6-38-1X25-25=5.000-6.000"]
+    assert join(_pages(heavy, 270, short=True)).rows[5].doubts == []                                                # nobody packs 9.3 kg into the small box
+    assert {"gross weight", "net weight"} <= {*join(_pages(light, 250, short=True)).rows[5].doubts}                  # 5.3 kg could be in it
+
+
+def test_the_rest_of_the_page_never_takes_the_place_of_the_second_reader():
+    """The total and the lines around say 45 pieces and carton 3. Only one of the two readers saw that."""
+    lines = [f"{k + 1}-38-1X{45 + k}-{45 + k}={9 + k / 10:.1f}00-{10 + k / 10:.1f}00" for k in range(6)]
+    total = sum(45 + k for k in range(6))
+    assert not any(r.doubts for r in join(_pages(lines, total)).rows)
+    assert join(_pages(lines, total, {2: lines[2].replace("47", "41")})).rows[2].doubts
+    assert join(_pages(lines, total, {2: lines[2].replace("3-38", "8-38", 1)})).rows[2].doubts

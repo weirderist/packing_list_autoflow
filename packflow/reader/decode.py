@@ -1372,6 +1372,10 @@ def against_its_box(rows: list[Row]) -> list[float]:
     return out
 
 
+def fits_its_box(row: Row) -> bool:
+    return row.net <= 6500 if row.gross - row.net in {small for _, small in PAIRS} else row.net >= 4200
+
+
 def uneven(rows: list[Row], strange: Sequence[float] | None = None) -> dict[str, set[int]]:
     """Rows whose size breaks the even steps of the page (38, 40, 44), or whose weight does not follow from the pieces of the other rows.
     `strange`: what against_the_others() says, when it is known."""
@@ -1386,5 +1390,5 @@ def uneven(rows: list[Row], strange: Sequence[float] | None = None) -> dict[str,
 
     weight = {i for i, t in enumerate(against_the_others(rows) if strange is None else strange) if t > ODD}
     # A digit misread by 3 turns one box into the other. On real sheets no small box is heavier than 5.6 kg net and no big one lighter than 4.6.
-    weight |= {i for i, r in enumerate(rows) if not (r.net <= 6500 if r.gross - r.net in {small for _, small in PAIRS} else r.net >= 4200)}
+    weight |= {i for i, r in enumerate(rows) if not fits_its_box(r)}
     return {"size": size, "gross": weight, "net": weight}
