@@ -452,6 +452,33 @@ def _elsewhere(one: dict[tuple, list], two: dict[tuple, list], value: tuple) -> 
     return {f for seen in (one, two) for other, looks in seen.items() if any(ink.margins for ink, _ in looks) for f, a, b in zip(FIELDS, other, value) if a != b}
 
 
+MISREAD = {9: (7, 4), 7: (9, 1), 4: (9, 7), 1: (7, 4)}       # first digits of a weight that one hand writes alike
+
+
+def _suggested(rows: list[Row]) -> None:
+    """Better numbers to show a person where the program asks anyway. No doubt is taken away, and no line without a doubt is touched.
+    A dash that touches the 8 made carton 85 of it, between 7 and 9. And a 7 that looks like a 9, in "8.400 7.400", looked like net before gross, 9.400 and 8.400."""
+    clear = lambda k: NAMES["first"] not in rows[k].doubts and LINE not in rows[k].doubts
+    for k, row in enumerate(rows):
+        if NAMES["first"] in row.doubts and row.cartons and (not k or clear(k - 1)):
+            first = rows[k - 1].last + 1 if k else 1
+            end = first + row.cartons - 1
+            if (first, end) != (row.first, row.last) and (rows[k + 1].first == end + 1 and clear(k + 1) if k + 1 < len(rows) else row.last < first):
+                row.first, row.last = first, end
+    weights = {NAMES["gross"], NAMES["net"]}
+    sound = [k for k, row in enumerate(rows) if not row.doubts]
+    if len(sound) < 5:
+        return
+    full = Counter(rows[k].gross - rows[k].net for k in sound).most_common(1)[0][0]
+    for k, row in enumerate(rows):
+        gross, net = row.net, row.net - full
+        if weights <= {*row.doubts} and LINE not in row.doubts and net > 0 and net // 1000 in MISREAD.get(row.gross // 1000, ()):
+            strange = lambda g, n: D.against_the_others([*rows[:k], replace(row, gross=g, net=n), *rows[k + 1:]], sound)[k]
+            if strange(row.gross, row.net) > 3 and strange(gross, net) < 1.5:
+                row.gross, row.net = gross, net
+                vars(row).pop("votes", None)                             # they were for the other weights
+
+
 def _rows(first: Sequence[Parsed], second: Sequence[Parsed], limit: float, limits: D.Limits = D.LIMITS) -> tuple[list[Row], bool, list[int]]:
     """The rows as both readers have them, whether they are near enough to the ink all together, and those whose pieces are only good enough when the
     page total proves them. How strange a weight or a size is, is measured against the rows that both agree on: a line that one of them misread
@@ -518,6 +545,7 @@ def _rows(first: Sequence[Parsed], second: Sequence[Parsed], limit: float, limit
     weak = [k for i, (k, (x, y)) in enumerate(agreed.items()) if k not in voted and ("pieces" in others[k] or strange[i] > D.ODD or not all(_both(x.margins[f], y.margins[f], SUMS) for f in ("cartons", "pieces", "total")))]
     for k, found in votes.items():
         if found: rows[k].votes = found                                           # for over.py: a number that was written over needs more of them
+    _suggested(rows)
     return rows, all(sum(pair[i].cost for pair in agreed.values()) <= limits.page for i in (0, 1)), weak
 
 

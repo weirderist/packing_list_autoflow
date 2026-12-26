@@ -1,5 +1,6 @@
 """Two readings of one page become one Sheet, and the whole way from a photo with made-up recognisers."""
 import importlib
+from dataclasses import replace
 
 import cv2
 import pytest
@@ -9,6 +10,7 @@ from packflow.checks import check
 from packflow.reader.join import STEADY, join
 from packflow.reader.parse import FIELDS, Ink, Written, parse
 from packflow.reader.recognise import decode
+from packflow.sheet import Row
 from tests.test_reader_decode import table
 from tests.test_reader_prepare import ROWS as DRAWN, page as drawn
 
@@ -363,3 +365,32 @@ def test_a_heavy_small_carton_is_asked(pieces, net, gross, asked):
         page.totals = {total: 0.0}
     sheet = join(pages)
     assert ("gross weight" in sheet.rows[2].doubts) == asked and not sheet.rows[0].doubts and not sheet.rows[1].doubts
+
+
+# --- what is suggested where a person is asked anyway (26 Dec: a sheet from an office)
+
+def _asked(*changes):
+    """Ten lines with 20 pieces a carton and boxes of 1 kg; `changes`: line -> other values and doubts."""
+    from packflow.reader.join import _suggested
+    rows = [Row(i + 1, i + 1, str(36 + 2 * (i // 2)), 1, 20, 20, 8000 + 100 * (i // 2), 7000 + 100 * (i // 2), []) for i in range(10)]
+    for k, values in changes:
+        rows[k] = replace(rows[k], **values)
+    _suggested(rows)
+    return rows
+
+
+def test_a_carton_number_between_its_neighbours_is_suggested_and_still_asked():
+    row = _asked((7, dict(first=85, last=85, doubts=["carton numbers"])))[7]
+    assert (row.first, row.last, row.doubts) == (8, 8, ["carton numbers"])
+    row = _asked((7, dict(first=85, last=85, doubts=[])))[7]                                        # nobody would be asked: nothing is changed
+    assert (row.first, row.last) == (85, 85)
+    rows = _asked((7, dict(first=85, last=85, doubts=["carton numbers"])), (8, dict(first=10, last=10)))
+    assert (rows[7].first, rows[7].last) == (85, 85)                                                # the line below does not follow
+
+
+def test_a_seven_like_a_nine_is_not_taken_for_net_before_gross():
+    both = ["gross weight", "net weight"]
+    row = _asked((4, dict(gross=9200, net=8200, doubts=both)))[4]                                   # the paper says 8.200 7.200, and the 7 looks like a 9
+    assert (row.gross, row.net, row.doubts) == (8200, 7200, both)
+    assert [(r.gross, r.net) for r in _asked((4, dict(gross=9200, net=8200, doubts=[])))][4] == (9200, 8200)
+    assert [(r.gross, r.net) for r in _asked((4, dict(gross=8300, net=7300, doubts=both)))][4] == (8300, 7300)        # it fits as it stands
