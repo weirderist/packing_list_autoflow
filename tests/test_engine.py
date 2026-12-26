@@ -861,6 +861,29 @@ def test_a_file_that_is_no_photo_makes_no_batch(run):
     assert r.engine.all_added("one") is None and r.store.batches() == []
 
 
+def test_the_orders_of_before_help_to_read_the_first_sheet_of_the_next_start(run, tmp_path):
+    """On a slow PC the ERP's list takes minutes. It only settles what is unclear on the paper: whether an order is there, the ERP itself says."""
+    r, given = run(), []
+    r.world.known = Known({A: ["maker-T10"], "100010": ["maker-T20"]}, {})
+    r.go(A)
+    r.wait()
+    r.engine.close()
+    after = World()
+    plain = after.read_photo
+    after.read_photo = lambda path, orders=None: given.append(orders) or plain(path, orders)
+    store = Store(paths.database())
+    second = engine.Engine(store, inbox.Inbox(settle=0), after.parts)          # this ERP gives no list at all
+    (paths.inbox() / "q.jpg").write_bytes(HEAD + C.encode())
+    second.start()
+    until(lambda: second.mode == "idle")
+    assert given == [{A: ["maker-T10"], "100010": ["maker-T20"]}] and after.saved == [C]          # not in the old list, and entered all the same
+    assert second._orders_of_before("http://another.example") == {}
+    paths.orders().write_text("half a fi", encoding="utf-8")
+    assert second._orders_of_before("http://erp.example") == {}
+    second.close()
+    store.close()
+
+
 def test_the_queue_survives_a_restart(run):
     r = run()
     upload(r, "one", A)

@@ -76,6 +76,15 @@ def test_practice_never_saves_and_the_same_order_is_not_entered_twice(erp, setti
     assert erp.save_requests == 1
 
 
+def test_a_style_from_the_erps_list_needs_the_quantities_as_proof(erp, settings):
+    from packflow.checks import FROM_LIST
+    mine = replace(sheet(), doubts=[FROM_LIST])
+    many = replace(mine, rows=[replace(r, pieces=r.pieces * 2, total=r.total * 2) for r in mine.rows], total=mine.total * 2)
+    asked = run(settings, many)
+    assert asked.state == "skipped" and erp.save_requests == 0
+    assert run(settings, mine).state == "entered"
+
+
 def test_an_order_is_found_although_the_company_loads_late(erp, settings):
     """0.9.7 pressed LIST too early in the real ERP: "nothing left to pack", for orders that were not entered at all."""
     erp.mode = "late_company"

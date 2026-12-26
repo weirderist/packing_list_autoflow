@@ -193,12 +193,14 @@ def _listed_with_its_style(number: str, first: Sequence[Parsed], second: Sequenc
 
 
 def _mode_by_letters(first: Sequence[Parsed], second: Sequence[Parsed], limit: float) -> str:
-    """SEA or AIR when both readers saw the three letters clearly behind the label, each in two looks, and nobody in any look saw anything that is as near
+    """SEA or AIR when both readers saw the three letters clearly behind the label, each in two looks or less clearly in four, and nobody in any look saw anything that is as near
     to the other word. The label itself and the colon may be unclear: the two words have no letter in the same place. "" when it has to be asked."""
     seen = [m for p in (*first, *second) for m in p.modes]
     for word, other in (("SEA", "AIR"), ("AIR", "SEA")):
-        if all(distance(m.word, word) < distance(m.word, other) for m in seen) and all(p.sheet.ship in ("", word) for p in (*first, *second)) and all(
-                len({m.ink for p in family for m in p.modes if m.word == word and m.sure >= limit}) >= 2 for family in (first, second)):
+        if any(distance(m.word, word) >= distance(m.word, other) < 3 for m in seen) or any(p.sheet.ship not in ("", word) for p in (*first, *second)):
+            continue                                                    # "ODE" has no letter of either in its place and says nothing
+        looks = [{m.ink: m.sure for p in family for m in p.modes if m.word == word} for family in (first, second)]
+        if all(sum(sure >= limit for sure in some.values()) >= 2 or sum(sure >= 0.5 for sure in some.values()) >= 4 for some in looks):       # clear twice, or the same three letters in four looks
             return word
     return ""
 

@@ -1,0 +1,150 @@
+"""What the first offices sent on 26 Dec 2026: headings in two columns, braces, missing carton numbers, the word TOTAL far away. All values are made up."""
+from dataclasses import replace
+
+import cv2
+import pytest
+
+from packflow.checks import FROM_LIST, check
+from packflow.reader import parse as P
+from packflow.reader.join import _colour_words, join
+from packflow.reader.lines import find_all
+from packflow.reader.parse import Written, parse
+from packflow.reader.prepare import straighten
+from tests.test_reader_decode import ROWS, TOTAL, fields, read
+from tests.test_reader_join import TEXTS
+from tests.test_reader_prepare import PEN, page
+
+STYLE = "T10S10-ABC-DEMO-100"
+
+
+def head(*lines, sure=0.95):
+    return parse([Written("header", t, (sure,) * len(t)) for t in lines] + [Written(kind, t, (0.95,) * len(t)) for kind, t in TEXTS[5:]])
+
+
+# --- the table
+
+def test_a_last_number_that_goes_back_is_counted_on_and_asked():
+    """74 and then 70 for 75: the line was read as nothing at all."""
+    seen = read([*ROWS[:-1], "7-48/50-1x27-27-10.000 9.000"])
+    sheet = join([seen, seen])
+    assert fields(sheet.rows[-1]) == (10, 10, "48/50", 1, 27, 27, 10000, 9000) and sheet.rows[-1].doubts == ["carton numbers"]
+    assert not any(r.doubts for r in sheet.rows[:-1])
+
+
+def test_a_line_whose_number_cannot_be_read_is_counted_on_and_asked():
+    seen = read([*ROWS[:3], '-"-1x15-15-5.100 4.400', *ROWS[4:]])
+    row = join([seen, seen]).rows[3]
+    assert fields(row) == (8, 8, "40/42", 1, 15, 15, 5100, 4400) and "carton numbers" in row.doubts
+
+
+def test_a_clear_table_is_not_touched():
+    seen = read()
+    assert all(not ink.assumed for ink in seen.ink) and check(join([seen, seen])) == []
+
+
+@pytest.mark.parametrize("text, number", [("130 PACK", 130), ("130 P900", 130), ("130", 130)])
+def test_a_word_behind_the_total(text, number):
+    got = parse([Written(kind, t, (0.95,) * len(t)) for kind, t in [*TEXTS[:-1], ("total", text)]])
+    assert got.sheet.total == number
+
+
+@pytest.mark.parametrize("text, beside", [("TOTAL =", True), ("10 1x1-", True), ("LOLRL", True), ("10T0O", True), (".", True), ("5", True), ("476", False), ("2060", False), ("130 SEA", False), ("48", False)])
+def test_the_word_total_and_scribbles_beside_the_number(text, beside):
+    assert P.beside_the_total(text) is beside
+
+
+# --- the heading
+
+def test_an_order_whose_label_looks_like_the_article():
+    got = head(f"STYLE: {STYLE}", "AR.NO: 990000001", "ART: 100200", "COL: BLUE", "SHIP: SEA").sheet
+    assert (got.order, got.article) == ("990000001", "100200") and "order number" in got.doubts
+
+
+def test_nine_digits_are_the_order_however_its_label_is_read():
+    text = "LO NO: 990000001"
+    page_ = [Written("header", t, (0.95,) * len(t)) for t in (f"STYLE: {STYLE}", "ART: 100200", "COL: BLUE", "SHIP: SEA")]
+    got = parse([*page_, Written("header", text, (0.2,) * 6 + (0.95,) * 10), *(Written(kind, t, (0.95,) * len(t)) for kind, t in TEXTS[5:])])
+    assert got.sheet.order == "990000001" and got.head["order"] > 0.9
+
+
+@pytest.mark.parametrize("text", ["BOX: 40x30x40 140x30x20", "3000:4Ox30:40,40x30x 20", "300 O40x3040 40x30x20"])
+def test_both_usual_boxes_are_known_by_their_digits(text):
+    sheet = join([head(f"STYLE: {STYLE}", "ORDER: 990000001", "ART: 100200", "COL: BLUE", "SHIP: SEA", t) for t in (text, "BOX: 40x30x40, 40x30x20")])
+    assert sheet.box == "40x30x40, 40x30x20" and "box size" not in sheet.doubts
+
+
+def test_boxes_that_each_reader_saw_with_a_wrong_digit_are_asked():
+    sheet = join([head(f"STYLE: {STYLE}", "ORDER: 990000001", "ART: 100200", "COL: BLUE", "SHIP: SEA", "BOD0:- 40x30 x 40 , 402x30x20")] * 2)
+    assert {"heading", "box size"} & {*sheet.doubts}
+
+
+def test_an_unusual_box_is_never_taken_for_a_usual_one():
+    for text in ("BOX: 60x30x40, 60x30x20", "BOX: 60:30x40 60x3020", "BOX: 40x30x40, 60x30x40"):
+        assert P.usual_boxes([Written("header", text, ())]) == []
+
+
+def test_sea_with_a_dot_that_was_read_as_a_letter():
+    assert head("SHIP : SEAA").sheet.ship == "SEA" and head("SHIP: IAIR").sheet.ship == "AIR"
+    for text in ("SHIP: SEAR", "SHIP: AIRS", "SHIP: XSEA", "SHIP: SEASON"):
+        assert head(text).sheet.ship == ""
+
+
+@pytest.mark.parametrize("seen, known", [("LOLUE", "BLUE"), ("LBLUE", "BLUE"), ("BLOCI", "BLACK"), ("OFF WHITF", "OFF WHITE"), ("NAVY", "NAVY"), ("XQZTRW", "XQZTRW")])
+def test_unclear_letters_of_a_colour(seen, known):
+    assert _colour_words(seen)[0] == known
+
+
+def test_a_colour_that_nobody_saw_clearly_is_shown_as_the_word_it_is_nearest_to():
+    """The doubt stays: with several colours in the ERP a person says yes."""
+    lines = (f"STYLE: {STYLE}", "ORDER: 990000001", "ART: 100200", "SHIP: SEA")
+    sheet = join([head(*lines, "COL: LOLUE", sure=0.5), head(*lines, "COL: BLVEX", sure=0.5)])
+    assert sheet.colour == "BLUE" and "colour" in sheet.doubts
+
+
+# --- with the ERP's list of orders
+
+def looks(order, style=STYLE, style_seen=STYLE, sure=0.95):
+    one = head(f"STYLE: {style_seen}", f"ORDER: {order}", "ART: 100200", "COL: BLUE", "SHIP: SEA", "BOX: 40x30x40, 40x30x20", sure=sure)
+    return join([one] * 4, orders={order: [style], "100030": ["OTHER-STYLE-1"]})
+
+
+def test_a_short_number_with_exactly_its_style_in_the_list_is_clear():
+    assert "order number" not in looks("100010").doubts
+    assert "order number" in looks("100010", style="T10S10-ABC-DEMO-101").doubts             # the style of a neighbour: another real order
+    assert "order number" in looks("100010", sure=0.4).doubts
+
+
+def test_a_style_that_cannot_be_read_comes_from_the_list_and_the_erp_part_must_prove_it():
+    lines = ("ORDER: 990000001", "ART: 100200", "COL: BLUE", "SHIP: SEA", "BOX: 40x30x40, 40x30x20")
+    seen = [head(f"STYLE: {s}", *lines) for s in ("XX-GGG-777-Q", "8-HHHH-12-WW")]
+    sheet = join(seen, orders={"990000001": [STYLE]})
+    assert sheet.style == STYLE and FROM_LIST in sheet.doubts
+    clear = join(seen[:1] * 2, orders={"990000001": [STYLE]})             # both saw the same other style: the order number may be wrong, so it stays and the ERP part stops
+    assert clear.style == "XX-GGG-777-Q" and FROM_LIST not in clear.doubts
+
+
+# --- where the lines are
+
+def heading(right=()):
+    img = page()
+    img[:275, 90:860] = 225
+    for x, texts in ((130, ("Style:   AB12-TEST", "Order:   990000001", "Colour:   Green")), (800, right)):
+        for i, text in enumerate(texts):
+            cv2.putText(img, text, (x, 80 + 70 * i), cv2.FONT_HERSHEY_SIMPLEX, 1.1, PEN, 4, cv2.LINE_AA)
+    return sorted(l.box[:3:2] for l in find_all(straighten(img)) if l.kind == "header")
+
+
+def test_a_heading_in_two_columns_becomes_lines_of_their_own():
+    plain, both, one = heading(), heading(("Mode: SEA", "Season: 1", "Art: 100200")), heading(("Mode: SEA",))
+    assert len(plain) == 3 and len(both) == 6 and max(w for _, w in both) <= max(w for _, w in plain) + 20
+    assert len(one) == 3                                                 # one thing far to the right is no column
+
+
+def test_a_brace_behind_the_totals_and_the_sum_beside_it_are_left_out():
+    img = page()
+    clean = [l.crop.shape for l in find_all(straighten(img)) if l.kind == "carton"]
+    for top in (380, 520, 660):                                          # behind the weights, over two lines each
+        cv2.ellipse(img, (1020, top + 55), (22, 58), 0, -80, 80, PEN, 4, cv2.LINE_AA)
+        cv2.putText(img, "132", (1062, top + 72), cv2.FONT_HERSHEY_SIMPLEX, 0.9, PEN, 3, cv2.LINE_AA)
+    got = [l for l in find_all(straighten(img)) if l.kind == "carton"]
+    assert len(got) == len(clean) and all(abs(l.crop.shape[1] - shape[1]) < 40 for l, shape in zip(got, clean))
