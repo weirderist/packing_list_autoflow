@@ -525,6 +525,12 @@ def _rows(first: Sequence[Parsed], second: Sequence[Parsed], limit: float, limit
             # Both readers had to mend the same value to make it fit: then it is wrong on the paper, and no misreading.
             if not _both(x.margins[f], y.margins[f], need) or f in x.mended & y.mended:
                 _doubt(row.doubts, NAMES[f])
+    for k in agreed:                                                    # what the paper says counts, not only what fits: gross 4.5 with net 3.4 was entered as 4.1 and 3.4
+        if sum(any(f in ("gross", "net") for f, _ in p.ink[k].said) for p in (*first, *second)) >= OTHERWISE:
+            D._weights_doubt(rows[k])
+    for i, k in enumerate(agreed):
+        if i in odd["size"] and _two_or_eight(kept, i):
+            _doubt(rows[k].doubts, NAMES["size"])
     full, small = _pair(rows)
     for row in rows:                                                    # one digit, 6.1 for 6.4, turns a full carton into a small one, and every rule still fits
         if full - small == 300 and row.gross - row.net == small and row.net >= HEAVY and row.gross // 100 % 10 in LIKE:
@@ -545,6 +551,18 @@ def _rows(first: Sequence[Parsed], second: Sequence[Parsed], limit: float, limit
     _suggested(rows)
     _not_turned(rows, (*first, *second))
     return rows, all(sum(pair[i].cost for pair in agreed.values()) <= limits.page for i in (0, 1)), weak
+
+
+OTHERWISE = 2                   # looks that saw another weight in the ink than the one that fits. On 25,699 made-up pages this finds 4 of 6 wrong weights, and asks about 2 of 100 right lines
+
+
+def _two_or_eight(rows: list[Row], i: int) -> bool:
+    """A size that breaks the even steps of the page, 40 and then 48, and would not with a 2 for the 8 at its end: every look of every reader was sure of an 8, and it was a 2."""
+    size = rows[i].size
+    if size[-1:] not in ("2", "8"):
+        return False
+    other = [*rows[:i], replace(rows[i], size=size[:-1] + ("8" if size[-1] == "2" else "2")), *rows[i + 1:]]
+    return i not in D.uneven(other)["size"]
 
 
 def _open(x: Row, y: Row, one: dict[tuple, list], two: dict[tuple, list], both: list[tuple], unknown: list[str], unknown2: list[str]) -> Row:

@@ -122,6 +122,33 @@ def test_pieces_that_do_not_fit_the_weight_are_marked_too():
     assert not any(r.doubts for k, r in enumerate(rows) if k != 2)
 
 
+@pytest.mark.parametrize("which, doubt", [((), False), ((2,), False), ((0, 2), True), ((1, 3), True), ((0, 1), True)])
+def test_another_weight_in_the_ink_of_two_looks_is_asked(which, doubt):
+    """The paper said gross 4.500 and net 3.400. That fits no box, so the program made 4.100 of it, although one of the readers had seen the 4.500 again and again."""
+    out = [read() for _ in range(4)]
+    for k, page in enumerate(out):
+        page.ink = [Ink({f: 9.0 for f in FIELDS}, twin=12.0, one=12.0, said={("gross", 9700)} if k in which and row == 0 else set()) for row in range(2)]
+    rows = join(out).rows
+    assert ({"gross weight", "net weight"} <= {*rows[0].doubts}) == doubt and bool(rows[0].doubts) == doubt and not rows[1].doubts
+
+
+def sized(sizes):
+    """Which lines of a page with these sizes are asked about their size, when every look is sure of everything."""
+    texts = [*TEXTS[:5], *(("carton", f"{k + 1}-{size}-1X{30 - k}-{30 - k}={8400 - 200 * k}-{9400 - 200 * k}") for k, size in enumerate(sizes)), ("total", str(sum(30 - k for k in range(len(sizes)))))]
+    out = [parse([Written(kind, t, (0.99,) * len(t)) for kind, t in texts]) for _ in range(2)]
+    for page in out:
+        page.ink = [Ink({f: 9.0 for f in FIELDS}, twin=12.0, one=12.0) for _ in sizes]
+        page.totals = {int(texts[-1][1]): 0.0}
+    return [k for k, r in enumerate(join(out).rows) if "size" in r.doubts]
+
+
+def test_a_two_that_every_look_takes_for_an_eight():
+    """After 36, 38, 40 stood a 42. All looks of both readers were sure of 48, and nothing else on the page says that it is wrong."""
+    assert sized(["34", "36", "38", "40", "48"]) == [4]
+    assert sized(["34", "36", "38", "40", "42"]) == [] and sized(["34", "36", "38", "38", "40"]) == []
+    assert sized(["34", "36", "38", "40", "46"]) == []                    # a size is left out, and no 2 or 8 is in question
+
+
 def test_the_box_size_needs_both_readings():
     line = lambda text: parse([Written(kind, t, (0.95,) * len(t)) for kind, t in [("header", text), *TEXTS]])
     assert join([line("BOX: 40x30x40, 40x30x20")] * 2).box == "40x30x40, 40x30x20" and not unclear(join([line("BOX: 40x30x40, 40x30x20")] * 2))

@@ -318,7 +318,7 @@ def test_a_repair_that_both_readers_make_is_a_slip_of_the_writer():
     right = read()
     assert page(both).sheet.rows[0].gross == 9400                                               # each of them alone would mend it
     assert join([page(both), right]).rows[0].doubts == []                                       # the other one reads 9.400 on the paper
-    assert join([page(both), page(both)]).rows[0].doubts == ["gross weight"]
+    assert join([page(both), page(both)]).rows[0].doubts == ["gross weight", "net weight"]      # nobody knows which of the two is wrong
     other = {"total": {0: {str(TOTAL)[0]: 0.25}}}
     wrong = lambda: read(total="7" + str(TOTAL)[1:], other=other)
     assert wrong().sheet.total == TOTAL and "page total" not in join([wrong(), right]).doubts and "page total" in join([wrong(), wrong()]).doubts
@@ -331,9 +331,9 @@ def test_one_lucky_look_does_not_hide_a_slip_of_the_writer():
     slip = lambda digit="7", less="4": read([ROWS[0].replace("9.400", f"9.{digit}00"), *ROWS[1:]], other={0: {at(text, "9.700", 2): {less: 0.25}}})
     lucky = read()
     assert slip().sheet.rows[0].gross == slip("8").sheet.rows[0].gross == 9400
-    assert join([slip(), slip(), lucky, lucky]).rows[0].doubts == ["gross weight"]
+    assert join([slip(), slip(), lucky, lucky]).rows[0].doubts == ["gross weight", "net weight"]
     assert join([slip(), lucky, lucky, lucky]).rows[0].doubts == []                             # only one of the two readers saw it
-    assert join([slip(), slip("8"), lucky, lucky]).rows[0].doubts == []                         # two misreadings that differ
+    assert join([slip(), slip("8"), lucky, lucky]).rows[0].doubts == ["gross weight", "net weight"]     # they differ, but two looks saw something that does not fit
 
 
 def test_a_size_that_one_look_read_otherwise_is_asked():
