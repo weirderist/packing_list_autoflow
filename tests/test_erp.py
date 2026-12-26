@@ -10,6 +10,7 @@ import pytest
 
 from packflow.checks import answer_to, check, too_heavy
 from packflow.erp import ErpSettings, Session, StopBatch
+from packflow.erp.driver import TOOLS
 from packflow.erp.plan import colour_questions, lines_for, nearest_colour, orders_of, our_colour, quantity_problems, same_style, totals_for
 from packflow.sheet import Row, Sheet
 from practice_erp.server import PracticeErp
@@ -83,6 +84,18 @@ def test_a_style_from_the_erps_list_needs_the_quantities_as_proof(erp, settings)
     asked = run(settings, many)
     assert asked.state == "skipped" and erp.save_requests == 0
     assert run(settings, mine).state == "entered"
+
+
+def test_what_the_page_does_not_take_all_at_once_is_typed_one_by_one(erp, settings, monkeypatch):
+    """All fields of the carton lines are filled in one step. A page that ignores that gets them like from a person, and nothing is saved that was not read back."""
+    monkeypatch.setattr("packflow.erp.driver.TOOLS", TOOLS.replace("el.value = value;", "if (heading === 'nwkgs/ctn') continue; el.value = value;"))
+    assert run(settings, sheet()).state == "entered" and erp.save_requests == 1
+    assert erp.saved[0]["quantity"] == 426
+    monkeypatch.setattr("packflow.erp.driver.TOOLS", TOOLS.replace("el.value = value;", "el.value = heading === 'nwkgs/ctn' ? 1 : value;"))
+    monkeypatch.setattr(Session, "_type", lambda *job: None)
+    other = replace(sheet(), order="123457100", style="T50S15-ABC-LOTUS-51")
+    got = run(settings, other)
+    assert got.state == "skipped" and "does not keep the value" in got.reason and erp.save_requests == 1
 
 
 def test_an_order_is_found_although_the_company_loads_late(erp, settings):

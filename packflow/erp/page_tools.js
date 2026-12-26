@@ -63,6 +63,35 @@
     const c = r && r.cells[t.head.lastIndexOf(tight(heading))];
     return c ? (inside ? c.querySelector(inside) : c) : null;
   }
+  const lines = t => [...t.body.tBodies].flatMap(b => [...b.rows]).filter(r => r.cells.length === t.head.length);
+  const count = names => { const t = table(names); return t ? lines(t).length : 0 };
+  // Presses the button in a cell, like the + and - of a carton line. False when there is none, or when it cannot be pressed now.
+  function press(names, row, heading) {
+    const e = cell(names, row, heading, "button, a, input, img, i");
+    if (!e || !seen(e) || e.disabled) return false;
+    e.click();
+    return true;
+  }
+  // Types many fields of a table, one after the other, each as the page gets it from a person: into the field, the value, "input", "change", out of the field. One by one through the
+  // browser's remote control this took 20 seconds on an old PC. Stops at a field that cannot be typed into; the caller reads everything back.
+  function fill(names, jobs) {
+    const t = table(names); if (!t) return 0;
+    const rows = lines(t), at = {};
+    let done = 0;
+    for (const [row, heading, value] of jobs) {
+      const el = rows[row]?.cells[at[heading] ??= t.head.lastIndexOf(tight(heading))]?.querySelector("input");
+      if (!el || el.readOnly || el.disabled) return done;
+      if (el.value.trim() === "" || Number(el.value) !== Number(value)) {
+        el.focus();
+        el.value = value;
+        el.dispatchEvent(new Event("input", {bubbles: true}));
+        el.dispatchEvent(new Event("change", {bubbles: true}));
+        el.blur();
+      }
+      done++;
+    }
+    return done;
+  }
   // Limits the searches above to the window with this title (or to the whole page again).
   function scope(title, needs) {
     document.querySelectorAll("[data-pf-scope]").forEach(e => e.removeAttribute("data-pf-scope"));
@@ -79,5 +108,5 @@
     const labels = [...w.querySelectorAll("[id^=Alertlabel]")].filter(seen).map(e => e.innerText.trim()).filter(Boolean);
     return labels.join(" ") || w.innerText.trim();
   }
-  window.__pf = {control, choices, button, read, ids, cell, scope, popup};
+  window.__pf = {control, choices, button, read, ids, cell, count, press, fill, scope, popup};
 })()

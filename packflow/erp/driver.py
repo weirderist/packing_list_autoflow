@@ -760,15 +760,13 @@ class Session:
         self._match_lines([w.size for w in want])
         places = self._places([w.size for w in want])
         for attempt in range(3):
-            for i, line in sorted(zip(places, want), key=lambda p: p[0]):      # top down: each of these renumbers the lines below
-                for heading in TYPED[:3]:
-                    self._type(i, heading, line.cells[heading], slowly=attempt > 0)
-            wrong = self._differences(want, places)
+            numbers = [(i, heading, line.cells[heading]) for i, line in sorted(zip(places, want), key=lambda p: p[0]) for heading in TYPED[:3]]       # top down: each of these renumbers the lines below
+            self._type_all(numbers, one_by_one=attempt > 0)
+            self._type_all(self._differences(want, places), one_by_one=attempt > 0)
+            wrong = self._differences(want, places)                             # read back from the page
             if not wrong:
                 break
-            for row, heading, value in wrong:
-                self._type(row, heading, value, slowly=attempt > 0)
-        if wrong := self._differences(want, places):
+        if wrong:
             row, heading, value = wrong[0]
             raise SkipSheet(f"{cartons_of(sheet.rows[places.index(row)])}: the ERP does not keep the value {value} in {heading.upper()}")
         for label, value in totals_for(sheet).items():
@@ -796,8 +794,8 @@ class Session:
                 return
             size, sign = (short, "+") if short is not None else (extra, "-")
             row = len(have) - 1 - have[::-1].index(size)
-            self._wait(lambda: self._click(self._find("cell", GRID, row, sign, "button, a, input, img, i")), f"the {sign} button")
-            self._wait(lambda: len(self._grid()) != len(have), "the new carton line")
+            self._wait(lambda: self._js("press", GRID, row, sign), f"the {sign} button")
+            self._wait(lambda: self._js("count", GRID) not in (0, len(have)), "the new carton line")
         raise SkipSheet("The carton lines in the ERP could not be prepared")
 
     def _places(self, sizes: list[tuple[int, ...]]) -> list[int]:
@@ -817,18 +815,21 @@ class Session:
             out = [(p, "ttlpcs", w.cells["ttlpcs"]) for p, w in zip(places, want) if _number(grid[p]["ttlpcs"]) != w.cells["ttlpcs"]]
         return out
 
-    def _type(self, row: int, heading: str, value: Decimal, slowly: bool) -> None:
-        if heading == "ttlpcs":
-            return
+    def _type_all(self, jobs: list[tuple[int, str, Decimal]], one_by_one: bool) -> None:
+        """All at once. What the page did not take shows when the lines are read back, and is typed again like a person does it."""
+        jobs = [job for job in jobs if job[1] != "ttlpcs"]                      # that one the ERP calculates
+        if one_by_one:
+            for job in jobs:
+                self._type(*job)
+        elif jobs:
+            self._js("fill", GRID, [[row, heading, f"{value.normalize():f}"] for row, heading, value in jobs])
+
+    def _type(self, row: int, heading: str, value: Decimal) -> None:
         el = self._wait(lambda: self._find("cell", GRID, row, heading, "input"), f"the field {heading.upper()}")
         if _number(el.input_value()) == value:
             return
-        text = f"{value.normalize():f}"
-        if slowly:
-            el.press("Control+A")
-            el.type(text, delay=20)
-        else:
-            el.fill(text)
+        el.press("Control+A")
+        el.type(f"{value.normalize():f}", delay=20)
         el.press("Tab")
 
     # --- the only place that saves ----------------------------------------------------------------------------------
