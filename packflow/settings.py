@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import threading
+import time
 from ctypes import wintypes
 from dataclasses import asdict, dataclass, field, replace
 from urllib.parse import urlsplit
@@ -69,7 +70,7 @@ class Settings:
 
 def load() -> Settings:
     try:
-        saved = json.loads(paths.settings().read_text("utf-8"))
+        saved = json.loads(_patiently(lambda: paths.settings().read_text("utf-8")))
         known = {k: v for k, v in saved.items() if k in Settings.__dataclass_fields__}
         return Settings(**{**known, "look_first": not WITHOUT_A_LOOK or known.get("look_chosen", False) and known.get("look_first", False)})
     except FileNotFoundError:
@@ -83,7 +84,18 @@ def save(settings: Settings) -> None:
     path = paths.settings()
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(asdict(settings), indent=1), "utf-8")
-    os.replace(temporary, path)
+    _patiently(lambda: os.replace(str(temporary), str(path)))
+
+
+def _patiently(action):
+    """Windows refuses to replace a file in the moment somebody reads it, and to read it in the moment it is replaced. Both are over at once."""
+    for left in range(100, -1, -1):
+        try:
+            return action()
+        except PermissionError:
+            if not left:
+                raise
+            time.sleep(0.02)
 
 
 def changed(old: Settings, form: dict) -> Settings:

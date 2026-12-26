@@ -337,6 +337,10 @@ def _open(x: Row, y: Row, one: dict[tuple, list], two: dict[tuple, list], both: 
         for name in [NAMES[f] for k, f in enumerate(FIELDS) if any(v[k] != best[k] for v in (*one, *two))] if one and two else ():
             _doubt(row.doubts, name)
         return row
+    if both:                                                            # what they agree on in most looks. The first look may show something else, and nobody would be asked about that
+        most = max(both, key=lambda v: sum(len(seen.get(v, ())) for seen in (one, two)))
+        x, y = Row(*most), Row(*most)
+        unknown, unknown2 = [], []
     row = Row(*_values(y if LINE in unknown and LINE not in unknown2 else x), [*unknown])
     others = [_values(x), _values(y)] if not both else both
     for name in [*unknown2, *([] if LINE in row.doubts + unknown2 else [NAMES[f] for f, *v in zip(FIELDS, *others) if len(set(v)) > 1])]:

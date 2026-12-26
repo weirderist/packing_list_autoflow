@@ -473,6 +473,30 @@ def test_missing_parts_and_settings_are_said(run, monkeypatch):
     assert len(photos_kept()) == 1
 
 
+def test_settings_can_be_saved_while_the_program_reads_them(tmp_path, monkeypatch):
+    """Windows refuses to replace a file that is being read: Save in Settings failed now and then."""
+    monkeypatch.setenv("PACKFLOW_HOME", str(tmp_path))
+    settings.save(settings.Settings(user="0"))
+    end, faults = time.monotonic() + 1.5, []
+
+    def read():
+        while time.monotonic() < end:
+            try:
+                assert settings.load().user
+            except Exception as e:
+                faults.append(repr(e))
+    readers = [threading.Thread(target=read) for _ in range(3)]
+    for t in readers:
+        t.start()
+    number = 0
+    while time.monotonic() < end:
+        number += 1
+        settings.save(settings.Settings(user=str(number)))
+    for t in readers:
+        t.join()
+    assert not faults and settings.load().user == str(number)
+
+
 def test_settings_for_the_erp(run):
     from packflow.erp import ErpSettings
     run()
