@@ -177,6 +177,14 @@ def test_the_sum_behind_a_bracket_is_left_out():
         assert forms.before_bracket(cell(text)) is None
 
 
+def test_two_strokes_one_above_the_other_are_no_bracket():
+    """Widened, they touch and look like one stroke that is higher than a digit. Between them stands nothing, and that once stopped the whole sheet."""
+    crop = np.full((90, 140), 255, np.uint8)
+    crop[8:46, 60:64] = 0
+    crop[40:82, 71:75] = 0
+    assert forms.before_bracket(crop) is None
+
+
 @pytest.fixture
 def read(monkeypatch):
     """read_form() with readers that see what a table of texts says: the crop of a box holds its number."""
