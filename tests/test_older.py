@@ -5,6 +5,7 @@ import ast
 import io
 import json
 import re
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
@@ -110,6 +111,31 @@ def test_the_window_of_the_program_starts_without_that_bar(windows_7, tmp_path, 
 def test_the_browser_of_the_pc_is_left_alone(tmp_path):
     older.no_old_windows_bar(tmp_path / "Window")
     assert not (tmp_path / "Window").exists()
+
+
+RUBBISH = """
+import ctypes, os, subprocess, sys
+put = ctypes.windll.kernel32.SetStdHandle
+put.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
+out = os.dup(1)
+for number in (-10, -11, -12):
+    put(number & 0xFFFFFFFF, 0x7A31)
+sys.stdin = sys.stdout = sys.stderr = None              # as without a black window
+if sys.argv[1] == "yes":
+    import packflow
+try:
+    subprocess.Popen([sys.executable, "-c", ""], stdin=subprocess.PIPE, stdout=subprocess.PIPE).communicate(timeout=30)
+    os.write(out, b"started")
+except OSError as e:
+    os.write(out, str(e.winerror).encode())
+"""
+
+
+@pytest.mark.parametrize("program, end", [("no", "6"), ("yes", "started")])
+def test_other_programs_start_although_windows_left_rubbish_as_handles(program, end):
+    """On an office PC with Windows 7 the ERP could not be opened after the update: "[WinError 6] The handle is invalid"."""
+    got = subprocess.run([sys.executable, "-c", RUBBISH, program], cwd=str(ROOT), stdout=subprocess.PIPE, timeout=60)
+    assert got.stdout.decode() == end
 
 
 def test_everywhere_else_the_browser_of_the_pc_is_used():

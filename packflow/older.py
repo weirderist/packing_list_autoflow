@@ -72,8 +72,22 @@ def no_old_windows_bar(profile: Path) -> None:
         pass
 
 
+def sound_handles() -> None:
+    """The program has no black window, so it has no standard handles either. Windows 7 may leave rubbish in their place, above all after a restart by the update. Every program
+    that is started from here inherits them, and Windows refuses that: "The handle is invalid", and the ERP could not be opened. Seen on an office PC on 26 December 2026."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+    put = ctypes.windll.kernel32.SetStdHandle
+    put.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
+    for number, stream in ((-10, sys.stdin), (-11, sys.stdout), (-12, sys.stderr)):
+        if stream is None:                                   # then Python did not find a sound one
+            put(number & 0xFFFFFFFF, None)
+
+
 def prepare() -> None:
     """Before anything else runs."""
+    sound_handles()
     if not own_browser():
         return
     if sys.getwindowsversion()[:2] < (6, 3):
