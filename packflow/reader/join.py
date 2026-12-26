@@ -283,6 +283,8 @@ def _by_the_page_total(rows: list[Row], total: int, looks: Sequence[Parsed]) -> 
     if any(LINE in r.doubts or r.cartons < 1 for r in rows):
         return
     open_ = [k for k, r in enumerate(rows) if names & {*r.doubts}]
+    if open_ and any({*r.doubts} - names for r in rows):                # something else is unclear too: then a person sees these lines all the same, and with them a wrong weight that
+        return                                                          # nobody would look at any more (2 of 22 wrong pages in a test of 17,311)
     if len(open_) == 1:
         row = rows[open_[0]]
         left = total - sum(r.total for r in rows) + row.total
@@ -588,7 +590,8 @@ def _may_be_short(rows: list[Row], i: int, sound: Sequence[int]) -> bool:
     return min(odd(row.gross, row.gross - other), odd(row.net + other, row.net)) - odd(row.gross, row.net) < OTHER_BOX
 
 
-FAR, SOME = 4.0, 2.5             # nats: how much the other lines can say against another weight, and what the ink has to say in any case. On 92 real sheets 2 of 100 weights lie 3.5 to 7
+FAR, SOME = 0.0, 2.5             # nats: how much the other lines can say against another weight, and what the ink has to say in any case. FAR was 4.0 for a day: 7 of 22 wrong
+                                # pages of a test of 17,311 came from it (weights that do not go with their pieces are real), so the other lines say nothing here now. On 92 real sheets 2 of 100 weights lie 3.5 to 7
                                 # deviations away from what the other lines foretell: so "it does not fit" is worth 3.9 to 4.7 nats, however far away it is
 
 

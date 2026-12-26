@@ -515,10 +515,12 @@ def _another(clear, thin=False, other=(9800, 8800), row=2):
     return join(pages).rows[row].doubts
 
 
-def test_another_digit_that_does_not_go_with_the_pieces_may_be_less_unclear():
-    """8.200 or 8.800 on a printed table, 26 Dec: 4 of 13 lines were asked, and every reader saw the 2. 600 g more do not go with 45 pieces, 100 g more might."""
-    assert _another(12.0) == [] and _another(3.0) == [] and _another(8.6, thin=True, other=(9500, 8500)) == []
-    assert set(_another(3.0, other=(9300, 8300))) == {"gross weight", "net weight"}
+def test_the_other_lines_never_argue_an_unclear_digit_away():
+    """8.200 or 8.800, 26 Dec: 600 g more do not go with 45 pieces. For a day that made the 8 less likely. But some weights really do not go with their pieces, and 7 of 22 wrong
+    pages of a safety test came in that way."""
+    assert _another(12.0) == []
+    for other in ((9800, 8800), (9300, 8300)):
+        assert set(_another(3.0, other=other)) == {"gross weight", "net weight"}
     assert _another(1.0) and _another(4.0, thin=True, other=(9500, 8500))                                            # the ink has to say something too
 
 
