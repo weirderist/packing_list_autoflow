@@ -72,6 +72,20 @@ def no_old_windows_bar(profile: Path) -> None:
         pass
 
 
+def no_login_try(profile: Path) -> Path:
+    """In a new browser folder Chrome and Edge find out whether the Windows account has an empty password: they try to sign in to Windows with one. Each time that is a wrong
+    password, and after ten of them Windows locks the account for ten minutes: 99 times on the owner's laptop, by our tests (27 December 2026). They do not try when the folder says
+    that they know already. A folder that has been used knows, and is not touched."""
+    file = profile / "Local State"
+    if not file.exists():
+        try:
+            profile.mkdir(parents=True, exist_ok=True)
+            file.write_text(json.dumps({"password_manager": {"os_password_blank": False, "os_password_last_changed": "9000000000000000000"}}), "utf-8")
+        except OSError:
+            pass
+    return profile
+
+
 def sound_handles() -> None:
     """The program has no black window, so it has no standard handles either. Windows 7 may leave rubbish in their place, above all after a restart by the update. Every program
     that is started from here inherits them, and Windows refuses that: "The handle is invalid", and the ERP could not be opened. Seen on an office PC on 26 December 2026."""

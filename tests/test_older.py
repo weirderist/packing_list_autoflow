@@ -108,6 +108,33 @@ def test_the_window_of_the_program_starts_without_that_bar(windows_7, tmp_path, 
     assert command[0] == older.own_browser() and f"--user-data-dir={tmp_path / 'home' / 'Window'}" in command and state["browser"]["suppress_unsupported_os_warning"]
 
 
+def test_a_new_browser_folder_does_not_try_a_windows_password(tmp_path, monkeypatch):
+    """Chrome signs in to Windows with an empty password when its folder does not say that it knows already: ten new folders locked the owner's account."""
+    file = tmp_path / "Window/Local State"
+    assert older.no_login_try(file.parent) == file.parent
+    knows = json.loads(file.read_text("utf-8"))["password_manager"]
+    assert knows["os_password_blank"] is False and 13_000_000_000_000_000 < int(knows["os_password_last_changed"]) < 2 ** 63
+    file.write_text("in use", "utf-8")
+    older.no_login_try(file.parent)
+    assert file.read_text("utf-8") == "in use"
+    monkeypatch.setenv("PACKFLOW_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(server, "find_browser", lambda name: "C:/made-up/" + name)
+    started = []
+    monkeypatch.setattr(server.subprocess, "Popen", lambda command, **k: started.append(json.loads((tmp_path / "home/Window/Local State").read_text("utf-8"))))
+    server.open_window("http://127.0.0.1:1/")
+    assert started == [{"password_manager": knows}]
+
+
+def test_nothing_of_ours_starts_a_browser_in_an_unprepared_folder():
+    """chromium.launch() makes a new folder each time. Only the self-test of an update on Windows 7 may: once per update."""
+    starts = re.compile(r"\.launch\(")
+    found = [f"{path.relative_to(ROOT).as_posix()}" for part in ("packflow", "tests", "tools", "packaging", "control", "practice_erp") for path in sorted((ROOT / part).rglob("*.py"))
+             for line in path.read_text("utf-8").splitlines() if starts.search(line) and "Never" not in line and path.name != "test_older.py"]
+    assert found == ["packflow/update.py"]
+    for path in ("packflow/erp/driver.py", "packflow/server.py", "control/server.py", "tools/record_erp.py", "packaging/build.py", "tests/fakes.py"):
+        assert "no_login_try(" in (ROOT / path).read_text("utf-8"), path
+
+
 def test_the_browser_of_the_pc_is_left_alone(tmp_path):
     older.no_old_windows_bar(tmp_path / "Window")
     assert not (tmp_path / "Window").exists()

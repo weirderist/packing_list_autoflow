@@ -15,15 +15,16 @@ import re
 import shutil
 import subprocess
 import sys
-import urllib.request
 import tarfile
+import tempfile
+import urllib.request
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
 import sign
 from packflow import update
-from packflow.older import sha256
+from packflow.older import no_login_try, sha256
 
 HERE = Path(__file__).absolute().parent
 ROOT = HERE.parent
@@ -220,15 +221,17 @@ def icon(svg: str) -> bytes:
     from playwright.sync_api import sync_playwright
 
     from packflow.server import find_browser
-    pictures = []
+    pictures, folder = [], tempfile.mkdtemp()
     with sync_playwright() as play:
-        browser = play.chromium.launch(channel="chrome" if find_browser("chrome.exe") else "msedge")
+        browser = play.chromium.launch_persistent_context(str(no_login_try(Path(folder) / "browser")), channel="chrome" if find_browser("chrome.exe") else "msedge")
         for size in (256, 64, 48, 32, 24, 16):
-            page = browser.new_page(viewport={"width": size, "height": size})
+            page = browser.new_page()
+            page.set_viewport_size({"width": size, "height": size})
             page.set_content(f"<style>*{{margin:0}} svg{{display:block;width:{size}px;height:{size}px}}</style>{svg}")
             pictures.append(Image.open(io.BytesIO(page.screenshot(omit_background=True))).convert("RGBA"))
             page.close()
         browser.close()
+    shutil.rmtree(folder, ignore_errors=True)
     out = io.BytesIO()
     pictures[0].save(out, "ICO", sizes=[p.size for p in pictures], append_images=pictures[1:])
     return out.getvalue()

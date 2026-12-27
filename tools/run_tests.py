@@ -4,11 +4,14 @@ The slow ones drive a real browser. Every test runs in exactly one part: the fir
 """
 from __future__ import annotations
 
+import ctypes
+import getpass
 import os
 import subprocess
 import sys
 import tempfile
 import time
+from ctypes import wintypes
 
 ERP = {"colour": "colour or another_size or box_size", "save": "pressed_once and embed", "save2": "pressed_once and not embed", "enter": "entered_exactly or practice_never or slow_or_long",
        "fit": "do_not_fit or person_can_confirm or another_order", "looks": "looked_up or looked_at", "window": "somebody_closes or says_what_it_is", "login": "taken_over or about_passwords or signs_in or signs_out or wrong_password or unreachable"}
@@ -33,6 +36,23 @@ PARTS = [
 ]
 AT_ONCE = max(2, min(4, (os.cpu_count() or 4) // 2))      # with 6 the owner's laptop gets hot and short of memory (26 Dec), with 7 tests with a time limit fail
 
+TOO_MANY = 3              # wrong Windows passwords, see failed_logins
+
+
+def failed_logins() -> int:
+    """How often somebody or something just gave Windows a wrong password for this account. After ten the account is locked: so our tests did it 99 times until 27 December 2026."""
+    class Account(ctypes.Structure):
+        _fields_ = [(f"text{i}", ctypes.c_void_p) for i in range(2)] + [("age", wintypes.DWORD), ("kind", wintypes.DWORD)] + [(f"more{i}", ctypes.c_void_p) for i in range(2)] \
+            + [("flags", wintypes.DWORD), ("script", ctypes.c_void_p), ("rights", wintypes.DWORD)] + [(f"other{i}", ctypes.c_void_p) for i in range(4)] \
+            + [(f"number{i}", wintypes.DWORD) for i in range(5)] + [("hours", ctypes.c_void_p), ("failed", wintypes.DWORD)]
+    windows, found = ctypes.WinDLL("netapi32"), ctypes.c_void_p()
+    if windows.NetUserGetInfo(None, ctypes.c_wchar_p(getpass.getuser()), 3, ctypes.byref(found)):
+        return 0                                          # an account of a company network: Windows does not say
+    try:
+        return Account.from_address(found.value).failed
+    finally:
+        windows.NetApiBufferFree(found)
+
 
 def main() -> int:
     start, waiting, running, failed = time.monotonic(), list(PARTS), [], 0
@@ -50,6 +70,11 @@ def main() -> int:
                 failed += done.returncode != 0
                 print(" ".join(part)[:90], "->", text if done.returncode else text.splitlines()[-1], flush=True)
                 log.close()
+            if failed_logins() >= TOO_MANY:
+                for _, _, process in running:
+                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True)
+                print(f"STOPPED: Windows counts {failed_logins()} wrong passwords for this account and locks it after ten. Look for what gives them, do not start again before.")
+                return 1
             time.sleep(0.2)
     print(f"{'FAILED' if failed else 'All passed'} in {time.monotonic() - start:.0f} s")
     return 1 if failed else 0

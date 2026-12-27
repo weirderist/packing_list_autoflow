@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -23,6 +24,7 @@ from playwright.sync_api import Page, sync_playwright
 
 from packflow.erp import ErpSettings, Session, StopBatch
 from packflow.erp.driver import IN_USE, IN_USE_TEXT, LIST, TOOLS, VIEWPORT, SkipSheet
+from packflow.older import no_login_try
 from packflow.sheet import Sheet
 from tools import truth
 
@@ -211,9 +213,9 @@ def record(address: str, out: Path, allow_save: bool = False, headless: bool = F
            look: list[str] | None = None, sheet: Sheet | None = None) -> int:
     """Returns the number of screens. `drive` plays the owner in the tests."""
     rec = Recorder(out)
-    with sync_playwright() as pw:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder, sync_playwright() as pw:
         size = {"viewport": VIEWPORT} if headless or look or sheet else {"no_viewport": True}       # the program always works at one size
-        ctx = pw.chromium.launch(channel="chrome", headless=headless, args=["--start-maximized"]).new_context(**size)
+        ctx = pw.chromium.launch_persistent_context(str(no_login_try(Path(folder) / "chrome")), channel="chrome", headless=headless, args=["--start-maximized"], **size)
         ctx.expose_binding("__tell", rec.happened)
         ctx.add_init_script(TOOLS)
         ctx.add_init_script(WATCH % (json.dumps(SECRET), json.dumps(not allow_save)))
@@ -224,6 +226,7 @@ def record(address: str, out: Path, allow_save: bool = False, headless: bool = F
         ctx.on("page", watch)
         ctx.on("response", rec.answer)
         page = ctx.new_page()
+        ctx.pages[0].close()                       # the empty one that the browser opens by itself
         try:
             page.goto(address, wait_until="domcontentloaded", timeout=30_000)
         except BrowserError:

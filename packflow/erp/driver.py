@@ -23,7 +23,7 @@ from playwright.sync_api import sync_playwright
 
 from ..checks import FROM_LIST, IN_ERP, NEW_LIST, NO_QUESTIONS, cartons_of, check, impossible, only_sizes, same_colour, too_heavy, unanswered
 from ..known import Entry, Known, by_style, compare, neighbour, not_found, style_of, twins
-from ..older import no_old_windows_bar, own_browser, together
+from ..older import no_login_try, no_old_windows_bar, own_browser, together
 from ..sheet import Sheet, colour_key
 from .plan import NOT_ORDERED, TYPED, colour_questions, lines_for, nearest_colour, orders_of, other_colour, our_colour, quantity_problems, same_style, sizes_proven, size_key, totals_for, wrong_in_request
 
@@ -191,6 +191,7 @@ class Session:
     def __enter__(self) -> "Session":
         began = time.monotonic()
         _no_password_windows(self.s.profile_dir)
+        no_login_try(self.s.profile_dir)
         no_old_windows_bar(self.s.profile_dir)
         self._pw = sync_playwright().start()
         try:

@@ -10,6 +10,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from fake_release import PUBLIC, ROOT, ReleaseServer, launcher, make_version, pack
 from packflow import inbox, server, update
+from tests import fakes
 from tests.fakes import HEAD, World, until
 
 
@@ -21,10 +22,10 @@ def releases():
 
 
 @pytest.fixture
-def chrome():
+def chrome(tmp_path):
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="chrome", headless=True)
-        yield browser.new_page(viewport={"width": 1366, "height": 768})
+        browser = fakes.chrome(pw, tmp_path, viewport={"width": 1366, "height": 768})
+        yield browser.new_page()
         browser.close()
 
 

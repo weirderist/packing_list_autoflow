@@ -8,7 +8,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from packflow import checks, inbox, paths, phones, server, settings
 from test_relay_client import FakeRelay, picture, put
-from tests.fakes import HEAD, NoPrint, World, lists, until
+from tests.fakes import HEAD, NoPrint, World, chrome, lists, until
 
 A, B = "100000001", "100000002"
 # A fault of the page itself is caught and shown as a message, "Cannot read properties of undefined", so "pageerror" never sees it.
@@ -27,8 +27,8 @@ def page(tmp_path, monkeypatch):
     web = server.Server(app)
     threading.Thread(target=web.serve_forever, args=(0.05,), daemon=True).start()
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="chrome", headless=True)
-        page = browser.new_page(viewport={"width": 1366, "height": 768})
+        browser = chrome(pw, tmp_path, viewport={"width": 1366, "height": 768})
+        page = browser.new_page()
         page.faults = []
         page.on("pageerror", lambda e: page.faults.append(str(e)))
         page.expose_function("broken", lambda text: page.faults.append(text))

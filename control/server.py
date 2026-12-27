@@ -153,7 +153,9 @@ def _open(link: str) -> None:
     """In a window of its own, with a browser folder of its own."""
     import webbrowser
 
+    from packflow.older import no_login_try
     from packflow.server import find_browser
+    no_login_try(folder() / "control_window")
     for name in ("chrome.exe", "msedge.exe"):
         if program := find_browser(name):
             subprocess.Popen([program, f"--app={link}", f"--user-data-dir={folder() / 'control_window'}", "--no-first-run", "--no-default-browser-check", "--window-size=1400,900"],

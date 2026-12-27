@@ -21,7 +21,7 @@ from packflow import inbox, relay_client, reports, server, settings
 from packflow.sheet import Row, Sheet
 from packflow.store import Store, reason
 from test_relay_client import RELAY, FakeRelay, Handler, rc, training, worker  # noqa: F401
-from tests.fakes import HEAD, World, until
+from tests.fakes import HEAD, World, chrome, until
 
 PASSWORD = 'made "up" <pass> ä1'
 LOG = logging.getLogger("packflow")
@@ -378,8 +378,8 @@ def page(home, relay, monkeypatch):
     web = server.Server(app)
     threading.Thread(target=web.serve_forever, args=(0.05,), daemon=True).start()
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="chrome", headless=True)
-        page = browser.new_page(viewport={"width": 1366, "height": 768})
+        browser = chrome(pw, home, viewport={"width": 1366, "height": 768})
+        page = browser.new_page()
         page.goto(f"http://127.0.0.1:{web.server_port}/?key={app.add_key()}")
         page.world, page.app = world, app
         yield page

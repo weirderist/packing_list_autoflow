@@ -17,7 +17,7 @@ import pytest
 from control import box as box_module
 from control.box import Box
 from control.server import Server, run
-from tests.fakes import until
+from tests.fakes import chrome, until
 
 NOW = datetime.now()
 at = lambda **ago: (NOW - timedelta(**ago)).isoformat(" ", "seconds")
@@ -153,7 +153,7 @@ def test_only_the_window_that_was_opened_may_ask(data):
     server.server_close()
 
 
-def test_the_page(data, monkeypatch):
+def test_the_page(data, monkeypatch, tmp_path):
     from playwright.sync_api import expect, sync_playwright
     (data / "training_box.json").write_text("{}", "utf-8")
     monkeypatch.setattr(box_module.subprocess, "run", answer(1, err="fetch failed"))
@@ -162,8 +162,8 @@ def test_the_page(data, monkeypatch):
     thread.start()
     until(lambda: links)
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="chrome", headless=True)
-        page = browser.new_page(viewport={"width": 1400, "height": 900})
+        browser = chrome(pw, tmp_path, viewport={"width": 1400, "height": 900})
+        page = browser.new_page()
         faults, elsewhere = [], []
         page.on("pageerror", lambda e: faults.append(str(e)))
         page.on("request", lambda r: elsewhere.append(r.url) if not r.url.startswith((links[0].split("/?")[0], "data:")) else None)

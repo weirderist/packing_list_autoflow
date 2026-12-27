@@ -26,6 +26,7 @@ from PIL import Image
 
 from packflow.engine import PHONE
 from packflow import relay_client as rc
+from tests.fakes import chrome
 
 RELAY = Path(__file__).resolve().parent.parent / "relay"
 MAX_PHOTO = 4 * 1024 * 1024
@@ -359,20 +360,19 @@ def test_old_code_stops_working_after_close(fake, pc):
 # --- The phone page in a real Chrome -----------------------------------------------------------------------------------
 
 @pytest.fixture(scope="module")
-def chrome():
-    from playwright.sync_api import Error, sync_playwright
+def play():
+    from playwright.sync_api import sync_playwright
     with sync_playwright() as play:
-        try:
-            browser = play.chromium.launch(channel="chrome")
-        except Error:
-            pytest.skip("Chrome is not installed")
-        yield browser
-        browser.close()
+        yield play
 
 
 @pytest.fixture
-def phone(chrome):
-    context = chrome.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
+def phone(play, tmp_path):
+    from playwright.sync_api import Error
+    try:
+        context = chrome(play, tmp_path, viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
+    except Error:
+        pytest.skip("Chrome is not installed")
     page = context.new_page()
     page.set_default_timeout(15000)
     page.problems = []

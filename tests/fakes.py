@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 from packflow import engine
 from packflow.erp.driver import SIZES
 from packflow.known import Entry, Known, compare
+from packflow.older import no_login_try
 from packflow.reader import ReaderError
 from packflow.sheet import BLANK, MISSED, PRINTED, Row, Sheet
 
@@ -17,6 +19,11 @@ HEAD = b"\xff\xd8\xff "
 def good(order: str) -> Sheet:
     rows = [Row(1, 3, "44/46", 3, 20, 60, 6000, 5000), Row(4, 4, "48/50", 1, 30, 30, 9000, 8000)]
     return Sheet("T10-ABC-DEMO-100", order, "100200", "BLUE", "SEA", 90, rows)
+
+
+def chrome(play, folder, **options):
+    """The PC's Chrome for a test, in a prepared folder. Never play.chromium.launch(): its new folder costs one failed Windows login each time (older.no_login_try)."""
+    return play.chromium.launch_persistent_context(str(no_login_try(Path(folder) / "chrome")), channel="chrome", headless=True, **options)
 
 
 class NoPrint(Exception):
