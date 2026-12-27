@@ -102,11 +102,13 @@ def read_photo(path: str | Path, development: bool = False, orders: dict[str, li
             return Reading(retake=str(e))
     del photo
     if page.lined and is_form(page):
-        for side in (page, upside_down(page)):
+        for turn in (False, True):
+            side = upside_down(page) if turn else page
             if read := read_form(side, models, development, orders):
                 return Reading(read[0], None, _keep(side.image, path), read[1])
         if side := cut_off(page):
             return Reading(retake=f"The page is cut off at the {side}. Take the photo again with the whole page in it.", page=_keep(page.image, path))
+    vars(page).pop("photo", None)                                # it is large
     if reason := judge(page):
         return Reading(retake=reason, page=_keep(page.image, path))
     kept = _keep(page.image if page.shown is None else page.shown, path)

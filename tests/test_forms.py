@@ -132,6 +132,18 @@ def test_a_column_that_is_cut_off_in_the_writing_is_no_column():
     assert len(forms.uprights(straighten(drawn()))) == len(WIDE) and not forms.cut_off(straighten(drawn()))
 
 
+@pytest.mark.parametrize("sideways", range(4))
+def test_the_heading_is_there_whichever_side_of_a_form_is_up(sideways):
+    """A page has room for a heading only above its first row. A form that was taken for upside down lost its order number when it was turned back."""
+    img = cv2.copyMakeBorder(drawn(), 260, 0, 0, 0, cv2.BORDER_REPLICATE)
+    cv2.rectangle(img, (400, 300), (700, 340), PEN, -1)                  # the heading, 160 above the table
+    photo = np.ascontiguousarray(np.rot90(img, sideways))
+    page = forms.straight(photo, straighten(photo))
+    other = forms.upside_down(page)
+    heads = [bool((p.image[:p.rules[0] - 20].min(2) < 150).any(0).sum() > 100) for p in (page, other)]
+    assert sorted(heads) == [False, True] and len(forms.uprights(page)) == len(forms.uprights(other)) == len(WIDE)
+
+
 def test_only_a_form_held_askew_is_turned():
     from tests.test_reader_prepare import page as notebook
     assert forms.level(drawn()) is None and forms.level(askew(notebook(), 14)) is None and forms.level(np.full((900, 700, 3), 200, np.uint8)) is None

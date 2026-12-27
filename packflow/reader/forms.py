@@ -189,17 +189,20 @@ def level(photo: np.ndarray) -> Page | None:
 
 def straight(photo: np.ndarray, page: Page) -> Page:
     """straighten() only moves things up and down: when the photo was taken at an angle, the rows of a form are level, but its columns lean and its corners
-    are cut off. So the photo is turned back first. Any other page stays as it is."""
+    are cut off. So the photo is turned back first. Any other page stays as it is. The page remembers the photo it was cut from, for upside_down()."""
+    vars(page)["photo"] = photo
     if abs(by := lean(page)) < LEANS:
         return page
     h, w = photo.shape[:2]
     m = cv2.getRotationMatrix2D((w / 2, h / 2), -math.degrees(math.atan(by)), 1)
     wide, high = int(h * abs(m[0, 1]) + w * abs(m[0, 0])), int(h * abs(m[0, 0]) + w * abs(m[0, 1]))
     m[:, 2] += (wide - w) / 2, (high - h) / 2
+    turned = cv2.warpAffine(photo, m, (wide, high), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
     try:
-        again = straighten(cv2.warpAffine(photo, m, (wide, high), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE))
+        again = straighten(turned)
     except PhotoError:
         return page
+    vars(again)["photo"] = turned
     return again if len(uprights(again)) > max(COLUMNS, len(uprights(page)) - 1) else page
 
 
@@ -574,7 +577,17 @@ def _nearest(text: str) -> str:
 
 
 def upside_down(page: Page) -> Page:
-    """The ruled lines do not show which side of a form is up."""
+    """The ruled lines do not show which side of a form is up. The photo is cut out anew, because a page has room for a heading only above its first row: turned as it is, it had
+    lost the order number."""
+    if (photo := vars(page).get("photo")) is not None:
+        way = {90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}.get((page.turned + 180) % 360)
+        try:
+            again = straighten(photo if way is None else cv2.rotate(photo, way), turn=False)
+            if len(uprights(again)) >= len(uprights(page)):
+                again.turned = (page.turned + 180) % 360
+                return again
+        except PhotoError:
+            pass
     h = page.image.shape[0]
     return replace(page, image=cv2.rotate(page.image, cv2.ROTATE_180), seen=cv2.rotate(page.seen, cv2.ROTATE_180), rules=sorted(h - 1 - y for y in page.rules), red_y=0,
                    margin_x=0, turned=(page.turned + 180) % 360, at_edge=page.at_edge[::-1])

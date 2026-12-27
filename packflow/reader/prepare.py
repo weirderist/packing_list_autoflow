@@ -276,21 +276,21 @@ def _red_lines(red: np.ndarray, rules: list[int]) -> tuple[int, int]:
     return y, int(v.argmax()) if len(v) and v.max() > 0.02 else 0
 
 
-def straighten(img: np.ndarray) -> Page:
-    """Turns the photo the right way up and levels its ruled lines. Raises PhotoError if no ruled page is seen."""
+def straighten(img: np.ndarray, turn: bool = True) -> Page:
+    """Turns the photo the right way up and levels its ruled lines. Raises PhotoError if no ruled page is seen. `turn`: False when it is known already which side is up."""
     lost = PhotoError("The ruled lines of the page cannot be seen. Take the photo again, closer and in good light.")
     paper = _paper(img)
     flat = improve(img, paper)
     dark = _dark(flat)
     strength = [float(_thin_lines(d).mean()) for d in (dark, cv2.rotate(dark, cv2.ROTATE_90_CLOCKWISE))]
-    turned = 0 if strength[0] >= strength[1] else 90
+    turned = 0 if strength[0] >= strength[1] or not turn else 90
     if turned:
         img, flat, dark = (cv2.rotate(i, cv2.ROTATE_90_CLOCKWISE) for i in (img, flat, dark))
     lines = _thin_lines(dark)
     pitch = _pitch(lines)
     if pitch == 0:
         raise lost
-    if _upside_down(red_print(flat), _brown_table(img, pitch), pitch):
+    if turn and _upside_down(red_print(flat), _brown_table(img, pitch), pitch):
         turned += 180
         img, flat, lines = (cv2.rotate(i, cv2.ROTATE_180) for i in (img, flat, lines))
     brightness = _share(_paper(img) if turned else paper, 50)
