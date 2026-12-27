@@ -11,7 +11,7 @@ from itertools import permutations
 import cv2
 import numpy as np
 
-from ..checks import BOXES, PAIRS, box_text
+from ..checks import BOXES, PAIRS, SEEN, box_sizes, box_text
 from ..sheet import PRINTED
 from .parse import _grams, distance
 from .prepare import PITCH, Page, PhotoError, _cut_rows, straighten
@@ -783,7 +783,23 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
         y = page.rules[r - 1] if r else 0
         x0, x1 = (int(edges[k][min(int(y), len(edges[k]) - 1)]) for k in (0, -1))
         places.append((max(0, x0), int(y), x1 - max(0, x0), int(page.rules[r] - y)))
+    for i in _of_another_box(sheet.rows, sheet.box) if own else ():
+        if NAMES["gross"] not in sheet.rows[i].doubts:
+            sheet.rows[i].doubts.append(NAMES["gross"])
     return sheet, places
+
+
+def _of_another_box(rows: Sequence, box: str) -> list[int]:
+    """The heading names one box and a few lines weigh like another one: which lines? 6.300 / 5.300 in a list of 40x30x20 is a slip of the pen, or the heading is not complete. The question
+    about the box alone does not say where to look (a made-up table, 27 December 2026)."""
+    named = box_sizes(box) or []
+    if len(named) != 1:
+        return []
+    bare = [row.gross - row.net for row in rows]
+    known = {weight for pair in PAIRS for weight in pair}
+    own = {weight for weight, size in (*BOXES.items(), *SEEN) if size == named[0]} or {weight for weight, _ in Counter(b for b in bare if b in known).most_common(1)}
+    other = [i for i, weight in enumerate(bare) if weight in known - own]
+    return other if 2 * len(other) < len(rows) else []
 
 
 def _same_cartons(texts: Sequence[str], first: int, last: int) -> bool:

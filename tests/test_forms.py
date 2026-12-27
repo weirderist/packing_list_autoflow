@@ -451,6 +451,21 @@ def test_the_order_number_of_our_own_table_needs_a_reader_that_does_not_know_the
     assert sheet.order == "990000001" and sheet.doubts == asked
 
 
+def test_a_line_that_weighs_like_another_box_than_the_one_in_the_heading_is_asked(read, monkeypatch):
+    """6.300 / 5.300 in a list of small cartons only: a slip of the pen. The program asked about the size of the box, but nobody was told which line to look at."""
+    class Own:
+        def look(self, crop, kind="carton"):
+            return self.reader.look(crop, kind)
+
+    monkeypatch.setattr(forms, "_is_ours", lambda *a: True)
+    monkeypatch.setattr(forms, "own_readers", lambda: [Own(), Own()])
+    small = [(*q[:4], f"{float(q[4]) + (0 if q[0] == '7' or float(q[5]) - float(q[4]) < 0.8 else 0.3):.3f}", q[5]) for q in A]       # only carton 7 weighs like a full one
+    doubts = lambda head, rows: [r.doubts for r in read(rows, head=head, own=Own)[0].rows]
+    assert doubts(HEAD[:4] + HEAD[5:], small) == [[], [], ["gross weight"], [], [], []]
+    assert doubts(HEAD, small) == [[]] * 6                              # both boxes stand in the heading
+    assert not any("gross weight" in d for d in doubts(HEAD[:4] + HEAD[5:], A))                     # most lines are full cartons: the heading is wrong or not complete, and that is asked
+
+
 def test_a_corner_of_the_printed_lines_is_no_number_beside_a_box_size():
     room = (1477, 659, 333, 68, 20000)
     assert forms._of_a_line((1775, 654, 38, 59, 178), room) and forms._of_a_line((1475, 650, 30, 69, 171), room)
