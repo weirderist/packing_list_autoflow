@@ -13,9 +13,11 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -209,11 +211,21 @@ def _try(rec: Recorder, session: Session, sheet: Sheet) -> None:
     session._open_list()
 
 
+@contextmanager
+def _folder() -> Iterator[str]:
+    """For the browser. The ERP's login lies in it, so it goes away again."""
+    folder = tempfile.mkdtemp()
+    try:
+        yield folder
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def record(address: str, out: Path, allow_save: bool = False, headless: bool = False, drive: Callable[[Page], None] | None = None,
            look: list[str] | None = None, sheet: Sheet | None = None) -> int:
     """Returns the number of screens. `drive` plays the owner in the tests."""
     rec = Recorder(out)
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder, sync_playwright() as pw:
+    with _folder() as folder, sync_playwright() as pw:
         size = {"viewport": VIEWPORT} if headless or look or sheet else {"no_viewport": True}       # the program always works at one size
         ctx = pw.chromium.launch_persistent_context(str(no_login_try(Path(folder) / "chrome")), channel="chrome", headless=headless, args=["--start-maximized"], **size)
         ctx.expose_binding("__tell", rec.happened)
