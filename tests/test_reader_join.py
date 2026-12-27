@@ -219,6 +219,22 @@ def test_a_size_is_repeated_only_for_the_carton_with_the_rest(cartons, asked):
     assert [k for k, r in enumerate(rows) if "size" in r.doubts] == asked
 
 
+@pytest.mark.parametrize("never, asked", [((0,), True), ((1,), True), ((0, 1), True), ((2,), False), ((2, 3), False)])
+@pytest.mark.parametrize("change, name", [(dict(gross=0, net=0), "gross weight"), (dict(size=""), "size"), (dict(cartons=0), "number of cartons"), (dict(pieces=0), "pieces")])
+def test_what_a_reader_of_the_printed_table_never_saw_is_asked(never, asked, change, name):
+    """Somebody wrote 12.000 and 10.000. No carton weighs that, so both readers of the table left it open, and the two big ones took it for 11.000 and 10.000, clearly."""
+    line = Row(1, 3, "42", 3, 20, 60, 11000, 10000)
+    looks = []
+    for n in range(4):
+        page = read()
+        page.pair, page.sheet.rows = n // 2, [replace(line, **change) if n in never else replace(line)]
+        page.ink = [Ink(dict.fromkeys(FIELDS, 9.0), twin=9.0, one=9.0) if n not in never else Ink({}, unknown=[name])]
+        looks.append(page)
+    rows = [replace(line)]
+    _of_the_table(rows, looks[::2], looks[1::2], {})
+    assert (name in rows[0].doubts) == asked
+
+
 def test_a_double_size_among_single_ones_is_asked():
     """Somebody crossed out 36 and wrote 38 beside it: 36/38 for the readers, and it went in."""
     ask = lambda *sizes: [k for k, asked in enumerate(printed(sizes)) if "size" in asked]

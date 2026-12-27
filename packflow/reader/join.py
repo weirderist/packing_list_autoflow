@@ -566,7 +566,8 @@ def _of_the_table(rows: list[Row], first: Sequence[Parsed], second: Sequence[Par
     others, and they go with the pieces as on the other lines, they are no question. When any look shows others, they are one: an open 8 that all four took for a 4 made 3.400 kg of
     3.800, and only the 7 pieces said so. No sum proves a size. So it is asked when a reader of the table saw another one in any look, when it leaves the steps of the page
     (36, 38, 40), and when the next line has the same size and is more than the one carton with the rest, or has the same pieces: on 1,020 real lines 386 repeat the size of the
-    line before, all of them with one carton. A 42 that every look takes for a 40 looks like that."""
+    line before, all of them with one carton. A 42 that every look takes for a 40 looks like that. And whatever one of the two readers of the table never saw is asked: 12.000 and 10.000
+    stood there, no carton weighs that, so both of them said nothing, and the two big ones took it for 11.000."""
     four = [*first[:2], *second[:2]]
     whole = len(four) == 4 and {p.pair for p in first[:2]} == {p.pair for p in second[:2]} == {0, 1}
     pair = lambda p, k: (p.sheet.rows[k].gross, p.sheet.rows[k].net)
@@ -583,6 +584,12 @@ def _of_the_table(rows: list[Row], first: Sequence[Parsed], second: Sequence[Par
         own = [p for p in (*first, *second) if p.pair == 0]
         if any(p.sheet.rows[k].size not in ("", row.size) or any(f == "size" and v != row.size for f, v in p.ink[k].said) for p in own):
             _doubt(row.doubts, NAMES["size"])
+        for own in ([p.sheet.rows[k] for p in family if p.pair == 0] for family in (first, second)):
+            if own and all((r.gross, r.net) != (row.gross, row.net) for r in own):
+                D._weights_doubt(row)
+            for name in ("size", "cartons", "pieces") if own else ():
+                if all(getattr(r, name) != getattr(row, name) for r in own):
+                    _doubt(row.doubts, NAMES[name])
     sizes = [int(r.size) if r.size.isdigit() else 0 for r in rows]
     if any(sizes):                                                      # 3, a crossed out 6 and 8 is no 36/38
         for row in rows:
