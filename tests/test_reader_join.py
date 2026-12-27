@@ -219,6 +219,32 @@ def test_a_size_is_repeated_only_for_the_carton_with_the_rest(cartons, asked):
     assert [k for k, r in enumerate(rows) if "size" in r.doubts] == asked
 
 
+def test_a_double_size_among_single_ones_is_asked():
+    """Somebody crossed out 36 and wrote 38 beside it: 36/38 for the readers, and it went in."""
+    ask = lambda *sizes: [k for k, asked in enumerate(printed(sizes)) if "size" in asked]
+    assert ask("36", "36/38", "40", "42") == [1] and ask("36/38", "40/42", "44/46") == []
+
+
+@pytest.mark.parametrize("seen, mended, asked", [
+    ((588, 588, 588, 588), (), False), ((588, 568, 588, 588), (), True), ((588, 588, 588, 568), (), True),              # one clear look at another number is enough
+    ((588, 588, 588, 588), (0, 2), True), ((588, 588, 588, 588), (1, 3), True), ((588, 588, 588, 588), (0,), False)])   # and a reader that never saw the 588 without help
+@pytest.mark.parametrize("clear", [True, False])
+def test_a_page_total_that_a_reader_of_the_printed_table_saw_otherwise_is_asked(seen, mended, asked, clear):
+    """The lines came to 191 and somebody wrote 181 below. One reader saw the 181, the other one bent it until it fitted."""
+    def pages(weak):
+        out = []
+        for n, total in enumerate(seen):
+            page = parse([Written(kind, t, (0.99,) * len(t)) for kind, t in [*TEXTS[:5], ("carton", "1-10-36-10X30-300=8.000-9.000"), ("carton", "11-22-38-12X24-288=7.000-8.000"), ("total", str(total))]])
+            page.pair, page.totals, page.mended_total = n // 2, {total: 0.0, **({588: 3.0} if total != 588 else {})}, n in mended
+            if n in mended:
+                page.totals = {568: 0.0, 588: 2.0}
+            page.ink = [Ink({**dict.fromkeys(FIELDS, 9.0), **({"gross": 0.1} if weak and k == 0 else {})}, twin=12.0, one=12.0) for k in range(2)]
+            out.append(page)
+        return out
+    assert ("page total" in join(pages(not clear), table=True).doubts) == asked
+    assert not join(pages(False)).doubts                                # notebook pages stay as their safety test found them
+
+
 def test_the_box_size_needs_both_readings():
     line = lambda text: parse([Written(kind, t, (0.95,) * len(t)) for kind, t in [("header", text), *TEXTS]])
     assert join([line("BOX: 40x30x40, 40x30x20")] * 2).box == "40x30x40, 40x30x20" and not unclear(join([line("BOX: 40x30x40, 40x30x20")] * 2))

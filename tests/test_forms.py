@@ -397,6 +397,17 @@ def test_our_own_table_is_known_by_its_six_names():
         assert not named((*forms.OURS[:k], name, *forms.OURS[k + 1:])), name
 
 
+@pytest.mark.parametrize("cartons, shown, readers, asked", [
+    ("7", "17", 4, True), ("3-6", "13-16", 4, True), ("7", "17", 1, True), ("7", "27", 4, True),                        # one reader is enough
+    ("7", "7.", 4, False), ("3-6", "3 6", 4, False), ("3-6", "36", 4, False), ("8-15", "8 TO 15", 4, False), ("16", "6", 1, False), ("8-15", "3-15", 4, False),
+    ("17-18", "7718", 1, False), ("3-6", "1316", 4, True)])                                                             # 17-18 without its dash, and 13-16 without it
+def test_a_carton_number_that_somebody_wrote_wrongly_is_asked(read, cartons, shown, readers, asked):
+    """The paper said carton 15 where 5 comes. 15 ends with a 5, and so it went in as 5 without a word."""
+    sheet, _ = read(C, change=lambda r, c, text, reader: shown if c == 0 and text == cartons and reader < readers else text, head=HEAD)
+    assert [(r.first, r.last) for r in sheet.rows] == [(1, 2), (3, 6), (7, 7), (8, 15), (16, 16), (17, 18)]
+    assert ["carton numbers" in r.doubts for r in sheet.rows] == [asked and cartons == q[0] for q in C]
+
+
 def test_two_names_of_our_table_may_be_hard_to_read_on_a_small_photo():
     small = ("CAR7OONNO", "SIZE", "CARTOONXPS", "TOTAL", "ORDSSIT", "METIT")
     assert named(small) and not named((*small[:3], "TOTL OTY", *small[4:]))                     # TOTAL QTY is another column

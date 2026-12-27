@@ -72,11 +72,11 @@ def join(readings: Sequence[Parsed], limit: float = LIMIT, development: bool = F
         if max(p.pair for p in looks) >= 2:                             # only where six readers looked at what is open
             _by_the_numbers_around(out.rows, looks)
             alone = Sheet()
-            _join_total(alone, readings[::2], readings[1::2], limit)
+            _join_total(alone, readings[::2], readings[1::2], limit, table=table)
             if TOTAL not in alone.doubts and alone.total:
                 _by_the_page_total(out.rows, alone.total, looks)
         clear, lines = not any(r.doubts for r in out.rows), sum(r.total for r in out.rows)
-        _join_total(out, readings[::2], readings[1::2], limit, lines if clear else None)
+        _join_total(out, readings[::2], readings[1::2], limit, lines if clear else None, table)
         if not clear or TOTAL in out.doubts or out.total != lines or not _proves(readings[::2], readings[1::2], lines):
             for k in weak:                                              # the page total does not stand behind the pieces
                 _doubt(out.rows[k].doubts, NAMES["pieces"])
@@ -222,22 +222,24 @@ def _alike(x: str, y: str) -> bool:
     return distance(x, y) <= max(len(x), len(y)) // 4
 
 
-def _join_total(out: Sheet, first: Sequence[Parsed], second: Sequence[Parsed], limit: float, lines: int | None = None) -> None:
+def _join_total(out: Sheet, first: Sequence[Parsed], second: Sequence[Parsed], limit: float, lines: int | None = None, table: bool = False) -> None:
     """The page total that both readers saw clearly, and no other one. `lines`: what the lines add up to, when every one of them is clear. Then the
-    total only has to look like it for both readers, and for one of them it has to be the most probable text: otherwise the paper says something else."""
+    total only has to look like it for both readers, and for one of them it has to be the most probable text: otherwise the paper says something else.
+    `table`: on our own printed table it has to be that for both, and no look of either may show another one: a 181 that somebody wrote under lines of 191 went in as 191."""
     if all(p.sheet.total is None for p in (*first, *second)):
         return                                                          # none is written: check() says so
-    if lines is not None:
+    clear = [{p.sheet.total for p in family if TOTAL not in p.sheet.doubts and p.head.get("total", 0.0) >= limit} - {None} for family in (first, second)]
+    if lines is not None and not (table and (clear[0] | clear[1]) - {lines}):
         costs = [min((p.totals.get(lines, math.inf) for p in family), default=math.inf) for family in (first, second)]
-        if max(costs) <= D.LIMITS.line and min(costs) <= D.MENDED:
+        if max(costs) <= (D.MENDED if table else D.LIMITS.line) and min(costs) <= D.MENDED:
             out.total = lines
             return
-    clear = [{p.sheet.total for p in family if TOTAL not in p.sheet.doubts and p.head.get("total", 0.0) >= limit} - {None} for family in (first, second)]
     both = clear[0] & clear[1]
     if len(both) == 1:
         out.total = both.pop()
     # Both had to mend it to make the page fit: then it is wrong on the paper.
-    if len(clear[0] & clear[1]) != 1 or all(all(p.mended_total for p in family if p.sheet.total == out.total) for family in (first, second)):
+    mended = [all(p.mended_total for p in family if p.sheet.total == out.total) for family in (first, second)]
+    if len(clear[0] & clear[1]) != 1 or all(mended) or table and (any(mended) or len(clear[0] | clear[1]) > 1):
         _doubt(out.doubts, TOTAL)
 
 
@@ -582,6 +584,10 @@ def _of_the_table(rows: list[Row], first: Sequence[Parsed], second: Sequence[Par
         if any(p.sheet.rows[k].size not in ("", row.size) or any(f == "size" and v != row.size for f, v in p.ink[k].said) for p in own):
             _doubt(row.doubts, NAMES["size"])
     sizes = [int(r.size) if r.size.isdigit() else 0 for r in rows]
+    if any(sizes):                                                      # 3, a crossed out 6 and 8 is no 36/38
+        for row in rows:
+            if row.size and not row.size.isdigit():
+                _doubt(row.doubts, NAMES["size"])
     jumps = Counter(b - a for a, b in zip(sizes, sizes[1:]) if a and b > a)
     step = min(jumps, key=lambda j: (-jumps[j], j), default=0)
     for k, (one, two) in enumerate(zip(rows, rows[1:])):

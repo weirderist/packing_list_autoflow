@@ -678,7 +678,7 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
             size[r], unsure[r] = _beside(seen, first[r], table.last[r], before)
             before = int(size[r] or before)
         else:
-            unsure[r] = [] if any(_digits(t).endswith(str(table.last[r])) for t in seen) else ["first"]
+            unsure[r] = [] if _same_cartons(seen, first[r], table.last[r]) else ["first"]
         if r in table.guessed:
             unsure[r].append("cartons")
     sums = [r for r in sorted({r for r, c in texts if c == table.total}) if r > table.rows[-1] and number[r, table.total]]
@@ -784,6 +784,18 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
         x0, x1 = (int(edges[k][min(int(y), len(edges[k]) - 1)]) for k in (0, -1))
         places.append((max(0, x0), int(y), x1 - max(0, x0), int(page.rules[r] - y)))
     return sheet, places
+
+
+def _same_cartons(texts: Sequence[str], first: int, last: int) -> bool:
+    """Does the box of the carton numbers say what the numbers of cartons say: "5", or "2-5"? The whole last number counts, not how it ends: a 15 that somebody wrote for carton 5 went in
+    as 5, without a word. Nobody may see a longer number either, but 7819 is 18-19 without its dash."""
+    def way(text: str) -> tuple[bool, bool]:
+        parts = re.findall(r"\d+", text) or [""]
+        end = parts[-1]
+        together = first < last and len(parts) == 1 and len(end) == len(f"{first}{last}")
+        return end == str(last) or "".join(parts) == f"{first}{last}", len(end) > len(str(last)) and end.endswith(str(last)) and not together
+    seen = [way(text) for text in texts]
+    return any(same for same, _ in seen) and not any(longer for _, longer in seen)
 
 
 def _beside(texts: Sequence[str], first: int, last: int, before: int) -> tuple[str, list[str]]:
