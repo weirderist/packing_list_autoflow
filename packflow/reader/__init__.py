@@ -79,29 +79,34 @@ def read_photo(path: str | Path, development: bool = False, orders: dict[str, li
     """Reads one photo. `development` lets a single recogniser through; the program itself never sets it. `orders`: the ERP's orders and their styles."""
     models = load_models()
     from .blank import straighten_blank
-    from .forms import is_form, read_form, straight, upside_down
+    from .forms import cut_off, is_form, level, read_form, straight, upside_down
     from .prepare import PhotoError, judge, load, straighten    # OpenCV is loaded with the first photo, not with the program
 
     try:
         photo = load(path)
     except PhotoError as e:
         return Reading(retake=str(e))
+    lost = ""
     try:
-        page = straighten(photo)
-    except PhotoError as no_lines:
-        if (reason := judge(photo)) != str(no_lines):
+        page = straight(photo, straighten(photo))
+    except PhotoError as e:
+        page, lost = None, str(e)
+    if page is None or not is_form(page):
+        page = level(photo) or page                             # a form on a photo that was held askew
+    if page is None:
+        if (reason := judge(photo)) != lost:
             return Reading(retake=reason)
         try:
             page = _right_way_up(photo, straighten_blank, models)
         except PhotoError as e:
             return Reading(retake=str(e))
-    if page.lined:
-        page = straight(photo, page)
     del photo
     if page.lined and is_form(page):
         for side in (page, upside_down(page)):
             if read := read_form(side, models, development, orders):
                 return Reading(read[0], None, _keep(side.image, path), read[1])
+        if side := cut_off(page):
+            return Reading(retake=f"The page is cut off at the {side}. Take the photo again with the whole page in it.", page=_keep(page.image, path))
     if reason := judge(page):
         return Reading(retake=reason, page=_keep(page.image, path))
     kept = _keep(page.image if page.shown is None else page.shown, path)

@@ -92,6 +92,51 @@ def test_a_form_photographed_at_an_angle(turn):
     assert abs(forms.lean(page)) > 0.07 and right is not page and abs(forms.lean(right)) < 0.02 and len(forms.uprights(right)) == len(WIDE)
 
 
+def askew(img, turn, around=(90, 120, 110)):
+    img = cv2.copyMakeBorder(img, 300, 300, 300, 300, cv2.BORDER_CONSTANT, value=around)
+    h, w = img.shape[:2]
+    return cv2.warpAffine(img, cv2.getRotationMatrix2D((w / 2, h / 2), turn, 1), (w, h), borderValue=around)
+
+
+@pytest.mark.parametrize("turn, sideways", [(-24, 0), (-15, 0), (-12, 1), (12, 0), (16, 3), (25, 0)])
+def test_a_form_on_a_photo_that_was_held_askew(turn, sideways):
+    """From 10 degrees on its lines were not found, or a few of them were read as a notebook page."""
+    page = forms.level(askew(drawn(sideways=sideways), turn))
+    assert page is not None and len(forms.uprights(page)) == len(WIDE) and abs(forms.lean(page)) < forms.LEANS
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_the_outer_line_of_a_table_may_be_outside_the_photo(side):
+    """The photo ended just before the last printed line. One column was missing then, and the table was read like a notebook page."""
+    img = drawn()
+    page = straighten(img[:, WIDE[0] + 12:] if side == "left" else img[:, :WIDE[-1] - 12])
+    edges = forms.uprights(page)
+    assert len(edges) == len(WIDE) and not forms.cut_off(page)
+    found = forms.boxes(page, edges, lines.clean_ink(page))
+    first = min(r for r, _ in found)
+    assert {(r - first, c) for r, c in found} == {(r, c) for r in range(len(A)) for c in range(6)}
+
+
+@pytest.mark.parametrize("x", [12, 1185])
+def test_the_edge_of_the_paper_is_no_line_of_the_table(x):
+    """It stood as an eighth line beside the seven of the table, and so our own table was a form like all others."""
+    img = drawn()
+    cv2.line(img, (x, 0), (x, 1600), (60, 60, 60), 3)
+    page = straighten(cv2.copyMakeBorder(img, 0, 0, 60, 60, cv2.BORDER_CONSTANT, value=(90, 120, 110)))
+    assert len(forms.uprights(page)) == len(WIDE)
+
+
+def test_a_column_that_is_cut_off_in_the_writing_is_no_column():
+    page = straighten(drawn()[:, :WIDE[-2] + 75])                       # through the second digit of each net weight
+    assert len(forms.uprights(page)) == len(WIDE) - 1 and forms.cut_off(page) == "right"
+    assert len(forms.uprights(straighten(drawn()))) == len(WIDE) and not forms.cut_off(straighten(drawn()))
+
+
+def test_only_a_form_held_askew_is_turned():
+    from tests.test_reader_prepare import page as notebook
+    assert forms.level(drawn()) is None and forms.level(askew(notebook(), 14)) is None and forms.level(np.full((900, 700, 3), 200, np.uint8)) is None
+
+
 def test_a_notebook_page_photographed_at_an_angle_stays_as_it_is():
     from tests.test_reader_prepare import page as notebook
     photo = cv2.warpAffine(notebook(), cv2.getRotationMatrix2D((600, 750), 5, 1), (1200, 1500), borderValue=(225, 225, 225))
@@ -337,6 +382,14 @@ def named(names=forms.OURS, **other) -> bool:
 def test_our_own_table_is_known_by_its_six_names():
     assert named() and named(("CARTOON NO", "SL2E", "CARTOONX P0S", "TOTAL", "GR0SS INT", "NET INT"))
     for k, name in ((0, "CTN NO"), (1, "COLOUR"), (2, "QTY"), (3, "TOTAL QTY"), (4, "NET WT"), (5, "NET WEIGHT"), (5, "")):
+        assert not named((*forms.OURS[:k], name, *forms.OURS[k + 1:])), name
+
+
+def test_two_names_of_our_table_may_be_hard_to_read_on_a_small_photo():
+    small = ("CAR7OONNO", "SIZE", "CARTOONXPS", "TOTAL", "ORDSSIT", "METIT")
+    assert named(small) and not named((*small[:3], "TOTL OTY", *small[4:]))                     # TOTAL QTY is another column
+    assert not named(("ARIOONDNO", *small[1:]))                                                 # three are too many
+    for k, name in ((4, "NET WT"), (4, "GROSS WEIGHT"), (5, "GROSS WT"), (5, "NET NET WT"), (3, "TOTAL PCS"), (1, "STYLE"), (0, "CTN NO"), (2, "NO OF CARTONS")):
         assert not named((*forms.OURS[:k], name, *forms.OURS[k + 1:])), name
 
 

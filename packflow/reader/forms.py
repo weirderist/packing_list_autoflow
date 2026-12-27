@@ -14,12 +14,13 @@ import numpy as np
 from ..checks import BOXES, PAIRS, box_text
 from ..sheet import PRINTED
 from .parse import _grams, distance
-from .prepare import PITCH, Page, PhotoError, straighten
+from .prepare import PITCH, Page, PhotoError, _cut_rows, straighten
 from .recognise import ALPHABET, Later, Text, own_readers
 
 COLUMNS = 5             # fewer upright lines than this: a notebook page, with its margin lines at most
 REACH = 0.45            # share of the page's height that an upright line of the table must cover
 LEANS = 0.035           # two degrees: upright lines that lean more show a photo taken at an angle
+LEVEL, ASKEW = 7, 30    # degrees: from where on a photo is turned level before anything is looked for in it, and how far askew it may be
 
 
 def _dark(page: Page) -> np.ndarray:
@@ -37,8 +38,50 @@ def _upright(page: Page) -> np.ndarray:
 def uprights(page: Page) -> list[np.ndarray]:
     """The upright lines of a printed table, each as its x at every y of the page, from left to right. Every page is asked more than once, so it keeps them."""
     if "uprights" not in vars(page):
-        vars(page)["uprights"] = _uprights(page)
+        vars(page)["uprights"] = _with_the_cut_ones(page, _uprights(page))
     return vars(page)["uprights"]
+
+
+def _with_the_cut_ones(page: Page, found: list[np.ndarray]) -> list[np.ndarray]:
+    """The outer lines of a table, put right with its printed rows. The edge of the paper on a table looks like a line, but no row reaches it: it goes. The outer line itself is often
+    just outside the photo: when the rows run on to the edge of the photo, a whole column stands there and no writing is cut off, then this edge is the missing line. Where
+    writing is cut off, the page remembers that side: see cut_off()."""
+    if len(found) <= COLUMNS:
+        return found
+    h, w = page.seen.shape
+    level = cv2.morphologyEx(_dark(page), cv2.MORPH_OPEN, np.ones((1, int(0.4 * PITCH)), np.uint8))
+    out, middle, rules = [*found], h // 2, [int(y) for y in page.rules if 8 <= y < h - 8]
+
+    def rows_between(one: np.ndarray, two: np.ndarray) -> float:
+        """The share of the printed rows that go all the way from one upright line to the other."""
+        full = 0
+        for y in rules:
+            a, b = sorted((float(one[y]), float(two[y])))
+            part = level[y - 7:y + 8, int(a + 0.15 * PITCH):max(int(a + 0.15 * PITCH) + 1, int(b - 0.1 * PITCH))]
+            full += part.size > 0 and float(part.max(0).mean()) > 0.7 * 255
+        return full / max(1, len(rules))
+
+    for side in (0, 1):
+        while len(out) > COLUMNS + 1 and rows_between(out[-side], out[1 - 3 * side]) < 0.2:
+            out.pop(-side)
+        seen = page.seen if side == 0 else page.seen[:, ::-1]
+        ys = np.flatnonzero((seen > 0).any(1))
+        if len(ys) < 0.5 * h:
+            continue
+        border = np.polyval(np.polyfit(ys, (seen[ys] > 0).argmax(1), 1), np.arange(h)).astype(np.float32)
+        border = np.clip(border if side == 0 else w - 1 - border, 0, w - 1)
+        if abs(float(border[middle] - out[-side][middle])) < 0.8 * PITCH or rows_between(border, out[-side]) < 0.6:
+            continue
+        if _cut_rows(replace(page, margin_x=0), side):
+            vars(page)["cut"] = ("left", "right")[side]
+        else:
+            out.insert(0 if side == 0 else len(out), border)
+    return out
+
+
+def cut_off(page: Page) -> str:
+    """The side of the photo at which a column of this form is cut off in the middle of the writing, or ""."""
+    return vars(page).get("cut", "")
 
 
 def _uprights(page: Page) -> list[np.ndarray]:
@@ -115,6 +158,33 @@ def lean(page: Page) -> float:
         full = cv2.dilate(level, np.ones((1, 3), np.uint8)).sum(0) > REACH * h
         best = max(best, (int((np.diff(full.astype(np.int8)) == 1).sum()), float(by)), key=lambda b: b[0])
     return best[1]
+
+
+def level(photo: np.ndarray) -> Page | None:
+    """A form on a photo that was held askew. From about 9 degrees on straighten() does not find its rows, or takes a few of them for a notebook page. So the photo is turned
+    until its long lines run along the edges, and that counts only when a form is seen then. None: the photo is not askew, or shows no form."""
+    small = cv2.resize(photo, None, fx=(k := 800 / max(photo.shape[:2])), fy=k, interpolation=cv2.INTER_AREA).min(2)
+    dark = cv2.adaptiveThreshold(small, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 21, 10)
+    h, w = dark.shape
+
+    def sharp(degrees: float) -> float:
+        """High when many dark points stand in the same row or the same column: then the printed lines are level."""
+        turned = cv2.warpAffine(dark, cv2.getRotationMatrix2D((w / 2, h / 2), degrees, 1), (w, h)).astype(np.float32)
+        return sum(float((np.diff(turned.sum(axis)) ** 2).sum()) for axis in (0, 1))
+    best = max(range(-ASKEW, ASKEW + 1, 2), key=sharp)
+    if abs(best) < LEVEL - 1:
+        return None
+    best = max((best + d / 2 for d in range(-3, 4)), key=sharp)
+    h, w = photo.shape[:2]
+    m = cv2.getRotationMatrix2D((w / 2, h / 2), best, 1)
+    wide, high = int(h * abs(m[0, 1]) + w * abs(m[0, 0])), int(h * abs(m[0, 0]) + w * abs(m[0, 1]))
+    m[:, 2] += (wide - w) / 2, (high - h) / 2
+    turned = cv2.warpAffine(photo, m, (wide, high), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    try:
+        page = straight(turned, straighten(turned))
+    except PhotoError:
+        return None
+    return page if is_form(page) else None
 
 
 def straight(photo: np.ndarray, page: Page) -> Page:
@@ -461,29 +531,46 @@ def _name_in(text: str) -> str:
 
 
 OURS = ("CARTOONNO", "SIZE", "CARTOONXPCS", "TOTAL", "GROSSWT", "NETWT")       # the printed table that has its own safety test, column by column
+COLUMN_NAMES = ("CTNNO", "CTNNOS", "BOXNO", "COLOUR", "STYLE", "QTY", "PCS", "PIECES", "PCSPERCTN", "PCSCTN", "CARTONS", "NOOFCTN", "NOOFCARTONS", "TOTALQTY", "TOTALPCS", "TOTALPIECES", "TOTALCTN",
+                "GROSSWEIGHT", "NETWEIGHT", "NETNETWT", "TOTALGWT", "TOTALNWT", "TOTALGROSSWT", "TOTALNETWT", "TARE", "CBM", "BOXSIZE", "DIMENSION", "RATIO", "REMARKS")      # what other forms call their columns
+UNCLEAR = 2             # so many of the six names may be hard to read on a small photo, when each of them is nearer to its own name than to any other
 
 
 def _is_ours(page: Page, table: Table, both: int, edges: list[np.ndarray], ink: np.ndarray, look: Callable) -> bool:
     """Is this exactly the printed table OURS? Its six names stand right above the first line, each in its column, and the numbers say the same about every column.
-    A name counts when two looks at it see it. With any doubt it is a form like all others, and a person compares it."""
+    A name counts when two looks at it see it; for at most two of them it is enough when no other name of a column comes as near. With any doubt it is a form like all others, and a
+    person compares it."""
     if len(edges) != len(OURS) + 1 or (table.cartons, table.size, table.count, table.total, table.gross, table.net) != (0, 1, 2, 3, 4, 5) or both != 2:
         return False
     foot = float(page.rules[table.rows[0] - 1])
     rooms, inside, written, _ = _rooms(page, int(min(foot + 0.5 * PITCH, page.image.shape[0])), ink)
-    found = set()
+    found, unclear = set(), set()
     for k in inside:
         x, y, a, b = (int(v) for v in rooms[k, :4])
         column = sum(float(e[min(int(foot), len(e) - 1)]) < x + a / 2 for e in edges) - 1
         if not 0 <= column < len(OURS) or b > 2.2 * PITCH or abs(y + b - foot) > 0.45 * PITCH or (own := written(inside[k], y - 6, y + b + 6)) is None:
             continue
-        found |= {column} if sum(_like(text, OURS[column]) for text in look(own)) >= 2 else set()
-    return len(found) == len(OURS)
+        texts = look(own)
+        if sum(_like(text, OURS[column]) for text in texts) >= 2:
+            found.add(column)
+        elif sum(_nearest(text) == OURS[column] for text in texts) >= 2 and not any(_like(text, name) for text in texts for name in COLUMN_NAMES):
+            unclear.add(column)
+    return len(found | unclear) == len(OURS) and len(unclear - found) <= UNCLEAR
+
+
+def _plain(text: str) -> str:
+    return re.sub(r"[^A-Z0-9]", "", text.upper()).translate(str.maketrans("01258", "OIZSB")).replace("IN", "W")
 
 
 def _like(text: str, name: str) -> bool:
     """A printed name as the readers see it, who have only learned handwriting: GR0SSWT, GROSS INT."""
-    plain = lambda t: re.sub(r"[^A-Z0-9]", "", t.upper()).translate(str.maketrans("01258", "OIZSB")).replace("IN", "W")
-    return distance(plain(text), plain(name)) <= 0.25 * len(name)
+    return distance(_plain(text), _plain(name)) <= 0.25 * len(name)
+
+
+def _nearest(text: str) -> str:
+    """The one name of a column that comes nearest to a text, "" when none does by half of its letters or two come equally near: ORDSSIT is GROSS WT and nothing else."""
+    off = sorted((distance(_plain(text), _plain(name)) / max(len(name), len(_plain(text))), name) for name in {*OURS, *COLUMN_NAMES})
+    return off[0][1] if off[0][0] < 0.5 and off[0][0] < off[1][0] else ""
 
 
 def upside_down(page: Page) -> Page:
