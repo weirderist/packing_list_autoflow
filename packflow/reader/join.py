@@ -225,21 +225,21 @@ def _alike(x: str, y: str) -> bool:
 def _join_total(out: Sheet, first: Sequence[Parsed], second: Sequence[Parsed], limit: float, lines: int | None = None, table: bool = False) -> None:
     """The page total that both readers saw clearly, and no other one. `lines`: what the lines add up to, when every one of them is clear. Then the
     total only has to look like it for both readers, and for one of them it has to be the most probable text: otherwise the paper says something else.
-    `table`: on our own printed table it has to be that for both, and no look of either may show another one: a 181 that somebody wrote under lines of 191 went in as 191."""
+    `table`: on our own printed table each of them has to see it in some look without the help of the lines: a 181 that somebody wrote under lines of 191 went in as 191."""
     if all(p.sheet.total is None for p in (*first, *second)):
         return                                                          # none is written: check() says so
-    clear = [{p.sheet.total for p in family if TOTAL not in p.sheet.doubts and p.head.get("total", 0.0) >= limit} - {None} for family in (first, second)]
-    if lines is not None and not (table and (clear[0] | clear[1]) - {lines}):
+    if lines is not None:
         costs = [min((p.totals.get(lines, math.inf) for p in family), default=math.inf) for family in (first, second)]
         if max(costs) <= (D.MENDED if table else D.LIMITS.line) and min(costs) <= D.MENDED:
             out.total = lines
             return
+    clear = [{p.sheet.total for p in family if TOTAL not in p.sheet.doubts and p.head.get("total", 0.0) >= limit} - {None} for family in (first, second)]
     both = clear[0] & clear[1]
     if len(both) == 1:
         out.total = both.pop()
     # Both had to mend it to make the page fit: then it is wrong on the paper.
     mended = [all(p.mended_total for p in family if p.sheet.total == out.total) for family in (first, second)]
-    if len(clear[0] & clear[1]) != 1 or all(mended) or table and (any(mended) or len(clear[0] | clear[1]) > 1):
+    if len(clear[0] & clear[1]) != 1 or all(mended) or table and any(mended):
         _doubt(out.doubts, TOTAL)
 
 

@@ -788,14 +788,14 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
 
 def _same_cartons(texts: Sequence[str], first: int, last: int) -> bool:
     """Does the box of the carton numbers say what the numbers of cartons say: "5", or "2-5"? The whole last number counts, not how it ends: a 15 that somebody wrote for carton 5 went in
-    as 5, without a word. Nobody may see a longer number either, but 7819 is 18-19 without its dash."""
+    as 5, without a word. A stroke beside the number makes a longer one of it now and then, but not for most looks; and 7819 is 18-19 without its dash."""
     def way(text: str) -> tuple[bool, bool]:
         parts = re.findall(r"\d+", text) or [""]
         end = parts[-1]
         together = first < last and len(parts) == 1 and len(end) == len(f"{first}{last}")
         return end == str(last) or "".join(parts) == f"{first}{last}", len(end) > len(str(last)) and end.endswith(str(last)) and not together
     seen = [way(text) for text in texts]
-    return any(same for same, _ in seen) and not any(longer for _, longer in seen)
+    return sum(same for same, _ in seen) > sum(longer for _, longer in seen)
 
 
 def _beside(texts: Sequence[str], first: int, last: int, before: int) -> tuple[str, list[str]]:

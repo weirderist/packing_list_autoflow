@@ -398,7 +398,8 @@ def test_our_own_table_is_known_by_its_six_names():
 
 
 @pytest.mark.parametrize("cartons, shown, readers, asked", [
-    ("7", "17", 4, True), ("3-6", "13-16", 4, True), ("7", "17", 1, True), ("7", "27", 4, True),                        # one reader is enough
+    ("7", "17", 4, True), ("3-6", "13-16", 4, True), ("7", "17", 2, True), ("7", "27", 4, True),
+    ("7", "17", 1, False),                                                                                              # a stroke beside it, for one of four
     ("7", "7.", 4, False), ("3-6", "3 6", 4, False), ("3-6", "36", 4, False), ("8-15", "8 TO 15", 4, False), ("16", "6", 1, False), ("8-15", "3-15", 4, False),
     ("17-18", "7718", 1, False), ("3-6", "1316", 4, True)])                                                             # 17-18 without its dash, and 13-16 without it
 def test_a_carton_number_that_somebody_wrote_wrongly_is_asked(read, cartons, shown, readers, asked):

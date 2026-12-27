@@ -226,10 +226,10 @@ def test_a_double_size_among_single_ones_is_asked():
 
 
 @pytest.mark.parametrize("seen, mended, asked", [
-    ((588, 588, 588, 588), (), False), ((588, 568, 588, 588), (), True), ((588, 588, 588, 568), (), True),              # one clear look at another number is enough
-    ((588, 588, 588, 588), (0, 2), True), ((588, 588, 588, 588), (1, 3), True), ((588, 588, 588, 588), (0,), False)])   # and a reader that never saw the 588 without help
+    ((588, 588, 588, 588), (), False), ((588, 568, 588, 588), (), False), ((568, 588, 568, 588), (), True), ((588, 568, 588, 568), (), True),
+    ((588, 588, 588, 588), (0, 2), True), ((588, 588, 588, 588), (1, 3), True), ((588, 588, 588, 588), (0,), False)])   # a reader that never saw the 588 without the help of the lines
 @pytest.mark.parametrize("clear", [True, False])
-def test_a_page_total_that_a_reader_of_the_printed_table_saw_otherwise_is_asked(seen, mended, asked, clear):
+def test_a_page_total_that_a_reader_of_the_printed_table_never_saw_by_itself_is_asked(seen, mended, asked, clear):
     """The lines came to 191 and somebody wrote 181 below. One reader saw the 181, the other one bent it until it fitted."""
     def pages(weak):
         out = []
