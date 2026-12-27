@@ -633,17 +633,19 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
             memory[key] = model.look(crop, kind)
         return memory[key]
 
-    def looks(crop: np.ndarray, some: list, kinds: Sequence[str] = ("header", "carton")) -> list[str]:
-        """What these readers see in one box, each as every kind, read at the same time."""
-        jobs = {(id(m), kind, crop.shape, crop.tobytes()): (m, crop, kind) for kind in kinds for m in some}
-        waiting = {key: job for key, job in jobs.items() if key not in memory}
+    def ahead(jobs: Sequence[tuple]) -> None:
+        """Reads these boxes at the same time, (reader, crop, kind) each. read() finds them in the memory then."""
+        waiting = {key: job for job in jobs if (key := (id(job[0]), job[2], job[1].shape, job[1].tobytes())) not in memory}
         memory.update(zip(waiting, look_at_all(waiting.values())))
-        return [memory[key][1].text for key in jobs]
+
+    def looks(crop: np.ndarray, some: list, kinds: Sequence[str] = ("header", "carton")) -> list[str]:
+        """What these readers see in one box, each as every kind."""
+        jobs = [(m, crop, kind) for kind in kinds for m in some]
+        ahead(jobs)
+        return [read(*job)[1].text for job in jobs]
 
     def seen_by(some: list, which: Collection[tuple[int, int]]) -> dict[tuple[int, int], list[str]]:
-        jobs = {(id(m), "carton", crop.shape, crop.tobytes()): (m, crop, "carton") for at in which for crop in crops[at] for m in some}
-        jobs = {key: job for key, job in jobs.items() if key not in memory}
-        memory.update(zip(jobs, look_at_all(jobs.values())))             # several boxes at the same time
+        ahead([(m, crop, "carton") for at in which for crop in crops[at] for m in some])
         return {at: [read(m, crop)[1].text for crop in crops[at] for m in some] for at in which}
 
     own_pieces, both = len(edges) - 1, -1                               # the number of a column that is not on the paper, for forms with "4 x 16" in one box
@@ -698,11 +700,14 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
     head = [(name, crop) for name, crop in head if name not in ("BOX", "CARTONS")]
     kinds = ["header"] * len(head) + ["carton"] * len(table.rows) + ["total"] * len(sums)
 
+    def cell_of(look: int, r: int, c: int) -> tuple | None:
+        cut = LOOKS[look].cut
+        if cut not in cuts:
+            cuts[cut] = boxes(page, edges, clean_ink(page, cut, shared))
+        return cuts[cut].get((r, c))
+
     def box(look: int, model, r: int, c: int) -> tuple[np.ndarray, Text] | None:
-        how = LOOKS[look]
-        if how.cut not in cuts:
-            cuts[how.cut] = boxes(page, edges, clean_ink(page, how.cut, shared))
-        cell = cuts[how.cut].get((r, c))
+        how, cell = LOOKS[look], cell_of(look, r, c)
         if cell is None:
             return None
         crop = cell[1]
@@ -727,6 +732,11 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
 
     def see(look: int, pair: int, which: dict[int, str]) -> dict:
         two = readers[2 * pair:2 * pair + 2]
+        rows = [table.rows[i - len(head)] for i in which if len(head) <= i < len(head) + len(table.rows)]
+        total = [sums[i - len(head) - len(table.rows)] for i in which if i >= len(head) + len(table.rows)]
+        places = [(r, c) for r in rows for c in {both if both >= 0 else held[r], *([table.size] if table.size >= 0 else []), table.count, table.total, table.net, table.gross}] + [(r, table.total) for r in total]
+        ahead([(m, shown(head[i][1], LOOKS[look]), "header") for i in which if i < len(head) for m in (two[0], two[-1])]
+              + [(m, shown(cell[1], LOOKS[look]), "carton") for at in places if (cell := cell_of(look, *at)) is not None for m in (two[0], two[-1])])
         out = {}
         for i in which:
             k = i - len(head)
