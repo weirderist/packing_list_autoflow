@@ -247,7 +247,7 @@ def understand(texts: dict[tuple[int, int], list[str]], columns: int) -> Table |
             columns_here = [column] if one else sorted({x for r in proved for x in held[r]} - {cartons})      # carton 22 with 22 pieces in it
             # The first rows may be the only ones of their size, and hard to read: a filled box of any size makes a row.
             anywhere = columns_here if one else [x for x in others if x not in (count, total, cartons)]
-            for r in _table_rows(texts, number, weighed, cartons, count, total, columns_here, anywhere):
+            for r in _table_rows(texts, number, weight, weighed, (cartons, count, total, net, gross), columns_here, anywhere):
                 a, sure = _how_many(texts.get((r, cartons), ()), number.get((r, count), set()), [number.get((r, x), set()) for x in columns_here], number.get((r, total), set()), run)
                 run += a
                 last[r] = run
@@ -272,17 +272,22 @@ def understand(texts: dict[tuple[int, int], list[str]], columns: int) -> Table |
     return table
 
 
-def _table_rows(texts: dict, number: dict, weighed: list[int], cartons: int, count: int, total: int, pieces: list[int], anywhere: list[int]) -> list[int]:
+def _table_rows(texts: dict, number: dict, weight: dict, weighed: list[int], columns: tuple[int, ...], pieces: list[int], anywhere: list[int]) -> list[int]:
     """Every written row of the table. A row that is hard to read belongs to it as well: it must be shown to a person, never be left out."""
+    cartons, count, total, net, gross = columns
     product = lambda r: any(a * b in number.get((r, total), ()) for x in pieces for a in number.get((r, count), ()) for b in number.get((r, x), ()))
     # Readers make a number of a printed name now and then, but not the same one.
     agreed = lambda at: any(n > 1 for n in Counter(d for t in texts.get(at, ()) for d in _numbers([t])).values())
     filled = lambda r: any(re.search(r"\d", t) for t in texts.get((r, cartons), ())) + sum(agreed((r, c)) for c in (count, total)) + any(agreed((r, x)) for x in anywhere)
+    # A carton number and two weights make a line, whatever they say. The last one of a page had a broken total, and 6.200 / 5.500 read as 6.200 / 5.600 fits no box: it was left
+    # out, and nothing else on the page told. Below the lines stand only sums; above them stand names, so there both weights have to be weights.
+    written = lambda r: all(any(re.search(r"\d", t) for t in texts.get((r, c), ())) for c in (cartons, net, gross))
     first, last = weighed[0], weighed[-1]
-    while product(first - 1) or filled(first - 1) >= 4:
+    while product(first - 1) or filled(first - 1) >= 4 or written(first - 1) and weight[first - 1, net] and weight[first - 1, gross]:
         first -= 1
     while product(last + 1) or filled(last + 1) >= 4:
         last += 1
+    last = max([last, *(r for r, _ in texts if r > last and written(r))])
     return [r for r in range(first, last + 1) if sum(a == r for a, _ in texts) >= 2]
 
 
@@ -644,7 +649,11 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
     def sizes_of(r: int) -> str:
         return size.get(r) or (table.sizes.get(held[r], "") if table.sizes else _size_in(texts.get((r, table.size), ())) if table.size >= 0 else "")
 
-    sheet, sources = in_stages(kinds, see, max(1, len(readers) // 2), development, orders, FIRST, LONGEST)
+    sheet, sources = in_stages(kinds, see, max(1, len(readers) // 2), development, orders, FIRST, LONGEST, table=bool(own))
+    if own and HEAD["order"] not in sheet.doubts:                       # only the readers of the table have seen this number. Both took an 8 for a 2 once, and that was a real order too
+        seen = [_digits(text) for name, crop in head if _name_in(name) == "order" for text in looks(crop, models[:2], ("header",))]
+        if sheet.order not in seen:
+            sheet.doubts.append(HEAD["order"])
     sheet.box = box_text(sorted(dict.fromkeys(size for size, _ in packed if size), key=lambda b: -b[0] * b[1] * b[2])[:2])
     sheet.by_box = {size: n for size, n in by_box.items() if size in sheet.box}
     if packed and not all(clear for _, clear in packed) and HEAD["box"] not in sheet.doubts:

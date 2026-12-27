@@ -27,15 +27,15 @@ See = "Callable[[int, int, Mapping[int, str]], Mapping[int, tuple[Seen, Seen]]]"
 
 
 def in_stages(kinds: Sequence[str], see: See, pairs: int = 1, development: bool = False, orders: Orders | None = None,
-              stages: Sequence[tuple[int, int]] = STAGES, longest: float | None = None) -> tuple[Sheet, list[int]]:
+              stages: Sequence[tuple[int, int]] = STAGES, longest: float | None = None, table: bool = False) -> tuple[Sheet, list[int]]:
     """`kinds`: what each line of the first look is. `see(look, pair, {line: kind})` gives what both readers of a pair make of these lines; a line that
-    is not found in that look is left out. Returns the sheet, and which line each of its rows comes from."""
-    *_, (_, sheet, pages) = each_stage(kinds, see, pairs, development, orders, stages, longest)
+    is not found in that look is left out. `table`: our own printed table, see join(). Returns the sheet, and which line each of its rows comes from."""
+    *_, (_, sheet, pages) = each_stage(kinds, see, pairs, development, orders, stages, longest, table)
     return sheet, row_sources(pages)
 
 
 def each_stage(kinds: Sequence[str], see: See, pairs: int = 1, development: bool = False, orders: Orders | None = None,
-               stages: Sequence[tuple[int, int]] = STAGES, longest: float | None = None) -> Iterator[tuple[int, Sheet, list[Parsed]]]:
+               stages: Sequence[tuple[int, int]] = STAGES, longest: float | None = None, table: bool = False) -> Iterator[tuple[int, Sheet, list[Parsed]]]:
     """in_stages() step by step: the pair of readers that was asked last, the sheet as it is known then, and all readings so far."""
     kinds = list(kinds)
     lines, tables, known, pages = ([None] * len(kinds), [None] * len(kinds)), ([None] * len(kinds), [None] * len(kinds)), ({}, {}), []
@@ -97,7 +97,7 @@ def each_stage(kinds: Sequence[str], see: See, pairs: int = 1, development: bool
                     lines[k][i] = replace(lines[k][i], kind="count")
             pages = [decode_page(lines[k], tables[k], known=known[k]) for k in (0, 1)]
         pages[-2].pair = pages[-1].pair = pair
-        sheet = join(pages, development=development, orders=orders)
+        sheet = join(pages, development=development, orders=orders, table=table)
         yield pair, sheet, list(pages)
 
 

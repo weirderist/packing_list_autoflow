@@ -44,9 +44,9 @@ def listed_order(readings: Sequence[Parsed], orders: Orders) -> str:
     return number if number and any(same_style(r.sheet.style, style) for r in readings for style in orders[number]) else ""
 
 
-def join(readings: Sequence[Parsed], limit: float = LIMIT, development: bool = False, orders: Orders | None = None) -> Sheet:
+def join(readings: Sequence[Parsed], limit: float = LIMIT, development: bool = False, orders: Orders | None = None, table: bool = False) -> Sheet:
     """`readings`: the first reader's and the second reader's page of the first look, then of the next one, and so on. A single reading is good for nothing but development: every value becomes a doubt.
-    `orders`: with them an order number that is not clear by itself may still be settled."""
+    `orders`: with them an order number that is not clear by itself may still be settled. `table`: our own printed table, whose first two readers know it: see _of_the_table()."""
     if not readings:
         raise ValueError("no reading")
     if len(readings) == 1:
@@ -68,7 +68,7 @@ def join(readings: Sequence[Parsed], limit: float = LIMIT, development: bool = F
         _doubt(out.doubts, LINES)
         out.rows = deepcopy(one.rows)
     elif all(len(p.ink) == len(p.sheet.rows) for p in looks) and not single:
-        out.rows, near, weak = _rows(looks[::2], looks[1::2], limit)
+        out.rows, near, weak = _rows(looks[::2], looks[1::2], limit, table=table)
         if max(p.pair for p in looks) >= 2:                             # only where six readers looked at what is open
             _by_the_numbers_around(out.rows, looks)
             alone = Sheet()
@@ -476,7 +476,7 @@ def _not_turned(rows: list[Row], looks: Sequence[Parsed]) -> None:
             vars(row).pop("votes", None)
 
 
-def _rows(first: Sequence[Parsed], second: Sequence[Parsed], limit: float, limits: D.Limits = D.LIMITS) -> tuple[list[Row], bool, list[int]]:
+def _rows(first: Sequence[Parsed], second: Sequence[Parsed], limit: float, limits: D.Limits = D.LIMITS, table: bool = False) -> tuple[list[Row], bool, list[int]]:
     """The rows as both readers have them, whether they are near enough to the ink all together, and those whose pieces are only good enough when the
     page total proves them. How strange a weight or a size is, is measured against the rows that both agree on: a line that one of them misread
     proves nothing."""
@@ -548,9 +548,39 @@ def _rows(first: Sequence[Parsed], second: Sequence[Parsed], limit: float, limit
     weak = [k for i, (k, (x, y)) in enumerate(agreed.items()) if k not in voted and ("pieces" in others[k] or strange[i] > D.ODD or not all(_both(x.margins[f], y.margins[f], SUMS) for f in ("cartons", "pieces", "total")))]
     for k, found in votes.items():
         if found: rows[k].votes = found                                           # for over.py: a number that was written over needs more of them
+    if table:
+        _of_the_table(rows, first, second, open_)
     _suggested(rows)
     _not_turned(rows, (*first, *second))
     return rows, all(sum(pair[i].cost for pair in agreed.values()) <= limits.page for i in (0, 1)), weak
+
+
+CLEAR, APART = 1.0, 4.0         # nats, for our printed table: how clearly each of the four readers sees both weights, and how far away a digit is that would change both of them
+
+
+def _of_the_table(rows: list[Row], first: Sequence[Parsed], second: Sequence[Parsed], open_: Mapping[int, Sequence[str]]) -> None:
+    """Our own printed table is read box by box, by two readers that have learned it and by the two big ones. When the first look of all four shows the same weights clearly, and nobody saw
+    others, they are no question: of 12,525 such lines on 4,925 made-up tables none was wrong. When any look shows others, they are one. No sum proves a size. So it is asked when a reader
+    of the table saw another one in any look, when it leaves the steps of the page (36, 38, 40), and when the line beside it has the same size and pieces: nobody writes two lines for that."""
+    four = [*first[:2], *second[:2]]
+    whole = len(four) == 4 and {p.pair for p in first[:2]} == {p.pair for p in second[:2]} == {0, 1}
+    for k, row in enumerate(rows):
+        weights = {(p.sheet.rows[k].gross, p.sheet.rows[k].net) for p in (*first, *second)} - {(0, 0)}
+        if weights - {(row.gross, row.net)}:
+            D._weights_doubt(row)
+        elif whole and all((p.sheet.rows[k].gross, p.sheet.rows[k].net) == (row.gross, row.net) and p.ink[k].margins and not any(f in ("gross", "net") for f, _ in p.ink[k].said)
+                           and min(p.ink[k].margins["gross"], p.ink[k].margins["net"]) > CLEAR and min(p.ink[k].twin, p.ink[k].one) > APART for p in four):
+            row.doubts = [d for d in row.doubts if d not in (NAMES["gross"], NAMES["net"]) or d in open_.get(k, ())]
+        own = [p for p in (*first, *second) if p.pair == 0]
+        if any(p.sheet.rows[k].size not in ("", row.size) or any(f == "size" and v != row.size for f, v in p.ink[k].said) for p in own):
+            _doubt(row.doubts, NAMES["size"])
+    sizes = [int(r.size) if r.size.isdigit() else 0 for r in rows]
+    jumps = Counter(b - a for a, b in zip(sizes, sizes[1:]) if a and b > a)
+    step = min(jumps, key=lambda j: (-jumps[j], j), default=0)
+    for k, (one, two) in enumerate(zip(rows, rows[1:])):
+        if sizes[k] and sizes[k + 1] and sizes[k + 1] - sizes[k] not in (0, step) or one.size and one.size == two.size and one.pieces == two.pieces:
+            _doubt(one.doubts, NAMES["size"])
+            _doubt(two.doubts, NAMES["size"])
 
 
 OTHERWISE = 2                   # looks that saw another weight in the ink than the one that fits. On 25,699 made-up pages this finds 4 of 6 wrong weights, and asks about 2 of 100 right lines

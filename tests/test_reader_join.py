@@ -7,7 +7,7 @@ import pytest
 
 from packflow import reader
 from packflow.checks import check
-from packflow.reader.join import STEADY, join
+from packflow.reader.join import STEADY, _of_the_table, join
 from packflow.reader.parse import FIELDS, Ink, Written, parse
 from packflow.reader.recognise import decode
 from packflow.sheet import Row
@@ -147,6 +147,56 @@ def test_a_two_that_every_look_takes_for_an_eight():
     assert sized(["34", "36", "38", "40", "48"]) == [4]
     assert sized(["34", "36", "38", "40", "42"]) == [] and sized(["34", "36", "38", "38", "40"]) == []
     assert sized(["34", "36", "38", "40", "46"]) == []                    # a size is left out, and no 2 or 8 is in question
+
+
+def printed(sizes=("36", "38", "40", "42"), pieces=None, ink=None, other=None, looks=4, table=True):
+    """What is asked on each line of our own printed table: its two readers look first, then the two big ones. `ink`: {look: what is another way in the ink of line 2};
+    `other`: {look: (net, gross) that it sees in line 2}. Every look is only half sure of the weights."""
+    out = []
+    for n in range(looks):
+        w = lambda k: other[n] if other and n in other and k == 1 else (8400 - 200 * k, 9400 - 200 * k)
+        q = pieces or [30 - k for k in range(len(sizes))]
+        page = parse([Written(kind, t, (0.99,) * len(t)) for kind, t in [*TEXTS[:5], *(("carton", f"{k + 1}-{s}-1X{q[k]}-{q[k]}={w(k)[0]}-{w(k)[1]}") for k, s in enumerate(sizes)), ("total", str(sum(q)))]])
+        page.pair, page.totals = n // 2, {sum(q): 0.0}
+        page.ink = [Ink(**{**dict(margins={**dict.fromkeys(FIELDS, 9.0), "gross": 1.5, "net": 1.5}, twin=4.5, one=4.5), **((ink or {}).get(n, {}) if k == 1 else {})}) for k in range(len(sizes))]
+        out.append(page)
+    return [sorted(r.doubts) for r in join(out, table=table).rows]
+
+
+WEIGHTS = ["gross weight", "net weight"]
+
+
+def test_weights_of_the_printed_table_that_all_four_readers_see():
+    assert printed() == [[]] * 4 and printed(table=False) == [WEIGHTS] * 4 and printed(looks=2) == [WEIGHTS] * 4          # not on any other paper, and not after two readers
+
+
+@pytest.mark.parametrize("ink", [dict(twin=3.5), dict(one=3.5), dict(margins={**dict.fromkeys(FIELDS, 9.0), "net": 0.9}), dict(said={("gross", 9700)}), dict(margins={})])
+@pytest.mark.parametrize("look", range(4))
+def test_one_of_the_four_that_is_not_sure_of_a_weight_leaves_the_question(ink, look):
+    assert [bool({*WEIGHTS} & {*asked}) for asked in printed(ink={look: ink})] == [False, True, False, False]
+
+
+@pytest.mark.parametrize("look", range(4))
+def test_a_weight_that_one_look_read_otherwise_is_asked(look):
+    """Three readers saw 12.600 and one 12.400, which stood on the paper."""
+    assert printed(other={look: (8500, 9500)}, ink={n: dict(margins=dict.fromkeys(FIELDS, 9.0), twin=12.0, one=12.0) for n in range(4)})[1] == WEIGHTS
+
+
+def test_a_size_that_a_reader_of_the_table_saw_otherwise_is_asked():
+    said = dict(said={("size", "48")}, cost=0.3)
+    assert printed(ink={0: said})[1] == printed(ink={1: said})[1] == ["size"] and printed(ink={2: said}) == [[]] * 4      # the big readers have not learned this table
+
+
+def test_sizes_of_the_printed_table_that_leave_the_steps_are_asked():
+    ask = lambda *sizes, **more: [k for k, asked in enumerate(printed(sizes, **more)) if "size" in asked]
+    assert ask("36", "36", "38", "40", "42") == ask("44/46", "48/50") == []
+    for sizes in (("104", "110", "110", "116"), ("S", "M", "L"), ("", "")):                     # sizes for children, letters, and what nobody could read: checks.py asks for that one
+        rows = [Row(k + 1, k + 1, size, 1, 20 - k * bool(size), 20 - k * bool(size), 8400, 7400) for k, size in enumerate(sizes)]
+        _of_the_table(rows, [], [], {})
+        assert not any(r.doubts for r in rows)
+    assert ask("36", "38", "20", "42", "44") == [1, 2, 3] and ask("36", "38", "40", "48") == [2, 3]
+    assert ask("36", "38", "40", "40", pieces=[14, 14, 13, 13]) == [2, 3]                       # the last one was a 42 that every look took for a 40: one size with the same pieces is one line
+    assert ask("36", "38", "40", "40", pieces=[14, 14, 13, 5]) == []
 
 
 def test_the_box_size_needs_both_readings():

@@ -113,6 +113,28 @@ def test_a_missing_number_moves_no_other_line():
     assert t.rows == [5, 6, 7, 8, 9, 10] and list(t.last.values()) == [2, 6, 7, 15, 16, 18] and t.guessed == {7}
 
 
+@pytest.mark.parametrize("total, net, gross, gap", [("C", "5.600", "6.200", 0), ("", "71.200", "8.200", 0), ("C", "5.600", "6.200", 1), ("", "81100", "9", 0)])
+def test_a_carton_number_and_two_weights_are_always_a_line(total, net, gross, gap):
+    """The last line of a page had a broken total, and its weights were read so that they fit no box. It was left out, and the sheet would have gone in without it."""
+    texts = seen([*A, *[("",) * 6] * gap, ("44/19", "9", "01", total, net, gross)])
+    texts[5 + len(A) + gap + 2, 3] = ["597"] * 4
+    t = forms.understand(texts, 6)
+    assert t.rows == [5, 6, 7, 8, 9, 10, 11 + gap] and t.last[11 + gap] == 19
+
+
+def test_the_first_line_is_not_lost_either_and_a_name_or_a_sum_is_no_line():
+    texts = seen([("1", "9", "01", "C", "5.600", "6.200"), ("2-3", "37", "02", "74", "8.200", "9.200"), ("4-7", "35", "04", "140", "8.000", "9.000"), ("8", "23", "01", "23", "5.300", "6.300"),
+                  ("9-16", "35", "08", "280", "8.200", "9.200"), ("17", "11", "01", "11", "2.600", "3.300")])
+    texts.update({(4, 0): ["CART00N N0"] * 4, (4, 4): ["NET W7"] * 4, (4, 5): ["GR055 W7"] * 4, (12, 3): ["537"] * 4, (13, 4): ["120.4"] * 4, (13, 5): ["139.1"] * 4})
+    t = forms.understand(texts, 6)
+    assert t.rows == [5, 6, 7, 8, 9, 10] and list(t.last.values()) == [1, 3, 7, 8, 16, 17]
+
+
+def test_a_last_line_that_is_hard_to_read_is_asked(read):
+    sheet, places = read([*C, ("19", "44", "1x9", "?", "6.200", "5.600")], change=lambda r, c, text, reader: "C" if text == "?" else text, total="597", head=HEAD)
+    assert len(sheet.rows) == len(places) == 7 and sheet.rows[6].first == 19 and sheet.rows[6].doubts and not any(r.doubts for r in sheet.rows[:6])
+
+
 def test_printed_names_with_an_o_are_no_carton_line():
     texts = seen(A)
     texts.update({(4, 0): ["0.0", "00O 7O"], (4, 1): ["1000", "MOO TN0"], (4, 2): ["0", "TOTOL"], (4, 3): ["T00", "7400"]})
@@ -336,6 +358,20 @@ def test_only_our_own_table_with_its_own_readers_needs_no_look_at_the_whole_shee
     monkeypatch.setattr(forms, "own_readers", lambda: [Own(), Own()] if there else [])
     sheet, _ = read(A, head=HEAD, own=Own)
     assert sheet.doubts == asked and not any(r.doubts for r in sheet.rows) and bool(used) == (ours and there)
+
+
+@pytest.mark.parametrize("seen_by_the_small_readers, asked", (("990000001", []), ("990000007", ["order number"]), ("", ["order number"])))
+def test_the_order_number_of_our_own_table_needs_a_reader_that_does_not_know_the_table(read, monkeypatch, seen_by_the_small_readers, asked):
+    """Both readers of the table took an 8 for a 2, and the wrong number was a real order of the same style. The two small readers saw the 8, but nobody asked them."""
+    class Own:
+        def look(self, crop, kind="carton"):
+            table, text = self.reader.look(crop, kind)
+            return forms._printed("990000001") if text.text == seen_by_the_small_readers or not text.text and kind == "header" else (table, text)
+
+    monkeypatch.setattr(forms, "_is_ours", lambda *a: True)
+    monkeypatch.setattr(forms, "own_readers", lambda: [Own(), Own()])
+    sheet, _ = read(A, head=[(name, seen_by_the_small_readers if name == "ORDER NO" else value) for name, value in HEAD], own=Own)
+    assert sheet.order == "990000001" and sheet.doubts == asked
 
 
 def test_a_corner_of_the_printed_lines_is_no_number_beside_a_box_size():
