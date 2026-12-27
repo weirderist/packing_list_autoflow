@@ -561,7 +561,8 @@ CLEAR, APART = 1.0, 4.0         # nats, for our printed table: how clearly each 
 def _of_the_table(rows: list[Row], first: Sequence[Parsed], second: Sequence[Parsed], open_: Mapping[int, Sequence[str]]) -> None:
     """Our own printed table is read box by box, by two readers that have learned it and by the two big ones. When the first look of all four shows the same weights clearly, and nobody saw
     others, they are no question: of 12,525 such lines on 4,925 made-up tables none was wrong. When any look shows others, they are one. No sum proves a size. So it is asked when a reader
-    of the table saw another one in any look, when it leaves the steps of the page (36, 38, 40), and when the line beside it has the same size and pieces: nobody writes two lines for that."""
+    of the table saw another one in any look, when it leaves the steps of the page (36, 38, 40), and when the next line has the same size and is more than the one carton with the
+    rest, or has the same pieces: on 1,020 real lines 386 repeat the size of the line before, all of them with one carton. A 42 that every look takes for a 40 looks like that."""
     four = [*first[:2], *second[:2]]
     whole = len(four) == 4 and {p.pair for p in first[:2]} == {p.pair for p in second[:2]} == {0, 1}
     for k, row in enumerate(rows):
@@ -578,7 +579,7 @@ def _of_the_table(rows: list[Row], first: Sequence[Parsed], second: Sequence[Par
     jumps = Counter(b - a for a, b in zip(sizes, sizes[1:]) if a and b > a)
     step = min(jumps, key=lambda j: (-jumps[j], j), default=0)
     for k, (one, two) in enumerate(zip(rows, rows[1:])):
-        if sizes[k] and sizes[k + 1] and sizes[k + 1] - sizes[k] not in (0, step) or one.size and one.size == two.size and one.pieces == two.pieces:
+        if sizes[k] and sizes[k + 1] and sizes[k + 1] - sizes[k] not in (0, step) or one.size and one.size == two.size and (two.cartons > 1 or one.pieces == two.pieces):
             _doubt(one.doubts, NAMES["size"])
             _doubt(two.doubts, NAMES["size"])
 

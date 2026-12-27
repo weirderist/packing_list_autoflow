@@ -199,6 +199,17 @@ def test_sizes_of_the_printed_table_that_leave_the_steps_are_asked():
     assert ask("36", "38", "40", "40", pieces=[14, 14, 13, 5]) == []
 
 
+@pytest.mark.parametrize("cartons, asked", [((10, 1), []), ((1, 1), []), ((10, 11), [0, 1]), ((1, 8), [0, 1])])
+def test_a_size_is_repeated_only_for_the_carton_with_the_rest(cartons, asked):
+    """10 x 12 of size 40, and then 10 x 11 of size "40", which was a 42. The next line was the rest carton of the 42 and read rightly, so no step was missing."""
+    rows, at = [], 1
+    for size, n, pieces in (("40", cartons[0], 12), ("40", cartons[1], 11), ("42", 1, 4)):
+        rows.append(Row(at, at + n - 1, size, n, pieces, n * pieces, 6400, 5400))
+        at += n
+    _of_the_table(rows, [], [], {})
+    assert [k for k, r in enumerate(rows) if "size" in r.doubts] == asked
+
+
 def test_the_box_size_needs_both_readings():
     line = lambda text: parse([Written(kind, t, (0.95,) * len(t)) for kind, t in [("header", text), *TEXTS]])
     assert join([line("BOX: 40x30x40, 40x30x20")] * 2).box == "40x30x40, 40x30x20" and not unclear(join([line("BOX: 40x30x40, 40x30x20")] * 2))
