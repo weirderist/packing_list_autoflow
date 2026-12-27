@@ -149,16 +149,16 @@ def test_a_two_that_every_look_takes_for_an_eight():
     assert sized(["34", "36", "38", "40", "46"]) == []                    # a size is left out, and no 2 or 8 is in question
 
 
-def printed(sizes=("36", "38", "40", "42"), pieces=None, ink=None, other=None, looks=4, table=True):
+def printed(sizes=("36", "38", "40", "42"), pieces=None, ink=None, other=None, looks=4, table=True, weigh=lambda k: 8400 - 200 * k):
     """What is asked on each line of our own printed table: its two readers look first, then the two big ones. `ink`: {look: what is another way in the ink of line 2};
     `other`: {look: (net, gross) that it sees in line 2}. Every look is only half sure of the weights."""
     out = []
     for n in range(looks):
-        w = lambda k: other[n] if other and n in other and k == 1 else (8400 - 200 * k, 9400 - 200 * k)
+        w = lambda k: other[n] if other and n in other and k == 1 else (weigh(k), weigh(k) + 1000)
         q = pieces or [30 - k for k in range(len(sizes))]
         page = parse([Written(kind, t, (0.99,) * len(t)) for kind, t in [*TEXTS[:5], *(("carton", f"{k + 1}-{s}-1X{q[k]}-{q[k]}={w(k)[0]}-{w(k)[1]}") for k, s in enumerate(sizes)), ("total", str(sum(q)))]])
         page.pair, page.totals = n // 2, {sum(q): 0.0}
-        page.ink = [Ink(**{**dict(margins={**dict.fromkeys(FIELDS, 9.0), "gross": 1.5, "net": 1.5}, twin=4.5, one=4.5), **((ink or {}).get(n, {}) if k == 1 else {})}) for k in range(len(sizes))]
+        page.ink = [Ink(**{**dict(margins={**dict.fromkeys(FIELDS, 9.0), "gross": 1.5, "net": 1.5}, twin=5.5, one=5.5), **((ink or {}).get(n, {}) if k == 1 else {})}) for k in range(len(sizes))]
         out.append(page)
     return [sorted(r.doubts) for r in join(out, table=table).rows]
 
@@ -170,7 +170,7 @@ def test_weights_of_the_printed_table_that_all_four_readers_see():
     assert printed() == [[]] * 4 and printed(table=False) == [WEIGHTS] * 4 and printed(looks=2) == [WEIGHTS] * 4          # not on any other paper, and not after two readers
 
 
-@pytest.mark.parametrize("ink", [dict(twin=3.5), dict(one=3.5), dict(margins={**dict.fromkeys(FIELDS, 9.0), "net": 0.9}), dict(said={("gross", 9700)}), dict(margins={})])
+@pytest.mark.parametrize("ink", [dict(twin=4.5), dict(one=4.5), dict(margins={**dict.fromkeys(FIELDS, 9.0), "net": 0.9}), dict(said={("gross", 9700)}), dict(margins={})])
 @pytest.mark.parametrize("look", range(4))
 def test_one_of_the_four_that_is_not_sure_of_a_weight_leaves_the_question(ink, look):
     assert [bool({*WEIGHTS} & {*asked}) for asked in printed(ink={look: ink})] == [False, True, False, False]
@@ -180,6 +180,15 @@ def test_one_of_the_four_that_is_not_sure_of_a_weight_leaves_the_question(ink, l
 def test_a_weight_that_one_look_read_otherwise_is_asked(look):
     """Three readers saw 12.600 and one 12.400, which stood on the paper."""
     assert printed(other={look: (8500, 9500)}, ink={n: dict(margins=dict.fromkeys(FIELDS, 9.0), twin=12.0, one=12.0) for n in range(4)})[1] == WEIGHTS
+
+
+def test_a_weight_that_all_four_see_but_that_does_not_go_with_its_pieces_is_asked():
+    """One writer leaves his 8 open at the top. All four readers took 4.800 and 3.800 for 4.400 and 3.400, clearly enough for every other rule, and 7 pieces weigh 3.800 on this page."""
+    sizes, pieces = ("36", "38", "40", "42", "44", "46"), [12, 7, 12, 11, 12, 11]
+    all_see = lambda net: {n: (net, net + 1000) for n in range(4)}
+    net = lambda q: [round(q * 540 / 100) * 100]
+    ask = lambda other: [k for k, asked in enumerate(printed(sizes, pieces, other=all_see(other), weigh=lambda k: net(pieces[k])[0])) if {*WEIGHTS} & {*asked}]
+    assert ask(3800) == [] and ask(3400) == [1]
 
 
 def test_a_size_that_a_reader_of_the_table_saw_otherwise_is_asked():

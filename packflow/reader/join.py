@@ -555,23 +555,29 @@ def _rows(first: Sequence[Parsed], second: Sequence[Parsed], limit: float, limit
     return rows, all(sum(pair[i].cost for pair in agreed.values()) <= limits.page for i in (0, 1)), weak
 
 
-CLEAR, APART = 1.0, 4.0         # nats, for our printed table: how clearly each of the four readers sees both weights, and how far away a digit is that would change both of them
+CLEAR, APART = 1.0, 5.0         # nats, for our printed table: how clearly each of the four readers sees both weights, and how far away a digit is that would change both of them:
+                                # farther when the weight is strange for its pieces, or its box for the weight
 
 
 def _of_the_table(rows: list[Row], first: Sequence[Parsed], second: Sequence[Parsed], open_: Mapping[int, Sequence[str]]) -> None:
-    """Our own printed table is read box by box, by two readers that have learned it and by the two big ones. When the first look of all four shows the same weights clearly, and nobody saw
-    others, they are no question: of 12,525 such lines on 4,925 made-up tables none was wrong. When any look shows others, they are one. No sum proves a size. So it is asked when a reader
-    of the table saw another one in any look, when it leaves the steps of the page (36, 38, 40), and when the next line has the same size and is more than the one carton with the
-    rest, or has the same pieces: on 1,020 real lines 386 repeat the size of the line before, all of them with one carton. A 42 that every look takes for a 40 looks like that."""
+    """Our own printed table is read box by box, by two readers that have learned it and by the two big ones. When the first look of all four shows the same weights clearly, nobody saw
+    others, and they go with the pieces as on the other lines, they are no question. When any look shows others, they are one: an open 8 that all four took for a 4 made 3.400 kg of
+    3.800, and only the 7 pieces said so. No sum proves a size. So it is asked when a reader of the table saw another one in any look, when it leaves the steps of the page
+    (36, 38, 40), and when the next line has the same size and is more than the one carton with the rest, or has the same pieces: on 1,020 real lines 386 repeat the size of the
+    line before, all of them with one carton. A 42 that every look takes for a 40 looks like that."""
     four = [*first[:2], *second[:2]]
     whole = len(four) == 4 and {p.pair for p in first[:2]} == {p.pair for p in second[:2]} == {0, 1}
+    pair = lambda p, k: (p.sheet.rows[k].gross, p.sheet.rows[k].net)
+    clear = [k for k, row in enumerate(rows) if whole and all(pair(p, k) == (row.gross, row.net) and p.ink[k].margins and not any(f in ("gross", "net") for f, _ in p.ink[k].said)
+                                                              and min(p.ink[k].margins["gross"], p.ink[k].margins["net"]) > CLEAR for p in four)]
+    strange, box = D.against_the_others(rows, clear), D.against_its_box(rows)
     for k, row in enumerate(rows):
-        weights = {(p.sheet.rows[k].gross, p.sheet.rows[k].net) for p in (*first, *second)} - {(0, 0)}
-        if weights - {(row.gross, row.net)}:
+        if {pair(p, k) for p in (*first, *second)} - {(0, 0), (row.gross, row.net)}:
             D._weights_doubt(row)
-        elif whole and all((p.sheet.rows[k].gross, p.sheet.rows[k].net) == (row.gross, row.net) and p.ink[k].margins and not any(f in ("gross", "net") for f, _ in p.ink[k].said)
-                           and min(p.ink[k].margins["gross"], p.ink[k].margins["net"]) > CLEAR and min(p.ink[k].twin, p.ink[k].one) > APART for p in four):
+        elif k in clear and min(min(p.ink[k].twin, p.ink[k].one) for p in four) > APART + strange[k] ** 2 / 2 + box[k]:
             row.doubts = [d for d in row.doubts if d not in (NAMES["gross"], NAMES["net"]) or d in open_.get(k, ())]
+        elif k in clear:
+            D._weights_doubt(row)
         own = [p for p in (*first, *second) if p.pair == 0]
         if any(p.sheet.rows[k].size not in ("", row.size) or any(f == "size" and v != row.size for f, v in p.ink[k].said) for p in own):
             _doubt(row.doubts, NAMES["size"])
