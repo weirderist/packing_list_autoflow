@@ -442,9 +442,15 @@ def test_enter_anyway_is_not_stopped_by_a_box_size_that_was_misread():
         r.gross = r.net + 700
     light.box = "40x30x40"
     assert anyway(record(light), correct.as_form(record(light)))[0].box == "40x30x40"
-    sheet.box = "40x30x40, 40x30x25"                                                         # a small box of another size may be true
-    rec, form = record(sheet), correct.as_form(record(sheet))
-    assert anyway(rec, form)[0].box == "40x30x40, 40x30x25"
+    for true in ("40x30x40, 40x30x25", "40x30x50, 40x30x20"):                                # a box of another size may be true
+        sheet.box = true
+        rec, form = record(sheet), correct.as_form(record(sheet))
+        assert anyway(rec, form)[0].box == true
+    for misread in ("40x30x90, 40x30x20", "40x30x40, 40x30x70", "40x80x40, 40x30x20"):       # no carton of 1 kg is that long
+        sheet.box = misread
+        rec, form = record(sheet), correct.as_form(record(sheet))
+        assert anyway(rec, form)[0].box == "40x30x40, 40x30x20", misread
+        assert anyway(rec, {**form, "box": "40x30x40, 40x30x25"})[0].box == "40x30x40, 40x30x25"
 
 
 @pytest.mark.parametrize("nothing", ("0", "0.000", "0,0"))
