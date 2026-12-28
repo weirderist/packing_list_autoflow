@@ -6,7 +6,7 @@ import pytest
 from dataclasses import replace
 
 from packflow.checks import TWIN
-from packflow.known import Entry, compare, neighbour, not_found, sure_number, style_of, sure_pieces, twins
+from packflow.known import Entry, another_delivery, compare, neighbour, not_found, sure_number, style_of, sure_pieces, twins
 from packflow.sheet import Row, Sheet
 
 STYLE = "T10S54-ABC-ROSE-551"
@@ -82,3 +82,12 @@ def test_the_neighbour_of_a_usual_order():
     text = neighbour(Sheet("T10-ABC-R0SE-551", "123456789"), orders)
     assert text == "Order 123456789: the ERP has the same style in 123456780 too. Does the paper say 123456789?" and TWIN.fullmatch(text)        # another style, and two digits away: no neighbour
     assert neighbour(Sheet("W99-XYZ-IRIS-1", "123456799"), orders) == neighbour(Sheet("", "123456789"), orders) == neighbour(Sheet("T10-ABC-ROSE-551", "123456789"), {}) == ""
+
+
+def test_two_lists_of_one_order_and_colour():
+    few = [Row(1, 3, "36/38", 3, 40, 120, 9400, 8400)]
+    assert another_delivery(sheet(), sheet(rows=few, total=120)) and another_delivery(sheet(), sheet(ship="AIR"))
+    assert not another_delivery(sheet(), sheet()) and not another_delivery(sheet(), sheet(total=669)) and not another_delivery(sheet(), sheet(ship=""))
+    assert not another_delivery(sheet(), sheet(ship="AIR", doubts=["ship mode"]))                       # only what is clear counts
+    unclear = sheet(rows=[replace(few[0], doubts=["pieces"])], total=120, doubts=["page total"])
+    assert not another_delivery(sheet(), unclear)

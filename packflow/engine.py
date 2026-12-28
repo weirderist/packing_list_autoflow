@@ -18,7 +18,7 @@ from pathlib import Path
 
 from . import checks, correct, inbox, paths, reports, settings
 from .inbox import Refused
-from .known import NAMED, Known, by_style, is_there, not_found, sure_number
+from .known import NAMED, Known, another_delivery, by_style, is_there, not_found, sure_number
 from .older import sha256
 from .reader import ReaderError
 from .sheet import Sheet, colour_key, same_style
@@ -880,7 +880,10 @@ class Engine:
                 return True
             if twin := self.store.same_order(record, chosen.practice, by_style(record["order_no"], self.known.orders)):
                 sure = sure_number(to_sheet(record))
-                self.store.move(sheet, ["ready"], "already" if sure else "skipped", problems=[reason(f"Order {record['order_no']} {_where(twin)}")] if sure else record["problems"])
+                if sure and twin["erp_no"] and twin["sheet"] and another_delivery(to_sheet(record), to_sheet(twin)):          # never "already entered": nobody looks at those, and a delivery would be missing in the ERP
+                    self.store.move(sheet, ["ready"], "skipped", problems=[reason(_two_deliveries(record, twin))])
+                else:
+                    self.store.move(sheet, ["ready"], "already" if sure else "skipped", problems=[reason(f"Order {record['order_no']} {_where(twin)}")] if sure else record["problems"])
                 self.changed.notify_all()
                 return True
             self.store.move(sheet, ["ready"], "entering")
@@ -1059,7 +1062,16 @@ def _same_list(one: dict, other: dict, exact: bool = False) -> bool:
     `exact`: the number stands for several styles, so the style must be the same too."""
     a, b = (to_sheet(r) if r["sheet"] else None for r in (one, other))
     return bool(a and b) and all(sure_number(s) and "colour" not in s.doubts for s in (a, b)) and colour_key(a.colour) == colour_key(b.colour) and (
-        not exact or same_style(a.style, b.style, True))
+        not exact or same_style(a.style, b.style, True)) and not another_delivery(a, b)
+
+
+def _two_deliveries(record: dict, twin: dict) -> str:
+    """The question about a sheet whose order and colour went in with other pieces, or with the other ship mode."""
+    a, b = to_sheet(record), to_sheet(twin)
+    mine, theirs = (sum(r.total for r in s.rows) for s in (a, b))
+    by = [f" by {s.ship}" if a.ship and b.ship and a.ship != b.ship else "" for s in (a, b)]
+    return (f"Order {a.order} is already in the ERP ({twin['erp_no']}, {theirs} pieces{by[1]}), but this sheet has {mine} pieces{by[0]}. "
+            "If it is another delivery, press Enter as new packing list")
 
 
 def _where(twin: dict) -> str:

@@ -9,7 +9,7 @@ import pytest
 from packflow import checks, correct, engine, inbox, paths, settings
 from packflow.inbox import Refused
 from packflow.known import Entry, Known
-from packflow.sheet import BLANK, MISSED, PRINTED
+from packflow.sheet import BLANK, MISSED, PRINTED, Row
 from packflow.store import Store, to_sheet
 from tests.fakes import HEAD, NoPrint, StopBatch, World, lists, until
 
@@ -327,6 +327,35 @@ def test_same_photo_and_same_order_are_reported(run):
     r.go(A)
     r.wait()
     assert r.world.saved == [A] and r.states(2) == ["already"]
+
+
+def test_a_second_delivery_is_asked_and_never_called_already_entered(run):
+    """Found by a review, 28 Dec 2026: the second list of an order in the same colour was set aside as "already entered" whatever its pieces, and nobody looks at those."""
+    r = run()
+    real = r.world.read_photo
+
+    def read(path, orders=None):
+        out = real(path, orders)
+        if path.read_bytes().endswith((b" second", b" second unclear")):
+            out.sheet.rows, out.sheet.total = [Row(1, 3, "46", 3, 7, 21, 5000, 4000)], 21
+        if path.read_bytes().endswith(b" by air"):
+            out.sheet.ship = "AIR"
+        return out
+
+    r.world.read_photo = read
+    r.go(A, A + " second", A + " by air")
+    r.wait()
+    assert r.world.saved == [A] and r.states() == ["entered", "skipped", "skipped"]
+    texts = [s["problems"][0]["text"] for s in r.store.sheets(1)[1:]]
+    assert texts[0] == f"Order {A} is already in the ERP (PK-1, 90 pieces), but this sheet has 21 pieces. If it is another delivery, press Enter as new packing list"
+    assert "(PK-1, 90 pieces by SEA), but this sheet has 90 pieces by AIR" in texts[1]
+    r.engine.enter_as_new(r.store.sheets(1)[1]["id"])
+    r.engine.start()
+    r.wait()
+    assert r.world.saved == [A, A] and r.states() == ["entered", "entered", "skipped"]
+    r.go(A + " second")                                                   # the same delivery once more
+    r.wait()
+    assert r.world.saved == [A, A] and r.states(2) == ["already"]
 
 
 def test_an_entered_order_is_set_aside_even_when_the_sheet_is_not_clear(run):

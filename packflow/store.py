@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .checks import NEW_LIST
+from .known import another_delivery
 from .sheet import Row, Sheet, colour_key, same_style
 
 # waiting -> reading -> ready -> entering -> saving -> entered, or practised (practice mode, nothing saved),
@@ -184,12 +185,14 @@ class Store:
         return self._twin("hash", value, record, IN_WORK, practice)
 
     def same_order(self, record: dict, practice: bool, exact: bool = False) -> dict | None:
-        """Another sheet of this order in the same colour. Every colour is a packing list of its own. `exact`: every style of this number too."""
+        """Another sheet of this order in the same colour. Every colour is a packing list of its own. `exact`: every style of this number too.
+        When there are several, the one that is the same packing list, not another delivery."""
         colour = lambda r: colour_key(r["sheet"]["colour"]) if r["sheet"] else ""
         mine = colour(record)
-        return next((t for t in self._twins("order_no", record["order_no"], record, ("entering", "saving"), practice)
-                     if not _another(record, t) and (not mine or colour(t) in ("", mine))
-                     and not (exact and record["sheet"] and t["sheet"] and not same_style(record["sheet"]["style"], t["sheet"]["style"], True))), None)
+        found = [t for t in self._twins("order_no", record["order_no"], record, ("entering", "saving"), practice)
+                 if not _another(record, t) and (not mine or colour(t) in ("", mine))
+                 and not (exact and record["sheet"] and t["sheet"] and not same_style(record["sheet"]["style"], t["sheet"]["style"], True))]
+        return min(found, key=lambda t: bool(record["sheet"] and t["sheet"]) and another_delivery(to_sheet(record), to_sheet(t)), default=None)
 
     def same_orders(self, record: dict, practice: bool) -> list[dict]:
         """The other sheets of this order that are in work or entered, in any colour."""

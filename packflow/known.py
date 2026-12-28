@@ -40,6 +40,18 @@ def sure_pieces(sheet: Sheet) -> set[int]:
     return out
 
 
+def another_delivery(sheet: Sheet, other: Sheet) -> bool:
+    """Two sheets of one order and colour that are clearly not the same packing list: quite another number of pieces, or the other ship mode."""
+    mine, theirs = sure_pieces(sheet), sure_pieces(other)
+    if mine and theirs and not any(_near(a, b) for a in mine for b in theirs):
+        return True
+    return bool(sheet.ship and other.ship) and sheet.ship != other.ship and not any("ship mode" in s.doubts for s in (sheet, other))
+
+
+def _near(pieces: int, mine: int) -> bool:
+    return abs(pieces - mine) <= max(3, mine // 10)
+
+
 def compare(sheet: Sheet, entries: Iterable[Entry], exact: bool = False) -> tuple[bool, str]:
     """Is one of these entries of the order the sheet itself? And what to tell the person. The office often takes a few pieces out before it types a
     sheet. Quite another number of pieces may be a second packing list, and another style a wrong order number: these a person must see."""
@@ -47,7 +59,7 @@ def compare(sheet: Sheet, entries: Iterable[Entry], exact: bool = False) -> tupl
     fits = [e for e in entries if not e.style or "style" in sheet.doubts or same_style(sheet.style, e.style, exact)]
     if not fits:
         return False, f"Order {sheet.order} is already in the ERP ({entries[0].no}), but with the style {entries[0].style}. Compare the order number with the paper"
-    own = [e for e in fits if not mine or any(abs(e.pieces - n) <= max(3, n // 10) for n in mine)]
+    own = [e for e in fits if not mine or any(_near(e.pieces, n) for n in mine)]
     if not own:
         return False, (f"Order {sheet.order} is already in the ERP ({fits[0]}), but this sheet has {_all(mine)} pieces. "
                        "If it is another delivery, press Enter as new packing list")
