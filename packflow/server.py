@@ -447,7 +447,7 @@ class Server(ThreadingHTTPServer):
         super().server_bind()
 
     def handle_error(self, request, client_address) -> None:
-        if not isinstance(sys.exception(), OSError):
+        if not isinstance(sys.exc_info()[1], OSError):
             log.exception("connection")
 
 

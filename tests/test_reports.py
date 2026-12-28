@@ -520,8 +520,10 @@ def test_nobody_notices_when_no_report_can_be_sent(page, home, silent, kind):
         page.wait_for_timeout(150)
         look()
     assert not [text for text in seen if re.search("report|made_up|made up", text, re.I)] and elsewhere == [] and max(times) < 1
-    kept = list((home / "Reports").glob("*")) if (home / "Reports").is_dir() else []
-    assert kept == [] if kind == "no address" else kept                   # nothing is even made; or it waits quietly for the internet
+    kept = lambda: list((home / "Reports").glob("*")) if (home / "Reports").is_dir() else []
+    if kind != "no address":
+        until(kept)                                                       # a thread that gives way to all others writes it: on a busy PC a little later
+    assert kept() == [] if kind == "no address" else kept()                   # nothing is even made; or it waits quietly for the internet
     begin = time.monotonic()
     page.app.reports.close()
     assert time.monotonic() - begin < 1.5                                 # and the program closes at once

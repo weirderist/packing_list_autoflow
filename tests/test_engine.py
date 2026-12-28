@@ -954,6 +954,9 @@ def test_an_unclear_save_is_no_entry_that_was_there_before_and_not_one_of_two(ru
     r.store.move(other, ["waiting"], "unsure", order_no=n, sheet=to_sheet(record))       # the other colour of this order was lost too
     assert settled() == "unsure" and r.store.sheet(other)["state"] == "unsure"
     r.store.move(other, ["unsure"], "skipped")
+    r.store.move(record["id"], ["unsure"], "unsure", confirmed=[checks.NEW_LIST + "PK-9"])           # a person said "another delivery besides PK-9", and then the power went
+    assert settled() == "unsure"
+    r.store.move(record["id"], ["unsure"], "unsure", confirmed=[])
     assert settled() == "entered"
 
 

@@ -755,7 +755,7 @@ class Engine:
                 continue
             there, exact = self.known.entries.get(s["order_no"], []), by_style(s["order_no"], self.known.orders)
             before = self._there.get(s["id"], set())                    # another colour of the order, perhaps, that a person has told us about: not this sheet
-            if len(there) == 1 and there[0].no not in before and not any(f": {there[0]}. Is that" in t for t in s["confirmed"]) and there[0].pieces == sum(r.total for r in to_sheet(s).rows) and there[0].no not in self.store.entries(s["order_no"]) and (
+            if len(there) == 1 and there[0].no not in before and checks.NEW_LIST + there[0].no not in s["confirmed"] and not any(f": {there[0]}. Is that" in t for t in s["confirmed"]) and there[0].pieces == sum(r.total for r in to_sheet(s).rows) and there[0].no not in self.store.entries(s["order_no"]) and (
                     not exact or same_style(to_sheet(s).style, there[0].style, True)):
                 self.store.move(s["id"], ["unsure"], "entered", problems=[], erp_no=there[0].no)
 

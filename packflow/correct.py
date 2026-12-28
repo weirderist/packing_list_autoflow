@@ -236,7 +236,9 @@ def _read(form: dict) -> tuple[Sheet, list[Problem]]:
                 bad(f"write the {key} weight" if not text else f"write the {key} weight in kg, for example 9.300")
                 return 0
             whole, _, part = text.partition(".")
-            return int(whole) * 1000 + int(part.ljust(3, "0"))
+            if not (weight := int(whole) * 1000 + int(part.ljust(3, "0"))):
+                bad(f"write the {key} weight in kg, for example 9.300")
+            return weight
 
         first = number("first", "carton number")
         last = number("last", "last carton number") if _text(row, "last") else first
