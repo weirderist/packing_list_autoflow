@@ -458,8 +458,8 @@ def _rooms(page: Page, h: int, ink: np.ndarray) -> tuple:
     return rooms, inside, written, (stats, good, middle)
 
 
-def _heading(page: Page, bottom: float, ink: np.ndarray, look: Callable) -> list[tuple[str, np.ndarray]]:
-    """What stands behind the printed names above the table: ("STYLE NO", crop of the value)."""
+def _heading(page: Page, bottom: float, ink: np.ndarray, look: Callable, edges: Sequence[np.ndarray] = ()) -> list[tuple[str, np.ndarray]]:
+    """What stands behind the printed names above the table: ("STYLE NO", crop of the value). `edges`: the upright lines, when all those of the heading are among them."""
     from .parse import TWO_X
     h, w = int(min(bottom, page.image.shape[0])), page.image.shape[1]
     if h < PITCH:
@@ -475,6 +475,8 @@ def _heading(page: Page, bottom: float, ink: np.ndarray, look: Callable) -> list
         # The box beside it may be higher: some forms have one for several names. Then only what stands beside this name belongs to it.
         value, beside = next(((v, o) for o in sorted(inside, key=lambda o: rooms[o, 0]) if abs(rooms[o, 0] - x - a) < 0.4 * PITCH and rooms[o, 1] < y + b / 2 < rooms[o, 1] + rooms[o, 3]
                       and (v := written(inside[o], y - 0.1 * PITCH, y + b + 0.1 * PITCH)) is not None), (None, -1))
+        if value is not None and (more := _behind_a_stroke(rooms, inside, beside, edges)):
+            value = written(more, y - 0.1 * PITCH, y + b + 0.1 * PITCH)
         texts = look(own)
         if any(TWO_X.search(t.upper()) for t in texts):                 # "40x30x40 = 68", or printed, with the number beside it
             if value is not None:                                       # an empty box is often left with a corner of its printed lines, which looks like a 7
@@ -507,6 +509,48 @@ def _heading(page: Page, bottom: float, ink: np.ndarray, look: Callable) -> list
         if sum(bool(TWO_X.search(t.upper().replace("O", "0"))) for t in look(entry)) >= 2:
             out.append(("BOX", entry))
     return out
+
+
+def _behind_a_stroke(rooms: np.ndarray, inside: dict[int, list[int]], first: int, edges: Sequence[np.ndarray]) -> list[int]:
+    """A long 7 looks like a printed wall, and of "67-ABC" only the 6 was left (28 December 2026). All strokes from this box to the next real line of the table, [] when it ends at one already."""
+    x, y, a, b = (int(v) for v in rooms[first, :4])
+    at_line = lambda right: any(abs(e[min(y + b // 2, len(e) - 1)] - right) < 0.25 * PITCH for e in edges)
+    ids, right = [*inside[first]], x + a
+    for k in sorted(inside, key=lambda k: rooms[k, 0]):
+        if not at_line(right) and 0 <= rooms[k, 0] - right < 12 and abs(rooms[k, 1] + rooms[k, 3] / 2 - y - b / 2) < 0.4 * b:
+            ids, right = ids + inside[k], int(rooms[k, 0] + rooms[k, 2])
+    return ids if right > x + a and at_line(right) else []
+
+
+IN_PRINT = tuple(BOXES.values())        # the sizes that are printed on our own table, from left to right
+
+
+def _boxes_in_print(page: Page, table: Table, edges: list[np.ndarray], ink: np.ndarray, look: Callable) -> list[tuple[tuple[int, int, int], np.ndarray]]:
+    """Our own table has "BOX: 40X30X40" and "40X30X20" printed right above the names of its columns, each with the number of cartons written beside it. On a small photo the print is too
+    small for readers that have learned handwriting: 40x30x90, and nothing at all for the other (28 December 2026). Its place says which one it is. The sizes that have a number, with the
+    crop of that number; [] when this row is not there or two readers agree on any other size."""
+    foot = float(page.rules[table.rows[0] - 1])
+    rooms, inside, written, (stats, _, _) = _rooms(page, int(min(foot + 0.5 * PITCH, page.image.shape[0])), ink)
+    at = [float(e[min(int(foot), len(e) - 1)]) for e in edges]
+    row = [k for k in inside if 0.5 * PITCH < foot - rooms[k, 1] - rooms[k, 3] < 1.4 * PITCH and rooms[k, 3] < 1.2 * PITCH]
+    out, near = [], False
+    for size, (a, b, c) in zip(IN_PRINT, ((0, 2, 3), (3, 4, 5))):
+        between = lambda k, left, right: at[left] - 0.25 * PITCH < rooms[k, 0] and rooms[k, 0] + rooms[k, 2] < at[right] + 0.25 * PITCH
+        cut = lambda ids: written(ids, 0, page.image.shape[0])
+        if (name := cut([i for k in row if between(k, a, b) for i in inside[k]])) is None:
+            return []
+        texts = look(name)
+        half = len(texts) // 2                                          # each reader looks twice
+        other = Counter(found for k in range(half) for found in {tuple(int(n) for n in m) for t in texts[k::half]
+                                                                 for m in re.findall(r"(\d\d) ?[X×*] ?(\d\d) ?[X×*] ?(\d\d)", t.upper().replace("O", "0"))[:1]} if found != size)
+        if other and max(other.values()) >= 2:
+            return []
+        name = box_text([size]).upper()
+        near |= any(distance(t.upper().replace("O", "0")[k:k + len(name)], name) <= 2 for t in texts for k in range(max(1, len(t) - len(name) + 1)))
+        number = cut([i for k in row if between(k, b, c) for i in inside[k] if not _of_a_line(stats[i], rooms[k])])
+        if number is not None:
+            out.append((size, number))
+    return out if near else []
 
 
 def _of_a_line(stroke: Sequence[int], room: Sequence[int]) -> bool:
@@ -702,7 +746,7 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
     sums = [r for r in sums if whole in number[r, table.total]][:1] or sorted(sums, key=lambda r: -max(number[r, table.total]))[:1]
     # Without the names of the columns. The rows of the heading may be lower than those of the table, and then the first line that is counted stands below these names.
     top = page.rules[table.rows[0] - 2] if table.rows[0] > 1 else max(0.0, page.rules[0] + (table.rows[0] - 2) * (page.rules[1] - page.rules[0]))
-    head = _heading(page, top, clean_ink(page, LOOKS[0], shared), lambda crop: looks(crop, models))
+    head = _heading(page, top, clean_ink(page, LOOKS[0], shared), lambda crop: looks(crop, models), edges if proven else ())
     packed, by_box = [], {}
     for name, crop in head:
         if name in ("BOX", "CARTONS"):
@@ -711,6 +755,8 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
                 packed.append(_box_size(seen))
             if packed[-1][0] and (n := _so_many(seen, name == "CARTONS")):
                 by_box[box_text([packed[-1][0]])] = n
+    if proven and not ({size for size, clear in packed if clear} >= {*IN_PRINT}) and (there := _boxes_in_print(page, table, edges, above, lambda crop: looks(crop, models))):
+        packed, by_box = [(size, True) for size, _ in there], {box_text([size]): n for size, crop in there if (n := _so_many(looks(crop, models), True))}
     head = [(name, crop) for name, crop in head if name not in ("BOX", "CARTONS")]
     kinds = ["header"] * len(head) + ["carton"] * len(table.rows) + ["total"] * len(sums)
 
@@ -746,10 +792,10 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
         return _joined([own, dash, what, dash, rest[0], by, rest[1], is_, rest[2], is_, rest[3], dash, rest[4]])
 
     def heading(i: int, look: int) -> np.ndarray:
-        """The second and the third look cut the lines out in another way, but the heading is cut out once. So the order number is shown narrower and wider there, or it would be the same
-        picture three times. Only this one, because nothing on the paper proves it and each look costs time."""
+        """The second and the third look cut the lines out in another way, but the heading is cut out once. So the order number and SEA or AIR are shown narrower and wider there, or it
+        would be the same picture three times. Only these two, because nothing on the paper proves them and each look costs time."""
         name, crop = head[i]
-        return shown(crop, LOOKS[{2: 3, 1: 4}.get(look, look) if _name_in(name) == "order" else look])
+        return shown(crop, LOOKS[{2: 3, 1: 4}.get(look, look) if _name_in(name) in ("order", "ship") else look])
 
     def see(look: int, pair: int, which: dict[int, str]) -> dict:
         two = readers[2 * pair:2 * pair + 2]

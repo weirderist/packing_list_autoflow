@@ -413,3 +413,16 @@ def test_when_the_whole_sheet_is_compared_after_the_questions(lines, open_lines,
     record = {"sheet": {"rows": rows, "doubts": doubts, "total": 20 * lines}, "by_hand": "", "problems": [], "confirmed": []}
     assert correct.whole(record) == whole and correct.whole({**record, "by_hand": "{}"})
     assert correct.whole({**record, "problems": [{"code": "box_count", "text": "The paper says 5 cartons of 40x30x40", "row": None}]})
+
+
+def test_enter_anyway_is_not_stopped_by_a_box_size_that_was_misread():
+    """28 Dec 2026: 40x30x40 was read as 40x30x90, the cartons weighed 1.000 and 0.700, and a person could not get past it."""
+    sheet = odd_carton()
+    sheet.rows[1].gross, sheet.rows[1].net = sheet.rows[1].net + 700, sheet.rows[1].net
+    sheet.rows[2].gross = sheet.rows[2].net + 1000
+    sheet.box, sheet.doubts = "40x30x90", ["box size"]
+    rec, form = record(sheet), correct.as_form(record(sheet))
+    assert correct.judge(rec, {**form, "seen": True})[0] is None                             # Check and enter still says it
+    fixed, answer = anyway(rec, form)
+    assert fixed.box == "40x30x40, 40x30x20" and checks.FORCED + "box size 40x30x40, 40x30x20, as the weights say" in answer["confirmed"]
+    assert anyway(rec, {**form, "box": "50x30x40"})[0] is None                               # what a person typed is never changed

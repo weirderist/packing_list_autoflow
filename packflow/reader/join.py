@@ -233,7 +233,8 @@ def _mode_by_letters(first: Sequence[Parsed], second: Sequence[Parsed], limit: f
         for sure, off in ((first, second), (second, first)):
             one, two = ([m for p in family for m in p.modes] for family in (sure, off))
             if (len({m.ink for m in one if m.sure >= limit}) >= 2 and all(m.named and m.word == word for m in one)
-                    and len({m.ink for m in two}) >= 3 and all(m.named and distance(m.word, word) <= 1 < distance(m.word, other) for m in two)):
+                    and len({m.ink for m in two}) >= 3 and all(m.named and distance(m.word, word) <= 2 < distance(m.word, other) for m in two)
+                    and len({m.ink for m in two if distance(m.word, word) == 2}) <= 1):        # 8ED, SED, 8EA: one look may be two letters off
                 return word
     return ""
 

@@ -529,6 +529,8 @@ def test_the_ship_mode_counts_when_one_reader_is_always_one_letter_off():
     assert asked(*four, (plain("SEO"), plain("SEO")))                                       # nobody is sure every time
     assert asked(*[(plain("SEO"), ("SHIP: SEA", 0.4))] * 4)
     assert asked(*[(("SHION NT: SEO", 0.95), plain("SEA"))] * 4)                            # the label has to be read as well
+    new = [(plain(off), plain("SEA")) for off in ("8ED", "SED", "8EA")]                     # a new hand, 28 Dec: one look may be two letters off
+    assert not asked(*new) and asked(*new, (plain("5ED"), plain("SEA"))) and asked(*new[:2]) and asked(new[0], new[1], (plain("SIA"), plain("SEA")), (plain("AID"), plain("SEA")))
 
 
 def test_the_cartons_counted_on_the_paper_tell_of_a_lost_line():

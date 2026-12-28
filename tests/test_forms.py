@@ -503,3 +503,36 @@ def test_a_corner_of_the_printed_lines_is_no_number_beside_a_box_size():
     assert not forms._of_a_line((1600, 670, 24, 40, 260), room)         # a 7 in the middle of the box
     assert not forms._of_a_line((1790, 670, 24, 40, 230), room)         # a 7 that is written across the wall
     assert not forms._of_a_line((1600, 670, 24, 40, 100), room)         # thin, but it touches nothing
+
+
+def box_row(first="40x30x90", second="0TO020", counts=("111", "11111"), others=()):
+    """_boxes_in_print() for a drawn page. In the row above the names stand 1 stroke (the first printed size), 3 (its number), 4 (the second size) and 5 (its number)."""
+    page = straighten(drawn([("1", "", counts[0], "1111", counts[1], "")] + [("1", "11", "111", "1111", "11111", "111111")] + [("1", "36", "2x9", "18", "9.2", "8.2")] * 4, SIX))
+    edges, ink = forms.uprights(page), lines.clean_ink(page, lines.LOOKS[0], {})
+    top = min(r for r, _ in forms.boxes(page, edges, ink)) + 2
+    table = forms.Table(rows=[*range(top, top + 4)], cartons=0, size=1, count=2, total=3, gross=4, net=5)
+
+    def look(crop):
+        strokes = cv2.connectedComponents((crop < 170).astype(np.uint8))[0] - 1
+        name = first if strokes == 1 else second
+        return [name, *(others or ["", "1"]), "", "", ""]
+    return [size for size, _ in forms._boxes_in_print(page, table, edges, ink, look)]
+
+
+def test_the_box_sizes_printed_on_our_own_table_are_known_by_their_place():
+    """28 Dec 2026: on a small photo 40X30X40 was read as 40x30x90 and 40X30X20 not at all. Every line of a small carton was asked, and Enter anyway was refused."""
+    both = [(40, 30, 40), (40, 30, 20)]
+    assert box_row() == both and box_row("BOX:40x308401") == both
+    assert box_row(counts=("111", "")) == both[:1] and box_row(counts=("", "11111")) == both[1:]             # only the sizes that have a number of cartons
+    assert box_row("THE SAME") == []                                                                          # nothing like the print of our table
+    assert box_row("60x30x40", others=("60x30x40", "")) == []                                                 # two readers see another size: another print
+
+
+def test_a_long_stroke_in_a_heading_does_not_cut_the_value_in_two():
+    """"67-ABC": the 7 reached from line to line, and only the 6 was left of the style."""
+    edges = [np.full(300, x, np.float32) for x in (40, 230, 600)]
+    rooms = np.array([(0, 0, 0, 0, 0), (232, 100, 30, 40, 1), (264, 100, 334, 40, 1), (264, 145, 334, 40, 1), (602, 100, 200, 40, 1)])
+    inside = {1: [1], 2: [2, 3], 3: [4], 4: [5]}
+    assert forms._behind_a_stroke(rooms, inside, 1, edges) == [1, 2, 3]
+    assert forms._behind_a_stroke(rooms, inside, 2, edges) == [] == forms._behind_a_stroke(rooms, inside, 4, edges)       # it ends at a printed line, or nothing follows
+    assert forms._behind_a_stroke(rooms, {1: [1]}, 1, edges) == []

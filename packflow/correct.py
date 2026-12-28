@@ -79,6 +79,9 @@ def judge(record: dict, form: dict, orders: Mapping[str, list[str]] = MappingPro
         said |= {p.text for p in same}
     if same and same[0].text in said:                                                       # yes: from here on it is the ERP's spelling
         sheet.colour, sheet.doubts = checks.SAME_COLOUR.fullmatch(same[0].text)[2], [d for d in sheet.doubts if d != "colour"]
+    by_weight = ""
+    if not problems and anyway and record["sheet"] and "box size" in old.doubts and sheet.box == old.box and (by_weight := checks.box_by_weight(sheet)):
+        sheet.box = by_weight
     if not problems:
         problems = same + checks.check(sheet)
         if not sheet.ship:
@@ -108,7 +111,7 @@ def judge(record: dict, form: dict, orders: Mapping[str, list[str]] = MappingPro
             "net": checks.kg(sum(r.net * r.cartons for r in rows)), "gross": checks.kg(sum(r.gross * r.cartons for r in rows))}
     lines = [f"{r.cartons} x {r.pieces} = {r.total}" if r.cartons > 0 and r.pieces else "" for r in rows]
     return None if left else sheet, {"ok": not left, "problems": shown, "sums": sums, "lines": lines,
-                                     "confirmed": [t for t in record["confirmed"] if t.startswith(checks.NEW_LIST)] + [t for t in answer.values() if t and t in said] + [checks.NO_QUESTIONS] * (anyway and not left), "anyway": _anyway(sheet, left), "whole": whole(record),
+                                     "confirmed": [t for t in record["confirmed"] if t.startswith(checks.NEW_LIST)] + [t for t in answer.values() if t and t in said] + [checks.FORCED + f"box size {by_weight}, as the weights say"] * bool(by_weight and not left) + [checks.NO_QUESTIONS] * (anyway and not left), "anyway": _anyway(sheet, left), "whole": whole(record),
                                      "colour": sheet.colour if same and same[0].text in said else ""}
 
 

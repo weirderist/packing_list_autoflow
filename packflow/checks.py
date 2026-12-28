@@ -106,6 +106,13 @@ def box_for(sheet: Sheet, row: Row) -> tuple[int, int, int] | None:
     return written[abs(bare - min(often)) < abs(bare - max(often))]
 
 
+def box_by_weight(sheet: Sheet) -> str:
+    """For "Enter anyway", when the box size was misread and the person left it as it was: 40x30x90 on a page whose cartons weigh 1.000 and 0.700. The usual boxes of these weights, as for a
+    page that names no box; "" when the written size fits, or these weights say nothing. A size that a person typed always stays (28 December 2026: nobody could get past it)."""
+    known = {r.gross - r.net for r in sheet.rows} & {weight for pair in PAIRS for weight in pair}
+    return box_text(BOXES[weight] for weight in sorted(known, reverse=True)) if known <= {*BOXES} and known - {*boxes_of(sheet)} else ""
+
+
 def boxes_as_text(sheet: Sheet) -> str:
     """"60x30x40 for cartons 1 to 10, 12 to 35; 60x30x20 for carton 11": what goes into the ERP."""
     of: dict[str, list[list[int]]] = {}
