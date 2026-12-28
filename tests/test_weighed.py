@@ -74,16 +74,27 @@ def test_one_of_the_four_readers_that_takes_it_for_another_kilo_leaves_the_quest
     assert rows[2].doubts == ASKED
 
 
-def test_another_kilo_that_both_kinds_of_reader_saw_once_is_asked():
+@pytest.mark.parametrize("seen, asked", (((8400, 7400), True), ((9100, 8400), True), ((9300, 8300), False), ((9400, 1400), False), ((0, 0), False)))
+def test_another_kilo_or_the_other_box_that_a_single_look_saw_is_asked(seen, asked):
+    """29 Dec 2026: 5.5 was read as 5.8 in 26 of 28 looks, and two saw the 5.5. That is another box. A look that made no box at all of it says nothing."""
+    for reader in (0, 1):
+        rows = page(small=True)
+        family = looks(rows, CLEARLY, CLEARLY)
+        there = family[reader][3].sheet.rows[2]
+        there.gross, there.net = seen
+        J._weighed(rows, *family)
+        assert rows[2].doubts == (ASKED if asked else [])
+
+
+def test_other_lines_say_little_when_there_are_only_two_of_them():
     rows = page()
-    first, second = looks(rows, CLEARLY, CLEARLY)
-    first[1].sheet.rows[2].gross, first[1].sheet.rows[2].net = 8400, 7400
-    J._weighed(rows, first, second)
-    assert rows[2].doubts == []                                                             # one kind of reader alone
-    rows = page()
-    second[3].sheet.rows[2].gross, second[3].sheet.rows[2].net = 8400, 7400
-    J._weighed(rows, first, second)
+    for r in rows[3:]:
+        r.doubts = [*ASKED]
+    J._weighed(rows, *looks(rows, CLEARLY, CLEARLY))
     assert rows[2].doubts == ASKED
+    rows[3].doubts = []
+    J._weighed(rows, *looks(rows, CLEARLY, CLEARLY))
+    assert rows[2].doubts == []
 
 
 def test_too_few_looks_settle_nothing():
@@ -94,15 +105,15 @@ def test_a_weight_that_is_strange_for_its_pieces_is_asked_although_both_see_it()
     assert settle(CLEARLY, CLEARLY, pieces=12)[1] == ASKED                                  # 8.400 for 12 pieces of about 300 g: absurd, whatever the ink says
 
 
-def test_a_light_line_that_every_look_reads_alike_is_not_asked():
-    """Light bags, or another cloth in one line: strange beside the others, but it stands so on the paper."""
-    assert settle(CLEARLY, CLEARLY, pieces=24)[1] == [] == settle(CLEARLY, CLEARLY, pieces=32)[1]
-    rows = page(pieces=24)
-    first, second = looks(rows, CLEARLY, CLEARLY)
-    first[1].sheet.rows[2].gross, first[1].sheet.rows[2].net = 8400, 7400                   # one look saw something else
-    J._weighed(rows, first, second)
-    assert rows[2].doubts == ASKED
-    assert settle({(9400, 8400): 0.0, (8400, 7400): 4.0}, {(9400, 8400): 0.0, (8400, 7400): 4.0}, pieces=24)[1] == ASKED     # the ink is not that clear
+def test_a_line_that_is_strange_beside_the_others_is_asked_although_every_look_reads_it_alike():
+    """29 Dec 2026: all four readers took 10.1 for 10.7, every time. Only the pieces could tell."""
+    assert settle(CLEARLY, CLEARLY, pieces=24)[1] == ASKED == settle(CLEARLY, CLEARLY, pieces=33)[1]
+    for pieces, asked in ((24, True), (27, False), (28, False), (33, True)):                # the same where the lines differ by some grams a piece, as they do on paper
+        rows = page(pieces=pieces)
+        for k, more in ((0, 400), (1, -400), (3, 300), (4, -500), (5, 200)):
+            rows[k].gross, rows[k].net = rows[k].gross + more, rows[k].net + more
+        J._weighed(rows, *looks(rows, CLEARLY, CLEARLY))
+        assert rows[2].doubts == (ASKED if asked else []), pieces
 
 
 def test_open_pieces_keep_the_question():
