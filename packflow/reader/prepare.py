@@ -346,13 +346,17 @@ def _very_soft(img: np.ndarray) -> bool:
     return marks > 1.5 and float(np.std(gray - a)) < 0.22 * marks
 
 
+FLAT = 60                                               # pixels; no digit has a flat stroke this long (a line of the page is PITCH = 72 high)
+
+
 def _cut_rows(page: Page, side: int) -> int:
     """Number of written lines whose ink runs into the left (0) or right (1) edge of the photo."""
     if not page.at_edge[side] or (side == 0 and page.margin_x):
         return 0                                        # the red margin line is in the photo, so nothing left of it is lost
     ink = 245 - page.image[:, :, 2].astype(np.int16)
     ink[(page.seen == 0) | (red_print(page.image) > 0)] = 0
-    ink[:, np.percentile(ink[page.red_y:], 75, axis=0) > 45] = 0        # shadow at the edge of the page
+    shadow = np.percentile(ink[page.red_y:], 75, axis=0) > 45           # at the edge of the page, or where an open notebook is folded
+    ink[:, shadow] = 0
     hits = 0
     for a, b in zip(page.rules, page.rules[1:]):
         if a < page.red_y:
@@ -361,9 +365,30 @@ def _cut_rows(page: Page, side: int) -> int:
         if len(seen) == 0:
             continue
         strip = ink[a + 9:b - 8, seen[0] + 1:seen[0] + 6] if side == 0 else ink[a + 9:b - 8, seen[-1] - 5:seen[-1]]
-        rows = (strip > 90).all(1).sum()
-        hits += 3 <= rows <= 0.2 * PITCH                # a pen stroke; more than that is the edge of the page
+        rows = (strip > 90).all(1)
+        if 3 <= rows.sum() <= 0.2 * PITCH and not _printed_line(ink[a + 9:b - 8], shadow, rows, seen[0] if side == 0 else seen[-1], 1 if side == 0 else -1):
+            hits += 1                                   # a pen stroke; more than that is the edge of the page
     return hits
+
+
+def _printed_line(ink: np.ndarray, shadow: np.ndarray, rows: np.ndarray, x: int, step: int) -> bool:
+    """Do these dark rows at the edge of the photo go on inwards as one flat thin line, for FLAT pixels or as far as the fold of an open notebook?
+    Then it is a ruled line of the page beside this one, not writing."""
+    start = y = float(np.flatnonzero(rows).mean())
+    gaps = 0
+    for k in range(6, FLAT):
+        if not 0 <= x + step * k < ink.shape[1]:
+            return False
+        if shadow[x + step * k]:
+            return k >= FLAT // 2 and gaps <= 0.1 * k
+        top = max(0, round(y) - 3)
+        dark = np.flatnonzero(ink[top:round(y) + 4, x + step * k] > 45)
+        gaps += not len(dark)
+        if len(dark):
+            y += 0.3 * (top + dark.mean() - y)
+        if abs(y - start) > 0.25 * FLAT:
+            return False
+    return gaps <= 0.1 * FLAT
 
 
 def judge(photo: np.ndarray | Page) -> str:

@@ -123,6 +123,25 @@ def test_cut_off_at_the_right():
     assert "cut off at the right" in judge(page()[:, :770])
 
 
+def open_notebook(shown: int) -> np.ndarray:
+    """The page with its fold and the first `shown` pixels of the page beside it, whose ruled lines stand half a line lower."""
+    fold = np.full((1500, 60, 3), 90, np.uint8)
+    beside = np.full((1500, 400, 3), 225, np.uint8)
+    for y in range(385, 1480, 70):
+        cv2.line(beside, (0, y), (399, y - 8), RULE, 3)
+    return np.hstack([page(), fold, beside[:, :shown]])
+
+
+def test_the_lines_of_the_page_beside_it_are_not_cut_off_writing():     # 28 Dec 2026: a whole page was sent back, "cut off at the right"
+    for shown in (45, 90, 160):
+        assert judge(open_notebook(shown)) == "", shown
+
+
+def test_writing_that_is_cut_off_is_still_found():
+    for width in (560, 580, 600, 640, 660, 680, 780):       # through a digit on three lines or more
+        assert "cut off at the right" in judge(page()[:, :width]), width
+
+
 def test_load(tmp_path):
     from PIL import Image
     path = tmp_path / "a.jpg"
