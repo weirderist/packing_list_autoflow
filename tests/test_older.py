@@ -204,3 +204,22 @@ def test_what_a_person_extracts_on_windows_7_is_complete(tmp_path):
     assert not re.search(r"@[A-Z0-9]+@", text) and cmd.count(b"\n") == cmd.count(b"\r\n")
     for name in re.findall(r"%HERE%(files[^\"]+)\"", text):
         assert name.replace("\\", "/") in names, name
+
+
+def test_a_slow_pc_gets_time_to_start_the_browser(monkeypatch, tmp_path):
+    """28 December 2026, an office PC with Windows 7 right after an update: the browser needed 49 seconds, and after 30 the batch stood still."""
+    from types import SimpleNamespace
+
+    from packflow.erp import driver
+    given = {}
+
+    def launch(folder, **options):
+        given.update(options)
+        raise driver.BrowserError("made up")
+    play = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=launch), stop=lambda: None)
+    monkeypatch.setattr(driver, "sync_playwright", lambda: SimpleNamespace(start=lambda: play))
+    session = driver.Session.__new__(driver.Session)
+    session.s, session.headless = SimpleNamespace(profile_dir=tmp_path, browser="chrome"), True
+    with pytest.raises(driver.StopBatch):
+        session.__enter__()
+    assert given["timeout"] >= 120_000

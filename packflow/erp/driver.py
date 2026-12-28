@@ -43,6 +43,7 @@ PRINTED = '''<!doctype html>
 %(style)s</style></head><body><div class="paper">%(body)s</div></body></html>
 '''
 FOUND = ["Ref No", "Job No", "Balance"]
+START = 120                      # seconds that the browser may take to start: on 28 December 2026 an old PC with Windows 7 needed 49 right after an update
 VIEWPORT = {"width": 1500, "height": 850}
 GRID = ["CTN From", "CTN To", "Size", "PCS/CTN", "NO CTN"]
 IN_USE = re.compile(r"already\s+log", re.I)            # "User Already LogIn - ..., Do you want to Relogin ?"
@@ -198,10 +199,12 @@ class Session:
         try:
             self._ctx = self._pw.chromium.launch_persistent_context(
                 str(self.s.profile_dir), headless=self.headless, viewport=VIEWPORT, **({"executable_path": own_browser()} if own_browser() else {"channel": self.s.browser}),
-                args=["--disable-extensions", "--disable-background-networking"])
+                args=["--disable-extensions", "--disable-background-networking"], timeout=1000 * START)
         except BrowserError as e:
             self._pw.stop()
-            raise StopBatch("Chrome could not be started. Choose Edge in Settings, or close other ERP windows of this program") from e
+            log.warning("the browser did not start in %.0f s: %s", time.monotonic() - began, str(e)[:600])
+            raise StopBatch("The browser for the ERP could not be started. Press Resume to try again. If it does not help, close other ERP windows of this program" if own_browser()
+                            else "Chrome could not be started. Choose Edge in Settings, or close other ERP windows of this program") from e
         self._ctx.add_init_script(NO_BOX)
         self._ctx.add_init_script(TOOLS)
         self._ctx.add_init_script(LABEL % json.dumps("Packing List Autoflow is working in this window. Please do not close it."
