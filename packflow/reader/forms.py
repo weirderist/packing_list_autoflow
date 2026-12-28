@@ -561,6 +561,18 @@ def _is_ours(page: Page, table: Table, both: int, edges: list[np.ndarray], ink: 
     return len(found | unclear) == len(OURS) and len(unclear - found) <= UNCLEAR
 
 
+def _box_by_hand(page: Page, table: Table, ink: np.ndarray, look: Callable) -> bool:
+    """Is it the blank page of docs/packing-list-table.pdf? There "BOX SIZE, CARTONS" is printed twice above the names of the columns, and the size is written by hand. In its own safety test
+    3 of 1,932 went in wrong (28 December 2026), more than allowed: its table has the same readers, but a person compares it. One look at one of the two names is enough."""
+    foot = float(page.rules[table.rows[0] - 1])
+    rooms, inside, written, _ = _rooms(page, int(min(foot + 0.5 * PITCH, page.image.shape[0])), ink)
+    for k in inside:
+        _, y, _, b = (int(v) for v in rooms[k, :4])
+        if b < 2.2 * PITCH and 0.5 * PITCH < foot - y - b < 3.5 * PITCH and (own := written(inside[k], y - 6, y + b + 6)) is not None and any(_like(text, "BOXSIZECARTONS") for text in look(own)):
+            return True
+    return False
+
+
 def _plain(text: str) -> str:
     return re.sub(r"[^A-Z0-9]", "", text.upper()).translate(str.maketrans("01258", "OIZSB")).replace("IN", "W")
 
@@ -657,7 +669,9 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
     else:
         return None
     small = [models[0], models[min(1, len(models) - 1)], models[-1]]
-    own = own_readers() if _is_ours(page, table, both, edges, clean_ink(page, LOOKS[0], shared), lambda crop: looks(crop, small, ("header",))) else []
+    above, printed = clean_ink(page, LOOKS[0], shared), lambda crop: looks(crop, small, ("header",))
+    own = own_readers() if _is_ours(page, table, both, edges, above, printed) else []
+    proven = bool(own) and not _box_by_hand(page, table, above, printed)
     readers = [*own, *models[2:4]] if own else models                   # who reads the values; the printed names stay with the readers that know them
     texts = seen_by(readers, [at for at in crops if table.rows[0] <= at[0] <= table.rows[-1] or at[1] == table.total])
     if both >= 0:
@@ -777,7 +791,7 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
     sheet.by_box = {size: n for size, n in by_box.items() if size in sheet.box}
     if packed and not all(clear for _, clear in packed) and HEAD["box"] not in sheet.doubts:
         sheet.doubts.append(HEAD["box"])
-    if not own:                                                         # this kind of form has no safety test of its own: a person compares the whole table once
+    if not proven:                                                      # this kind of form has not passed a safety test of its own: a person compares the whole table once
         sheet.doubts.append(PRINTED)
     places = []
     for row, i in zip(sheet.rows, sources):

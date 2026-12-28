@@ -446,6 +446,28 @@ def test_only_our_own_table_with_its_own_readers_needs_no_look_at_the_whole_shee
     assert sheet.doubts == asked and not any(r.doubts for r in sheet.rows) and bool(used) == (ours and there)
 
 
+def test_the_blank_page_with_box_sizes_by_hand_is_compared_by_a_person(read, monkeypatch):
+    """It has our six columns and is read by the readers of our table, but in its own safety test 3 of 1,932 went in wrong."""
+    class Own:
+        def look(self, crop, kind="carton"):
+            return self.reader.look(crop, kind)
+
+    monkeypatch.setattr(forms, "_is_ours", lambda *a: True)
+    monkeypatch.setattr(forms, "own_readers", lambda: [Own(), Own()])
+    monkeypatch.setattr(forms, "_box_by_hand", lambda *a: True)
+    sheet, _ = read(A, head=HEAD, own=Own)
+    assert sheet.doubts == [PRINTED] and not any(r.doubts for r in sheet.rows)
+
+
+@pytest.mark.parametrize("name, by_hand", (("BOX SIZE, CARTONS:", True), ("B0X SI2E CARTOMS", True), ("BOX: 40X30X40", False), ("SHIP:", False), ("CARTOON NO", False)))
+def test_the_printed_words_box_size_cartons_tell_the_new_blank_page(name, by_hand):
+    page = straighten(drawn([("11", "11", "", "", "", "")] * 2 + [("1", "11", "111", "1111", "11111", "111111")] + [("1", "36", "2x9", "18", "9.2", "8.2")] * 4, SIX))
+    edges, ink = forms.uprights(page), lines.clean_ink(page, lines.LOOKS[0], {})
+    first = min(r for r, _ in forms.boxes(page, edges, ink)) + 3
+    table = forms.Table(rows=[*range(first, first + 4)], cartons=0, size=1, count=2, total=3, gross=4, net=5)
+    assert forms._box_by_hand(page, table, ink, lambda crop: ["", name, ""]) == by_hand
+
+
 @pytest.mark.parametrize("seen_by_the_small_readers, asked", (("990000001", []), ("990000007", ["order number"]), ("", ["order number"])))
 def test_the_order_number_of_our_own_table_needs_a_reader_that_does_not_know_the_table(read, monkeypatch, seen_by_the_small_readers, asked):
     """Both readers of the table took an 8 for a 2, and the wrong number was a real order of the same style. The two small readers saw the 8, but nobody asked them."""
