@@ -1,5 +1,5 @@
 """Packing List Autoflow: photos of handwritten packing lists into the ERP."""
-__version__ = "0.9.13"
+__version__ = "0.9.14"
 
 from .older import prepare  # noqa: E402
 

@@ -1,6 +1,7 @@
 """From probability tables to a page that obeys the rules. All values are made up."""
 import itertools
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -495,3 +496,76 @@ def test_a_scribble_behind_the_page_total_is_a_word(behind):
     assert got.sheet.total == TOTAL                                     # what looks like another number in every look stays a question
     assert {p.text for p in check(join([got] * 4))} <= ({"The page total could not be read clearly"} if behind == " 8409" else set())
     assert "total" in {p.code for p in check(read(total=f"{TOTAL + 10}{behind}").sheet)} or read(total=f"{TOTAL + 10}{behind}").sheet.doubts
+
+
+# --- SEA or AIR, when one reader cannot read the small print
+
+def sign_line(text, faint=None):
+    """The line as a reader sees it that is not sure of any sign. `faint`: what it makes of the last three signs instead, with the chance that the right one keeps."""
+    word, keeps = faint or ("", 0.0)
+    return table(text[:-3] + (word or text[-3:]), {len(text) - 3 + i: {right: keeps} for i, right in enumerate(text[-3:])} if word else None)
+
+
+def heading_page(ship, tables_=None):
+    lines = [("header", t) for t in (*HEADER, ship)] + [("carton", t) for t in ROWS] + [("total", str(TOTAL))]
+    tables = [table(t) for _, t in lines]
+    if tables_ is not None:
+        tables[len(HEADER)] = tables_
+    best = [decode(p) for p in tables]
+    return D.decode_page([Written(kind, b.text, tuple(b.confidence)) for (kind, _), b in zip(lines, best)], tables)
+
+
+@pytest.mark.parametrize("word, other", [("SEA", "AIR"), ("AIR", "SEA")])
+def test_the_end_of_a_line_leans_to_one_of_the_two_words(word, other):
+    side = 1 if word == "SEA" else -1
+    assert side * D._leaning(table("SHIP:" + word)) > 20 and side * D._leaning(table("SHP " + word + ".")) > 14
+    assert side * D._leaning(sign_line("SHP:" + word, ("NOR", 0.05))) > 7 and abs(D._leaning(table("NOVEMBER"))) < 15
+    assert D._leaning(table("X" * 60)) == D._leaning(table("X" * 60))             # no error on a line without any of the letters
+
+
+@pytest.mark.parametrize("word, other", [("SEA", "AIR"), ("AIR", "SEA")])
+def test_a_ship_mode_that_only_one_reader_can_read(word, other):
+    """29 December 2026: every sheet of one maker says "SHP:SEA"; one reader saw it in every look, the other made "NOR" of it."""
+    sure = [heading_page("SHP:" + word, sign_line("SHP:" + word)) for _ in range(4)]
+    for k, page in enumerate(sure):                                             # four looks, not the same one four times
+        page.modes = [replace(m, ink=(*m.ink, 0.01 * k)) for m in page.modes]
+        page.leaning = {i: v + 0.01 * k for i, v in page.leaning.items()}
+    at_line = sure[0].modes[0].line
+    assert at_line == len(HEADER) and sure[0].modes[0].word == word
+
+    def weak(*sides):
+        pages = [heading_page("SHP:" + word, table("NO" + "R" * (k + 1))) for k in range(4)]
+        for page, v in zip(pages, sides):
+            page.modes, page.leaning, page.sheet.ship = [], {at_line: v * (1 if word == "SEA" else -1)}, ""
+        return pages
+
+    def ship(one, two):
+        sheet = join([p for pair in zip(one, two) for p in pair])
+        return "" if "ship mode" in sheet.doubts else sheet.ship
+
+    good = weak(9.0, 12.0, -2.0, 14.0)
+    assert ship(sure, good) == ship(good, sure) == word
+    assert ship(sure, weak(9.0, 12.0, 0.5, 2.0)) == ""                          # only two looks say so
+    assert ship(sure, weak(9.0, 12.0, -4.0, 14.0)) == ""                        # and one look says the other word
+    assert ship(good, good) == ""                                               # nobody read the word itself
+
+
+@pytest.mark.parametrize("word", ["SEA", "AIR"])
+def test_a_ship_mode_that_both_read_clearly_once(word):
+    """A sheet without any question about its lines is looked at twice only, and in the second look one reader lost the line."""
+    side = 1 if word == "SEA" else -1
+
+    def looks(one=20.0, two=20.0, sure=0.9, again=None):
+        out = []
+        for lean, again_ in ((one, again), (two, None)):
+            page, empty = heading_page("SHIP:" + word), heading_page("SHIP:" + word)
+            page.modes = [replace(m, sure=sure, ink=(sure, lean)) for m in page.modes]
+            page.leaning = {len(HEADER): side * lean}
+            page.head["ship"] = 0.7                                             # a letter of the label is not clear, so the usual rule asks
+            empty.modes, empty.sheet.ship, empty.leaning = [], "", {} if again_ is None else {len(HEADER): side * again_}
+            out.append([page, empty])
+        sheet = join([p for pair in zip(*out) for p in pair])
+        return "" if "ship mode" in sheet.doubts else sheet.ship
+
+    assert looks() == word
+    assert looks(two=9.0) == "" and looks(sure=0.7) == "" and looks(again=-5.0) == ""

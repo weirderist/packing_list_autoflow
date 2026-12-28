@@ -48,6 +48,7 @@ class Parsed:
     totals: dict[int, float] = field(default_factory=dict)          # every page total that the ink allows -> its cost in nats
     boxes: list[tuple[str, int]] = field(default_factory=list)      # the usual box sizes that a line of the heading shows by its digits, and how many of these are wrong
     modes: list["Mode"] = field(default_factory=list)               # what stands behind "SHIP :", and every other SEA or AIR
+    leaning: dict[int, float] = field(default_factory=dict)         # for each short line of the heading: how many nats its end looks more like SEA than like AIR
     pair: int = 0                                                   # which pair of readers it comes from
 
 
@@ -58,6 +59,7 @@ class Mode:
     sure: float                                                     # of its three letters; 0 without the label before it
     ink: tuple[float, ...]                                          # tells one look from the same look given again
     named: bool = False                                             # the label before it was read without a slip
+    line: int = -1                                                  # which line of the page, when a label stands before it
 
 
 @dataclass
@@ -520,7 +522,7 @@ def _mode(text: str) -> str:
 def modes(lines: Iterable[Written]) -> list[Mode]:
     """Every place that speaks of the ship mode. The label may be read badly ("SHION NT:SEA" is SHIPMENT), the word itself not."""
     out = []
-    for line in (entry for whole in lines if whole.kind not in ("carton", "correction") for entry in (entries(whole) if whole.kind == "header" else [whole])):
+    for at_line, line in ((i, entry) for i, whole in enumerate(lines) if whole.kind not in ("carton", "correction") for entry in (entries(whole) if whole.kind == "header" else [whole])):
         text = line.text.upper()
         signs = [i for i, c in enumerate(text) if c.isalnum()]
         word = "".join(text[i] for i in signs[-3:])
@@ -535,7 +537,7 @@ def modes(lines: Iterable[Written]) -> list[Mode]:
             before = [m for m in MODES.values() if distance(label[-3:].translate(MODE_LIKE), m) <= 1]
             out += [Mode(m, 0.0, ()) for m in before]
             known = word in MODES and not before and any(distance(label, name) <= 3 * len(name) // 8 for name in LABELS["ship"])
-            out.append(Mode(word, min(line.confidence[i] for i in signs[-3:]) if known and len(line.confidence) == len(text) else 0.0, tuple(line.confidence), label in LABELS["ship"] and not before))
+            out.append(Mode(word, min(line.confidence[i] for i in signs[-3:]) if known and len(line.confidence) == len(text) else 0.0, tuple(line.confidence), label in LABELS["ship"] and not before, at_line))
         spoken = [_mode(text)] if line.kind == "ship" else re.findall(r"(?<![A-Z])(?:SEA|AIR)(?![A-Z])", text)
         out += [Mode(other, 0.0, tuple(line.confidence)) for other in spoken if not (labelled and other == word)]
     return out

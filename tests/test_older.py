@@ -135,6 +135,17 @@ def test_nothing_of_ours_starts_a_browser_in_an_unprepared_folder():
         assert "no_login_try(" in (ROOT / path).read_text("utf-8"), path
 
 
+def test_no_name_of_a_module_is_set_twice():
+    """29 Dec 2026: a second NEAR, in grams, took the place of the first one, in nats, and an order number could have been anything."""
+    for path in FILES:
+        seen = set()
+        for node in ast.parse(path.read_text("utf-8")).body:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
+            names = [t.id for target in targets for t in ast.walk(target) if isinstance(t, ast.Name)] + ([node.name] if isinstance(node, (ast.FunctionDef, ast.ClassDef)) else [])
+            assert not seen & {*names}, (path.name, seen & {*names})
+            seen |= {*names}
+
+
 def test_the_browser_of_the_pc_is_left_alone(tmp_path):
     older.no_old_windows_bar(tmp_path / "Window")
     assert not (tmp_path / "Window").exists()

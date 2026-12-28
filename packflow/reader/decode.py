@@ -1321,9 +1321,26 @@ def _need(name: str, limits: Limits, bare: bool = False, strange: float = 0.0, b
     return limits.size if name == "size" else limits.weight if bare and name in ("pieces", "total") else limits.margin
 
 
+def _leaning(prob: np.ndarray) -> float:
+    """How many nats the end of this line looks more like SEA than like AIR, whatever stands before it. A reader that makes "NOR" of a small "SHP:SEA" still knows which of the two it is:
+    they have no letter in the same place."""
+    of = lambda sign: np.maximum(prob[:, [i for i, s in enumerate(SIGNS) if s == SAME.get(sign, sign)]].sum(1), 1e-12).tolist()
+    gap, costs = of(""), []
+    for word in ("SEA", "AIR"):
+        a, a_, b, b_, c, c_ = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0              # the chance of being in each letter, and in the gap behind it
+        for none, x, y, z in zip(gap, *map(of, word)):
+            a, a_, b, b_, c, c_ = (1 + a) * x, (a + a_) * none, (a + a_ + b) * y, (b + b_) * none, (b + b_ + c) * z, (c + c_) * none
+        costs.append(-math.log(max(c + c_, 1e-300)))
+    return costs[1] - costs[0]
+
+
 def _header(plain: Parsed, lines: Sequence[Written], tables: Sequence[np.ndarray], limits: Limits, known: dict | None = None, raw: Sequence[np.ndarray] = ()) -> Parsed:
     """The header as parse() has it, with the order and article number looked up in the tables."""
     out = Parsed(replace(plain.sheet, rows=[], doubts=[*plain.sheet.doubts]), [], [], dict(plain.head), modes=plain.modes, boxes=plain.boxes)
+    for i, line in enumerate(lines):
+        if line.kind == "header" and len(line.text) <= 26 and len(tables[i]):
+            whole = raw[i] if len(raw) else tables[i]
+            out.leaning[i] = _once(known, ("leaning", id(whole)), whole, lambda: _leaning(tables[i]))
     for name in ("order", "article"):
         at = [i for i, line in enumerate(lines) if line.kind == "header" for entry in entries(line) if _label(entry.text)[0] == name]
         if not at and name == "order":                                  # "LO NO: 990000001": nothing else has 9 digits

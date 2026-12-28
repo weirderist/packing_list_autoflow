@@ -22,6 +22,7 @@ USUAL = {box_text([size]) for size in BOXES.values()}                   # 40x30x
 LIMIT = 0.80        # below this a sign counts as not read, where only the text of a reader is known
 HALF = 0.5          # one reader may be less sure when the other one is surer, but never below this share of what a value needs
 NO_SECOND = "second reading"
+LEANS, SLIP, SURELY = 6.0, 3.0, 15.0      # nats: so clearly the end of a line has to look like one of SEA and AIR in three looks, and so little like the other word in every look, when a reader cannot read it
 NEAR, CLEARER = 6.0, 3.0    # nats: how badly an order of the ERP may fit the ink, and how much worse every other order has to fit
 Orders = "Mapping[str, Sequence[str]]"      # what the ERP knows: order number -> its styles
 
@@ -247,6 +248,18 @@ def _mode_by_letters(first: Sequence[Parsed], second: Sequence[Parsed], limit: f
                     and len({m.ink for m in two}) >= 3 and all(m.named and distance(m.word, word) <= 2 < distance(m.word, other) for m in two)
                     and len({m.ink for m in two if distance(m.word, word) == 2}) <= 1):        # 8ED, SED, 8EA: one look may be two letters off
                 return word
+        # One reader sees the word itself behind the label in three looks, the other makes "NOR" of the small print. But both, asked which of the two words the end of that line is, say the same
+        # clearly in at least three looks each, and in no look the other one (29 December 2026: on every sheet of one maker this was asked).
+        for at in {m.line for m in seen if m.word == word and m.line >= 0}:
+            side = 1 if word == "SEA" else -1
+            lean = [{side * p.leaning[at] for p in family if at in p.leaning} for family in (first, second)]
+            if not all(some and min(some) > -SLIP for some in lean):
+                continue
+            if len({m.ink for m in seen if m.word == word and m.line == at}) >= 3 and all(sum(v >= LEANS for v in some) >= 3 for some in lean):
+                return word
+            # Or both read the label and the word clearly once, and the ink says so a million to one: where no line is asked, there are only two looks at the heading.
+            if all(any(m.word == word and m.line == at and m.named and m.sure >= limit and side * p.leaning.get(at, 0.0) >= SURELY for p in family for m in p.modes) for family in (first, second)):
+                return word
     return ""
 
 
@@ -296,7 +309,7 @@ def _by_the_numbers_around(rows: list[Row], looks: Sequence[Parsed]) -> None:
             row.first, row.last, row.doubts = first, last, [d for d in row.doubts if d not in (asked, count)]
 
 
-NEAR = 300                      # grams: so far may gross and net both be off when the box is right (the owner, 28 December 2026)
+CLOSE = 300                     # grams: so far may gross and net both be off when the box is right (the owner, 28 December 2026)
 RARE, MOST = 0.02, 6.0          # how often a weight is strange for no reason, and the most nats that the other lines may add
 SETTLED = 5.25                  # so much the clues must make together. On 12,000 pages, learned on two thirds and tried on the rest: 439 more go in, 2 more of them wrong; at 4.5 it was 15
 STRANGE, UNUSUAL = 2.5, 2.0     # standard deviations from what the other lines foretell, and nats for the box: beyond these a person looks, whatever the ink says
@@ -325,7 +338,7 @@ def _weighed(rows: list[Row], first: Sequence[Parsed], second: Sequence[Parsed])
     if not clear or min(len(first), len(second)) < ENOUGH:              # the clues were learned on lines that had all their looks
         return
     boxes = _pair([rows[k] for k in clear])
-    near = lambda a, b: a[0] - a[1] == b[0] - b[1] and abs(a[0] - b[0]) <= NEAR
+    near = lambda a, b: a[0] - a[1] == b[0] - b[1] and abs(a[0] - b[0]) <= CLOSE
     strange = lambda t: -math.log((1 - RARE) * math.exp(-t * t / 2) + RARE * 0.02)
     for k, row in enumerate(rows):
         if not weights & {*row.doubts} or {*row.doubts} - weights - {NAMES["size"], NAMES["first"]}:

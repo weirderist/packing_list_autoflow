@@ -332,6 +332,7 @@ def test_the_erp_settles_an_unclear_order_number():
     (seen_as({"990000001": 0.4}), seen_as({"980000001": 0.4})),                                 # the readers find different orders
     (seen_as({"990000001": 0.4}), seen_as({"990000004": 0.4})),                                 # one of them finds none
     (seen_as({"990000001": 7.5}), seen_as({"990000001": 0.4})),                                 # it is hardly what stands there
+    (seen_as({"990000001": 7.5}, end=30.0), seen_as({"990000001": 0.4}, end=30.0)),             # also when nothing else is near
     (seen_as({"990000001": 0.4}, end=2.0), seen_as({"990000001": 0.4})),                        # not everything was looked at
     (seen_as({"990000007": 0.4}), seen_as({"990000007": 0.4})),                                 # the style on the sheet belongs to another order
     (seen_as({}), seen_as({}))])
