@@ -432,6 +432,16 @@ def test_enter_anyway_is_not_stopped_by_a_box_size_that_was_misread():
     sheet.box, sheet.doubts = "40x30x40, 40x30x90", ["box size"]                             # the larger number would have made 40x30x40 the small carton
     rec, form = record(sheet), correct.as_form(record(sheet))
     assert anyway(rec, form)[0].box == "40x30x40, 40x30x20"
+    for other in ("60x30x40", "60x30x20"):                                                   # a box that is known from real sheets, and only one of the two was read
+        sheet.box = other
+        rec, form = record(sheet), correct.as_form(record(sheet))
+        assert anyway(rec, form)[0] is None and "Write the full carton" in " ".join(texts(anyway(rec, form)[1]))
+        assert anyway(rec, {**form, "box": "60x30x40, 60x30x20"})[0].box == "60x30x40, 60x30x20"
+    light = odd_carton()                                                                     # the page names one box, and every carton weighs 0.700 without the clothes
+    for r in light.rows:
+        r.gross = r.net + 700
+    light.box = "40x30x40"
+    assert anyway(record(light), correct.as_form(record(light)))[0].box == "40x30x40"
     sheet.box = "40x30x40, 40x30x25"                                                         # a small box of another size may be true
     rec, form = record(sheet), correct.as_form(record(sheet))
     assert anyway(rec, form)[0].box == "40x30x40, 40x30x25"

@@ -111,8 +111,10 @@ def box_by_weight(sheet: Sheet) -> str:
     page that names no box; "" when the written size fits, or these weights say nothing. A size that a person typed always stays (28 December 2026: nobody could get past it).
     With "40x30x40, 40x30x90" the wrong size would even push 40x30x40 to the small cartons: a usual box at another weight than its own."""
     known = {r.gross - r.net for r in sheet.rows} & {weight for pair in PAIRS for weight in pair}
-    given = boxes_of(sheet)
-    pushed = any(box in BOXES.values() and BOXES.get(weight) != box for weight, box in given.items())
+    given, written = boxes_of(sheet), box_sizes(sheet.box) or []
+    if {*written} & {size for _, size in SEEN}:                         # 60x30x40 is a real box of other sheets: a person has to say it
+        return ""
+    pushed = len(written) == 2 and any(box in BOXES.values() and BOXES.get(weight) != box for weight, box in given.items())
     return box_text(BOXES[weight] for weight in sorted(known, reverse=True)) if known and known <= {*BOXES} and (pushed or known - {*given}) else ""
 
 
