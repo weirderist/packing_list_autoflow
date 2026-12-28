@@ -23,7 +23,7 @@ def _to_ask(record: dict, sheet: Sheet) -> list[str]:
     """The unclear entries of the heading that only a person can settle. The order number leads to the style in the ERP, and to the colour when there is one:
     checks.check() does not ask about them either. Without 9 digits in the number the style must match exactly, so it is asked."""
     needed = {"style": not sheet.style or len(sheet.order) != 9, "colour": any(UNREAD_COLOUR in p["text"] for p in record.get("problems") or ()), "article number": False}
-    return [d for d in sheet.doubts if d not in ABOUT_LINES and needed.get(d, True)]
+    return [d for d in sheet.doubts if d not in ABOUT_LINES and d != checks.ONE_ORDER and needed.get(d, True)]
 
 
 def sizes_for_erp(record: dict) -> set[int]:
@@ -35,6 +35,14 @@ def sizes_for_erp(record: dict) -> set[int]:
         return set()
     other = any(p["row"] not in sizes for p in record["problems"]) or _to_ask(record, sheet) or any(r.doubts for i, r in enumerate(sheet.rows) if i not in sizes)
     return sizes if other else set()
+
+
+def order_for_erp(record: dict) -> bool:
+    """The same for the order number, when only one order of the ERP comes near it: once the other questions are answered, the pieces of that order prove it (plan.order_proven) or not."""
+    sheet = to_sheet(record) if record["sheet"] else Sheet()
+    if not {checks.ORDER_DOUBT, checks.ONE_ORDER} <= {*sheet.doubts} or whole(record):
+        return False
+    return any(p["text"] != checks.ORDER_OPEN for p in record["problems"]) or any(r.doubts for r in sheet.rows) or _to_ask(record, sheet) != [checks.ORDER_DOUBT]
 
 
 def as_form(record: dict) -> dict:
@@ -49,7 +57,7 @@ def as_form(record: dict) -> dict:
     rows = [{"first": str(r.first), "last": str(r.last), "size": r.size, "pieces": str(r.pieces or ""), "net": kg(r.net), "gross": kg(r.gross),
              "doubts": [] if i in later else r.doubts, "unclear": bool(every or r.doubts) and i not in later, "seen": False, "line": i} for i, r in enumerate(sheet.rows)]
     return {**({k: getattr(sheet, k) for k in TOP}), "total": "" if sheet.total is None else str(sheet.total), "rows": rows,
-                                                  "unclear": _to_ask(record, sheet), "seen": False, "every": every,
+                                                  "unclear": [d for d in _to_ask(record, sheet) if d != checks.ORDER_DOUBT or not order_for_erp(record)], "seen": False, "every": every,
                                                   "confirmed": record["confirmed"]}
 
 
@@ -94,6 +102,8 @@ def judge(record: dict, form: dict, orders: Mapping[str, list[str]] = MappingPro
             for row, typed in zip(rows, form["rows"]):
                 if typed.get("line") == i and row.size == old.rows[i].size:
                     row.doubts = ["size"]
+    if not left and record["sheet"] and sheet.order == old.order and order_for_erp(record):               # nor about this one, and that holds for "Enter anyway" too
+        sheet.doubts += [checks.ORDER_DOUBT, checks.ONE_ORDER]
     sums = {"cartons": sum(r.cartons for r in rows), "pieces": sum(r.total for r in rows),
             "net": checks.kg(sum(r.net * r.cartons for r in rows)), "gross": checks.kg(sum(r.gross * r.cartons for r in rows))}
     lines = [f"{r.cartons} x {r.pieces} = {r.total}" if r.cartons > 0 and r.pieces else "" for r in rows]

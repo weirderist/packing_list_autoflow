@@ -32,6 +32,7 @@ LOOK_FIRST = "Everything was read clearly. Compare the sheet with the photo once
 FRESH = 6 * 3600             # seconds for which the ERP's lists of orders and entries are good
 AGAIN = 300             # seconds until a batch that could not reach the ERP, or found the login in use, tries again by itself
 SIZES = "The size of a line could not be read clearly"           # how the ERP part begins when the order does not prove it
+ORDER = "The order number could not be read clearly"
 BREAKS = 3              # so often the line to the ERP may break at one sheet, then it is set aside and the others go on
 RECENT = 600                 # the same while a sheet waits for its order, or before a person is told that the ERP does not have it
 INBOX = "inbox"              # the group of a batch that is arriving through the Inbox folder
@@ -878,7 +879,8 @@ class Engine:
             if self.mode != "running" or record["state"] != "ready" or self.store.batch_state(record["batch"]) != "running":
                 return True
             if twin := self.store.same_order(record, chosen.practice, by_style(record["order_no"], self.known.orders)):
-                self.store.move(sheet, ["ready"], "already", problems=[reason(f"Order {record['order_no']} {_where(twin)}")])
+                sure = sure_number(to_sheet(record))
+                self.store.move(sheet, ["ready"], "already" if sure else "skipped", problems=[reason(f"Order {record['order_no']} {_where(twin)}")] if sure else record["problems"])
                 self.changed.notify_all()
                 return True
             self.store.move(sheet, ["ready"], "entering")
@@ -904,6 +906,8 @@ class Engine:
             supplier = getattr(outcome, "supplier", "")
             if state == "no_order":
                 text = not_found(to_sheet(record), self.known.orders)
+            if state in ("already", "no_order") and not sure_number(to_sheet(record)):              # perhaps quite another order: a person reads the number
+                state, text = "skipped", ORDER
         except Cancelled:
             good = False
         except self._parts.stop_batch as stop:
@@ -926,7 +930,7 @@ class Engine:
             if asks and state == "skipped" and not self.cancelled:
                 problems = [{"code": "quantity" if t.startswith(("Size ", "All packing lists ")) else "same_colour" if checks.SAME_COLOUR.fullmatch(t) else "order_twin" if checks.TWIN.fullmatch(t) else "colour", "text": t, "row": None} for t in asks]
             if state in ("skipped", "ready"):                                   # sizes that the order did not prove are asked now, with what else there is
-                problems = record["problems"] + ([] if text.startswith(SIZES) or state == "ready" else problems)
+                problems = record["problems"] + ([] if text.startswith((SIZES, ORDER)) or state == "ready" else problems)
             self.store.move(sheet, ["entering", "saving"], state or "waiting", problems=problems, erp_no=erp_no or "", supplier=supplier)
             if state == "entered":
                 self._entered.append(sheet)
@@ -1043,7 +1047,11 @@ class Engine:
         return ("ready" if self._to_erp(sheet, problems, by_erp, record["confirmed"]) else "skipped"), {"problems": problems}
 
     def _to_erp(self, sheet: Sheet, problems: list[dict], by_erp: bool, confirmed: list[str]) -> bool:
-        return not problems or by_erp and self._parts.lists_orders and sure_number(sheet) and checks.only_sizes(sheet, problems, confirmed)
+        if not problems or not by_erp or not self._parts.lists_orders:
+            return not problems
+        if sure_number(sheet):
+            return checks.only_sizes(sheet, problems, confirmed)
+        return sheet.order in self.known.orders and sheet.order not in self.known.entries and checks.only_order(sheet, problems, confirmed)
 
 
 def _same_list(one: dict, other: dict, exact: bool = False) -> bool:

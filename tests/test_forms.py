@@ -330,6 +330,15 @@ def test_cartons_and_pieces_in_one_box(read):
     assert sheet.total == 588 and sheet.doubts == [PRINTED] and len(places) == 6 and not any(r.doubts for r in sheet.rows)
 
 
+@pytest.mark.parametrize("line", range(6))
+def test_a_line_whose_product_was_crossed_out_is_asked_and_never_lost(read, line):
+    """"5x16" struck out and "4x16" beside it is 5x164x16. That looks like the size of a carton, and no carton line has one: the line was left out."""
+    values = lambda sheet: [(r.first, r.last, r.cartons, r.pieces, r.total, r.gross, r.net) for r in sheet.rows]
+    plain, _ = read(C, head=HEAD)
+    sheet, _ = read([(*q[:2], "7x1" + q[2], *q[3:]) if k == line else q for k, q in enumerate(C)], head=HEAD)
+    assert values(sheet) == values(plain) and [bool(r.doubts) for r in sheet.rows] == [k == line for k in range(6)]
+
+
 def test_a_product_that_only_one_reader_can_take_apart(read):
     sheet, _ = read(C, change=lambda r, c, text, reader: text.replace("x", "7") if c == 2 and reader % 2 else text, head=HEAD)
     assert [(r.cartons, r.pieces) for r in sheet.rows] == [(2, 37), (4, 35), (1, 23), (8, 35), (1, 11), (2, 30)]

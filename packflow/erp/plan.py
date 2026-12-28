@@ -60,6 +60,12 @@ def sizes_proven(sheet: Sheet, ordered: dict[tuple[int, ...], int], percent: int
     return True
 
 
+def order_proven(sheet: Sheet, ordered: dict[tuple[int, ...], int], percent: int) -> bool:
+    """The order number could not be read clearly, and only one order of the ERP comes near it. It is that one when the order has at least three sizes and every one of them is packed as it was
+    ordered. Never with more than 10 % difference, whatever the office allows itself."""
+    return len(ordered) >= 3 and not quantity_problems(sheet, ordered, min(percent, 10))
+
+
 def our_colour(sheet: Sheet, colours: list[str]) -> tuple[str, str]:
     """An order may have several colours; a packing list has one. Returns the ERP's name for it and "", or "" and what is wrong."""
     mine = [c for c in colours if colour_key(c) == colour_key(sheet.colour)]

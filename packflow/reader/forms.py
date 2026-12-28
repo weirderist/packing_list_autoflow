@@ -11,7 +11,7 @@ from itertools import permutations
 import cv2
 import numpy as np
 
-from ..checks import BOXES, PAIRS, SEEN, box_sizes, box_text
+from ..checks import BOXES, ONE_ORDER, PAIRS, SEEN, box_sizes, box_text
 from ..sheet import PRINTED
 from .parse import _grams, distance
 from .prepare import PITCH, Page, PhotoError, _cut_rows, straighten
@@ -616,7 +616,7 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
     read one by one and put together as a line in the agreed order; from there on every rule is the same as for any other sheet."""
     from . import look_at_all
     from .lines import LOOKS, clean_ink, shown
-    from .parse import HEAD, LINE, NAMES
+    from .parse import HEAD, LINE, NAMES, TWO_X
     from .stages import in_stages
 
     edges = uprights(page)
@@ -724,25 +724,32 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
         what = _printed(size[r] or '"') if beside else _printed(table.sizes[held[r]] or '"') if table.sizes else box(look, model, r, table.size) or _printed('"') if table.size >= 0 else None
         together = both >= 0 and (table.count, held[r]) == (both, own_pieces)
         rest = [box(look, model, r, c) for c in ((both,) if together else (table.count, held[r])) + (table.total, table.net, table.gross)]
-        if what is None or any(p is None for p in rest):
+        # "5x16" struck out and "4x16" beside it is 5x164x16. That looks like the size of a carton, and the line was taken for a note and left out (made-up tables, 27 December 2026).
+        if what is None or any(p is None for p in rest) or together and TWO_X.search(rest[0][1].text.upper()):
             return _joined([own, dash]) if look == 0 else None          # it stays a line of the sheet: _from_boxes() fills in what is there
         if together:
             return _joined([own, dash, what, dash, rest[0], is_, rest[1], is_, rest[2], dash, rest[3]])
         return _joined([own, dash, what, dash, rest[0], by, rest[1], is_, rest[2], is_, rest[3], dash, rest[4]])
+
+    def heading(i: int, look: int) -> np.ndarray:
+        """The second and the third look cut the lines out in another way, but the heading is cut out once. So the order number is shown narrower and wider there, or it would be the same
+        picture three times. Only this one, because nothing on the paper proves it and each look costs time."""
+        name, crop = head[i]
+        return shown(crop, LOOKS[{2: 3, 1: 4}.get(look, look) if _name_in(name) == "order" else look])
 
     def see(look: int, pair: int, which: dict[int, str]) -> dict:
         two = readers[2 * pair:2 * pair + 2]
         rows = [table.rows[i - len(head)] for i in which if len(head) <= i < len(head) + len(table.rows)]
         total = [sums[i - len(head) - len(table.rows)] for i in which if i >= len(head) + len(table.rows)]
         places = [(r, c) for r in rows for c in {both if both >= 0 else held[r], *([table.size] if table.size >= 0 else []), table.count, table.total, table.net, table.gross}] + [(r, table.total) for r in total]
-        ahead([(m, shown(head[i][1], LOOKS[look]), "header") for i in which if i < len(head) for m in (two[0], two[-1])]
+        ahead([(m, heading(i, look), "header") for i in which if i < len(head) for m in (two[0], two[-1])]
               + [(m, shown(cell[1], LOOKS[look]), "carton") for at in places if (cell := cell_of(look, *at)) is not None for m in (two[0], two[-1])])
         out = {}
         for i in which:
             k = i - len(head)
             if i < len(head):
                 name, crop = head[i]
-                got = tuple(_joined([_printed(name + ": "), read(m, shown(crop, LOOKS[look]), "header")]) for m in (two[0], two[-1]))
+                got = tuple(_joined([_printed(name + ": "), read(m, heading(i, look), "header")]) for m in (two[0], two[-1]))
             elif k < len(table.rows):
                 got = tuple(line(look, m, table.rows[k]) for m in (two[0], two[-1]))
             else:
@@ -764,6 +771,8 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
         seen = [_digits(text) for name, crop in head if _name_in(name) == "order" for text in looks(crop, models[:2], ("header",))]
         if sheet.order not in seen:
             sheet.doubts.append(HEAD["order"])
+    if HEAD["order"] not in sheet.doubts:
+        sheet.doubts = [d for d in sheet.doubts if d != ONE_ORDER]
     sheet.box = box_text(sorted(dict.fromkeys(size for size, _ in packed if size), key=lambda b: -b[0] * b[1] * b[2])[:2])
     sheet.by_box = {size: n for size, n in by_box.items() if size in sheet.box}
     if packed and not all(clear for _, clear in packed) and HEAD["box"] not in sheet.doubts:

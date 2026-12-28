@@ -21,11 +21,11 @@ from urllib.parse import urlsplit
 from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import sync_playwright
 
-from ..checks import FROM_LIST, IN_ERP, NEW_LIST, NO_QUESTIONS, cartons_of, check, impossible, only_sizes, same_colour, too_heavy, unanswered
+from ..checks import FROM_LIST, IN_ERP, NEW_LIST, NO_QUESTIONS, ORDER_DOUBT, cartons_of, check, impossible, only_order, only_sizes, same_colour, too_heavy, unanswered
 from ..known import Entry, Known, by_style, compare, neighbour, not_found, style_of, twins
 from ..older import no_login_try, no_old_windows_bar, own_browser, together
 from ..sheet import Sheet, colour_key
-from .plan import NOT_ORDERED, TYPED, colour_questions, lines_for, nearest_colour, orders_of, other_colour, our_colour, quantity_problems, same_style, sizes_proven, size_key, totals_for, wrong_in_request
+from .plan import NOT_ORDERED, TYPED, colour_questions, lines_for, nearest_colour, order_proven, orders_of, other_colour, our_colour, quantity_problems, same_style, sizes_proven, size_key, totals_for, wrong_in_request
 
 TOOLS = (Path(__file__).with_name("page_tools.js")).read_text(encoding="utf-8")
 LIST_PATH = "/JobPackingListMain/JobPackingListMainIndex"
@@ -54,6 +54,7 @@ FRESH = 5                                              # seconds for which the l
 SILENT = 1.5                                           # seconds after which a request without an answer counts as lost, when a step has waited in vain
 BROKE = "The connection to the ERP broke off. Check the internet connection"
 SIZES = "The size of a line could not be read clearly, and the order in the ERP does not prove it"
+ORDER = "The order number could not be read clearly, and the order in the ERP does not prove it"
 KINDS, ROUNDS = ("External", "Internal"), 2        # the two kinds of orders in the window "Add PackingList", and how often both are tried before an order counts as packed
 LISTS = 4                       # so often LIST is pressed before an empty table is believed; each time a second longer
 CAME_NOT = re.compile(r"nothing left to pack|does not offer")               # reasons that an answer which got lost gives too
@@ -646,7 +647,7 @@ class Session:
         `known`: entries of this order that this program made, and their colours."""
         self._confirmed, self._marks = set(confirmed), [("", time.monotonic())]
         open_ = unanswered(check(sheet), confirmed, sheet)
-        problems = [p.text for p in ([] if only_sizes(sheet, open_, confirmed) else open_) or too_heavy(sheet) or impossible(sheet)]      # the sizes: see _fill
+        problems = [p.text for p in ([] if only_sizes(sheet, open_, confirmed) or only_order(sheet, open_, confirmed) else open_) or too_heavy(sheet) or impossible(sheet)]      # sizes and order number: see _fill
         if problems:
             return Outcome("skipped", problems[0])
         self.messages.clear()
@@ -923,6 +924,8 @@ class Session:
         if any("size" in r.doubts for r in sheet.rows) and not sizes_proven(sheet, ordered, self.s.difference_percent):
             raise SkipSheet(SIZES)
         others = [e for e in self._before if NEW_LIST + e.no in self._confirmed]                  # this sheet is another delivery besides these
+        if ORDER_DOUBT in sheet.doubts and (self._before or other_colour(sheet, grid[0]["color"]) or not order_proven(sheet, ordered, self.s.difference_percent)):
+            raise SkipSheet(ORDER)
         wrong, whole = quantity_problems(sheet, ordered, self.s.difference_percent, part=bool(others)), not others
         if others and len(colours) == 1:                                        # all deliveries together against the order. With several colours nobody knows which list is of which
             packed, want = sum(e.pieces for e in others) + sum(r.total for r in sheet.rows), sum(ordered.values())

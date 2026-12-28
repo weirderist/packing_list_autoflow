@@ -17,7 +17,10 @@ SEEN = {(1100, (60, 30, 40)), (900, (60, 30, 20))}      # other boxes that the o
 # Unclear letters here do not stop a sheet: the ERP step compares the style with the order's own style, asks for the colour when
 # the order has more than one, and the article number is typed nowhere.
 FROM_LIST = "style from the ERP's list"          # the order number was clear and the style was not: the ERP step takes it only when the sizes prove the order, see driver._fill
-ERP_DECIDES = ("style", "colour", "article number", FROM_LIST)
+ORDER_DOUBT = "order number"
+ONE_ORDER = "the only order of the ERP that is near"      # beside that doubt: both readers have this order among the numbers that the ink allows, and no other order of the ERP. Its pieces may prove it
+ORDER_OPEN = f"The {ORDER_DOUBT} could not be read clearly"
+ERP_DECIDES = ("style", "colour", "article number", FROM_LIST, ONE_ORDER)
 WHOLE = {BLANK: "The paper has no ruled lines. Compare every line with the photo", PRINTED: "This is a printed form. Compare the whole sheet with the photo once"}
 HEAVIEST = 12000       # grams per carton; the ERP refuses more and sets the weight to 0
 # Unusual, but it can be true: a person who has looked into the carton may say so. "paper": the paper contradicts itself on this line.
@@ -176,6 +179,16 @@ def only_sizes(sheet: Sheet, problems: Iterable, confirmed: Iterable[str] = ()) 
     if not rows or codes != {"unclear"} or too_many(len({*rows}), len(sheet.rows)) or any(i is None or sheet.rows[i].doubts != ["size"] or not size_numbers(sheet.rows[i].size) for i in rows):
         return False
     clear = replace(sheet, rows=[replace(r, doubts=[]) for r in sheet.rows])
+    return not unanswered(check(clear), confirmed, clear)
+
+
+def only_order(sheet: Sheet, problems: Iterable, confirmed: Iterable[str] = ()) -> bool:
+    """Nothing is open but the order number, and only one order of the ERP comes near it: the pieces of that order may prove it (plan.order_proven). The style has to be clear, it is a part
+    of the proof. The owner's yes: 27 December 2026."""
+    found = [(p["row"], p["code"], p["text"]) if isinstance(p, dict) else (p.row, p.code, p.text) for p in problems]
+    if not {ORDER_DOUBT, ONE_ORDER} <= {*sheet.doubts} or {"style", FROM_LIST} & {*sheet.doubts} or not sheet.style or found != [(None, "unclear", ORDER_OPEN)]:
+        return False
+    clear = replace(sheet, doubts=[d for d in sheet.doubts if d not in (ORDER_DOUBT, ONE_ORDER)])
     return not unanswered(check(clear), confirmed, clear)
 
 

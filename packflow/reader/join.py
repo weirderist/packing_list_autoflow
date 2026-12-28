@@ -12,7 +12,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import replace
 
-from ..checks import BOXES, FROM_LIST, _pair, box_text
+from ..checks import BOXES, FROM_LIST, ONE_ORDER, _pair, box_text
 from ..known import style_of
 from ..sheet import Row, Sheet, same_style
 from . import decode as D
@@ -44,6 +44,15 @@ def listed_order(readings: Sequence[Parsed], orders: Orders) -> str:
     return number if number and any(same_style(r.sheet.style, style) for r in readings for style in orders[number]) else ""
 
 
+def only_near(first: Sequence[Parsed], second: Sequence[Parsed], orders: Orders, style: str) -> str:
+    """The one order of the ERP that comes near what both readers saw, and whose style is on the sheet too; or "". Near is every number that the ink allows, in any look of either reader."""
+    one, two = ({n for p in family for n in (*p.orders, re.sub(r"\D", "", p.sheet.order)) if n in orders} for family in (first, second))
+    if len(one | two) != 1 or one != two:
+        return ""
+    number = min(one)
+    return number if len(orders[number]) == 1 and any(same_style(style, name) for name in (style_of(orders[number][0]), orders[number][0])) else ""
+
+
 def join(readings: Sequence[Parsed], limit: float = LIMIT, development: bool = False, orders: Orders | None = None, table: bool = False) -> Sheet:
     """`readings`: the first reader's and the second reader's page of the first look, then of the next one, and so on. A single reading is good for nothing but development: every value becomes a doubt.
     `orders`: with them an order number that is not clear by itself may still be settled. `table`: our own printed table, whose first two readers know it: see _of_the_table()."""
@@ -62,6 +71,11 @@ def join(readings: Sequence[Parsed], limit: float = LIMIT, development: bool = F
     if single:
         _doubt(out.doubts, NO_SECOND)
     _join_heading(out, readings[::2], readings[1::2], limit, orders)
+    if orders and not single and (table or HEAD["order"] in out.doubts) and (number := only_near(readings[::2], readings[1::2], orders, out.style)):
+        if HEAD["order"] in out.doubts:
+            out.order = number
+        if out.order == number:                                         # it says something only beside the doubt; forms.read_form() may still add that one
+            _doubt(out.doubts, ONE_ORDER)
 
     looks = _same_lines(readings)
     if not looks:

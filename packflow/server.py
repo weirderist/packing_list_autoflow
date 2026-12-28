@@ -137,8 +137,8 @@ class App:
 
     def sheet(self, number: int) -> dict:
         record = self._record(number)
-        later = correct.sizes_for_erp(record)
-        out = {**_short(record), "problems": [p for p in record["problems"] if p["row"] not in later or p["code"] != "unclear"], "boxes": record["boxes"], "straight": bool(record["page"]), "values": None,
+        later, waits = correct.sizes_for_erp(record), correct.order_for_erp(record)               # what the order in the ERP may answer is not shown yet
+        out = {**_short(record), "problems": [p for p in record["problems"] if (p["row"] not in later or p["code"] != "unclear") and not (waits and p["text"] == checks.ORDER_OPEN)], "boxes": record["boxes"], "straight": bool(record["page"]), "values": None,
                                 "form": correct.as_form(record) if record["state"] in OPEN else None, "changed": record["updated"],
                                 "by_hand": bool(record["by_hand"]), "anyway": [t[len(checks.FORCED):].split(checks.BOXED)[0] for t in record["confirmed"] if t.startswith(checks.FORCED)]}
         if record["sheet"]:
