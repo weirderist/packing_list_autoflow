@@ -573,6 +573,14 @@ def _rows(first: Sequence[Parsed], second: Sequence[Parsed], limit: float, limit
 
 CLEAR, APART = 1.0, 5.0         # nats, for our printed table: how clearly each of the four readers sees both weights, and how far away a digit is that would change both of them:
                                 # farther when the weight is strange for its pieces, or its box for the weight
+TOGETHER, ODD, SURE = 6.5, 5.0, 10.0        # the same for all four together. Beyond 10 nats no reader knows more; and no weight goes in this way that is stranger than 3 standard deviations
+
+
+def _all_four(near: Sequence[float], strange: float, box: float) -> bool:
+    """One reader who is not quite sure is outvoted when the others are, and the weight goes with the rest. Until 0.9.11 the least sure one decided alone. Of 8,531 lines of practice tables that only
+    this lets through none was wrong (writers that were not used to find it), and it answers one question in five."""
+    near = [min(n, SURE) for n in near]
+    return (min(near) + 2 * statistics.mean(near)) / 3 - 0.55 * strange - 0.2 * box > TOGETHER and strange ** 2 / 2 + box <= ODD
 
 
 def _of_the_table(rows: list[Row], first: Sequence[Parsed], second: Sequence[Parsed], open_: Mapping[int, Sequence[str]]) -> None:
@@ -591,10 +599,13 @@ def _of_the_table(rows: list[Row], first: Sequence[Parsed], second: Sequence[Par
     for k, row in enumerate(rows):
         if {pair(p, k) for p in (*first, *second)} - {(0, 0), (row.gross, row.net)}:
             D._weights_doubt(row)
-        elif k in clear and min(min(p.ink[k].twin, p.ink[k].one) for p in four) > APART + strange[k] ** 2 / 2 + box[k]:
-            row.doubts = [d for d in row.doubts if d not in (NAMES["gross"], NAMES["net"]) or d in open_.get(k, ())]
         elif k in clear:
-            D._weights_doubt(row)
+            near = [min(p.ink[k].twin, p.ink[k].one) for p in four]
+            # 7.500 and 6.800 with a slip of the writer are 7.800 and 6.800: another box, and the only one of its kind on the sheet
+            if min(near) > APART + strange[k] ** 2 / 2 + box[k] or _all_four(near, strange[k], box[k]) and any(rows[j].gross - rows[j].net == row.gross - row.net for j in clear if j != k):
+                row.doubts = [d for d in row.doubts if d not in (NAMES["gross"], NAMES["net"]) or d in open_.get(k, ())]
+            else:
+                D._weights_doubt(row)
         own = [p for p in (*first, *second) if p.pair == 0]
         if any(p.sheet.rows[k].size not in ("", row.size) or any(f == "size" and v != row.size for f, v in p.ink[k].said) for p in own):
             _doubt(row.doubts, NAMES["size"])

@@ -7,7 +7,7 @@ import pytest
 
 from packflow import reader
 from packflow.checks import check
-from packflow.reader.join import STEADY, _of_the_table, join
+from packflow.reader.join import STEADY, _all_four, _of_the_table, join
 from packflow.reader.parse import FIELDS, Ink, Written, parse
 from packflow.reader.recognise import decode
 from packflow.sheet import Row
@@ -174,6 +174,27 @@ def test_weights_of_the_printed_table_that_all_four_readers_see():
 @pytest.mark.parametrize("look", range(4))
 def test_one_of_the_four_that_is_not_sure_of_a_weight_leaves_the_question(ink, look):
     assert [bool({*WEIGHTS} & {*asked}) for asked in printed(ink={look: ink})] == [False, True, False, False]
+
+
+@pytest.mark.parametrize("sure, one_of_them, asked", [(10.0, 4.5, False), (12.0, 4.5, False), (99.0, 2.0, True), (8.0, 4.5, True), (7.0, 4.9, True)])
+@pytest.mark.parametrize("look", range(4))
+def test_one_reader_who_is_not_quite_sure_is_outvoted_when_the_other_three_are(look, sure, one_of_them, asked):
+    """The least sure of the four decided alone, and one question in five was for nothing."""
+    seen = {n: dict(twin=one_of_them if n == look else sure, one=99.0) for n in range(4)}
+    assert [bool({*WEIGHTS} & {*line}) for line in printed(ink=seen)] == [False, asked, False, False]
+
+
+@pytest.mark.parametrize("strange, box, asked", [(0.0, 0.0, False), (1.5, 0.0, False), (3.3, 0.0, True), (0.0, 5.5, True)])
+def test_the_four_cannot_outvote_a_weight_that_is_strange(strange, box, asked):
+    assert _all_four([4.9, 10.0, 10.0, 10.0], strange, box) != asked
+    assert not _all_four([99.0] * 4, 3.3, 0.0) and not _all_four([99.0] * 4, 0.0, 5.5)
+
+
+def test_the_four_cannot_outvote_a_box_that_no_other_line_has():
+    """The writer meant 7.500 and 6.800, and wrote 7.800. All readers see that, it is a box, and only the other lines have none of that kind."""
+    seen = {n: dict(twin=4.5 if n == 0 else 10.0, one=99.0) for n in range(4)}
+    light = lambda k: 3400 - 100 * k                                    # a small box is no wonder here
+    assert printed(ink=seen, weigh=light)[1] == [] and printed(ink=seen, weigh=light, other={n: (3300, 4000) for n in range(4)})[1] == WEIGHTS
 
 
 @pytest.mark.parametrize("look", range(4))
