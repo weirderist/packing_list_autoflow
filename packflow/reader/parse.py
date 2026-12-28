@@ -20,6 +20,7 @@ NAMES = {"first": "carton numbers", "last": "carton numbers", "size": "size", "c
 BOX_LIKE = re.compile(r"([1-9][05]){3}")         # 604040 can be 60x40x40 without its crosses
 BOX_NO_X = re.compile(r"[1-9][05]\d?[1-9][05]\d?[1-9][05]")         # 60130140 is 60x30x40 with its crosses read as 1
 HEAD = {"style": "style", "order": "order number", "article": "article number", "colour": "colour", "ship": "ship mode", "box": "box size"}
+NEARLY = "size, but a sign of the carton number is lost"        # in Ink.assumed: good enough when the other reader has seen the size with nothing lost
 LINE, LINES, TOTAL, HEADER, CORRECTIONS = "line", "carton lines", "page total", "heading", "corrections"
 
 Span = "tuple[int, int]"
@@ -74,6 +75,8 @@ class Ink:
     steady: float = math.inf                                        # `twin` in the middle one of several looks, not in the clearest
     assumed: list[str] = field(default_factory=list)                # what this reader did not see and what was counted on from the line above
     short: bool = False                                             # the weights are written like 9.00 beside 10.000: a digit may be lost there
+    pairs: dict[tuple[int, int], float] = field(default_factory=dict)      # every gross and net that the ink of the line allows -> how much dearer than the cheapest, in nats
+    end: float = 0.0                                                # any other pair costs at least this
     others: dict[tuple, tuple] | None = None                        # the digits behind `twin` and `one`, each other pair of weights -> (nats, whether a thin 4 or 7 was taken for a 1). None: not known
 
 

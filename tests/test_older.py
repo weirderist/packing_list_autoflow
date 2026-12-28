@@ -253,7 +253,7 @@ def test_what_the_self_test_left_open_is_ended_and_nothing_else(tmp_path):
 def test_a_lost_connection_to_the_page_is_written_down_on_python_3_8_too(monkeypatch, caplog):
     """sys.exception() is new in Python 3.11."""
     from packflow import server
-    monkeypatch.delattr("sys.exception")
+    monkeypatch.delattr(sys, "exception", raising=False)
     for error, lines in ((ConnectionResetError(), 0), (ValueError("x"), 1)):
         caplog.clear()
         try:

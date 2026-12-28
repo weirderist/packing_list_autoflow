@@ -312,3 +312,15 @@ def test_a_climbing_total_whose_digits_hang_together_is_turned_level(climb):
     cv2.line(img, (85, 163), (215, 163), 1, 3)
     img = cv2.warpAffine(img, cv2.getRotationMatrix2D((150, 150), -climb, 1), (300, 300), flags=cv2.INTER_NEAREST)
     assert abs(_slope_of_ink(img > 0) - climb) <= 5
+
+
+def test_the_number_that_the_lines_make_is_the_page_total_whatever_stands_behind_it():
+    from packflow.reader import _missed_line
+    from packflow.reader.recognise import Text
+    row = [lines.Line("total", (60, 710, 300, 40), np.zeros((1, 1)))]
+    both = lambda one, two: {0: ((None, Text(one, ())), (None, Text(two, ())))}
+    place = [(700.0, 770.0)]
+    assert not _missed_line(place, row, both("306 R4", "306 8409"), 306)
+    assert _missed_line(place, row, both("306 R4", "306 8409"), 296) and _missed_line(place, row, both("306 R4", "806 8409"), 306)
+    assert _missed_line(place, row, both("3061 R4", "3061 8409"), 306)
+    assert not _missed_line(place, row, both("306 CA", "306209"), 306) and _missed_line(place, row, both("306209", "306209"), 306)

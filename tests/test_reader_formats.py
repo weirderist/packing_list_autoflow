@@ -181,6 +181,15 @@ def test_a_small_size_that_runs_into_the_carton_numbers(line, text, size):
     assert [r.size for r in join([seen, seen]).rows][line] == size and [r.last for r in seen.sheet.rows] == [1, 2, 6, 11, 12, 14, 16, 17, 18]
 
 
+def test_one_reader_may_lose_a_sign_of_the_carton_number_before_a_small_size():
+    """"13-14 8" read as "13-48" by one of them: the 8 at the end is there all the same. When both lose one, or the size itself may be lost, a person is asked."""
+    seen = lambda text: read([*SMALL[:5], text, *SMALL[6:]], total="565")
+    whole, lost, bare = seen(SMALL[5]), seen("13-48 02x30 60 8.0 9.0"), seen("13-14 02x30 60 8.0 9.0")
+    size = lambda *pages: (lambda r: (r.size, "size" in r.doubts))(join(list(pages)).rows[5])
+    assert size(whole, lost) == size(lost, whole) == ("8", False)
+    assert size(lost, lost)[1] and size(whole, bare)[1]
+
+
 def test_cartons_that_do_not_fit_their_number_are_asked():
     """The paper says 03-06 and 06x38: nobody but a person can know what is right."""
     seen = read([*SMALL[:2], "03-06 6 06x38 228 8.9 9.9", *SMALL[3:]], total="641")

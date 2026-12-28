@@ -31,8 +31,8 @@ def in_stages(kinds: Sequence[str], see: See, pairs: int = 1, development: bool 
               stages: Sequence[tuple[int, int]] = STAGES, longest: float | None = None, table: bool = False) -> tuple[Sheet, list[int]]:
     """`kinds`: what each line of the first look is. `see(look, pair, {line: kind})` gives what both readers of a pair make of these lines; a line that
     is not found in that look is left out. `table`: our own printed table, see join(). Returns the sheet, and which line each of its rows comes from."""
-    *_, (_, sheet, pages) = each_stage(kinds, see, pairs, development, orders, stages, longest, table)
-    return sheet, row_sources(pages)
+    *_, (_, _, pages) = each_stage(kinds, see, pairs, development, orders, stages, longest, table)
+    return join(pages, development=development, orders=orders, table=table, last=True), row_sources(pages)
 
 
 def each_stage(kinds: Sequence[str], see: See, pairs: int = 1, development: bool = False, orders: Orders | None = None,

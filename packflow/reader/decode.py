@@ -21,7 +21,7 @@ import numpy as np
 from ..checks import CONFIRM, PAIRS, size_numbers, check
 from ..older import together
 from ..sheet import Row, Sheet
-from .parse import (CORRECTIONS, FIELDS, HEAD, HEADER, LINE, Ink, NAMES, TOTAL, WEIGHS, Parsed, Written, _before, _cartons, _corrects, _counted, _doubt, _label, _mode, _plain, _size, _weights,
+from .parse import (CORRECTIONS, FIELDS, HEAD, HEADER, LINE, Ink, NAMES, NEARLY, TOTAL, WEIGHS, Parsed, Written, _before, _cartons, _corrects, _counted, _doubt, _label, _mode, _plain, _size, _weights,
                     distance, entries, in_order, parse, parse_line, parts, settle, short_weights, spare)
 from .recognise import ALPHABET
 
@@ -775,12 +775,28 @@ def _table(lines: Sequence[Written], meanings: dict, limits: Limits) -> Table | 
     return table
 
 
+def _before_the_word(prob: np.ndarray) -> np.ndarray | None:
+    """"306 Pcs" in a hurried hand is read as "306 R4" or "306 8409": the same table with nothing behind the number. None when nothing like that stands there."""
+    best = prob.argmax(1).tolist()
+    starts = [t for t, c in enumerate(best) if c and (t == 0 or c != best[t - 1])]
+    text = "".join(ALPHABET[best[t] - 1] for t in starts)
+    if not (m := re.fullmatch(r"\W*\d{2,4}( +)[^ ]{2,6}\W*", text)):
+        return None
+    p = np.array(prob, np.float64)
+    p[starts[m.start(1)]:] = 0
+    p[starts[m.start(1)]:, 0] = 1
+    return p
+
+
 def _totals(lines: Sequence[Written], tables: Sequence[np.ndarray]) -> tuple[dict[int, float] | None, float]:
     """Every page total that the ink allows, with its cost, and the least cost of the others. None: no total is written."""
     totals, whole = None, DEPTH
     for line, prob in together(lines, tables):
         if line.kind == "total":
             values, full = numbers(prob)
+            if (number := _before_the_word(prob)) is not None:          # the lines of the page say which of the two it is
+                for n, cost in numbers(number)[0].items():
+                    values[n] = min(values.get(n, math.inf), cost + WORD)
             whole = min(whole, full)
             totals = values if totals is None else {n: c + totals[n] for n, c in values.items() if n in totals}         # all must agree
     return totals, whole
@@ -898,7 +914,7 @@ def small_sizes(lines: Sequence[Written], known: bool = False) -> dict[int, tupl
             size, other = sorted(costs, key=costs.get)[:2]
             found.append((costs[size], costs[other], way, size, named))
         cost, second, (first, end), size, named = min(found, key=lambda w: w[0])
-        unsure = [NAMES["first"]] * (not front.startswith(named)) + [NAMES["size"]] * (cost > 0.5 or second - cost < 0.5)
+        unsure = [NAMES["first"]] * (not front.startswith(named)) + ([NAMES["size"]] if cost > 1 or second - cost < (0.5 if cost <= 0.5 else 1) else [NEARLY] * (cost > 0.5))
         out[i] = first, end, size, unsure, m.start(1 if m[1] else 2)
         above = above if size == '"' else int(size)
         last, hits, exact = end, hits + (cost <= 1 and front[:2] == f"{first:02}"), exact + (cost == 0)
@@ -936,6 +952,16 @@ def _as_written(out: Parsed) -> Parsed:
 NUMBERLESS = re.compile(r'[ .,\-]*("|\d{0,3})[ .,\-]*(?=\d{1,2} ?[X×*] ?\d)')
 
 
+SPOILT = re.compile(r"[ .,]*(\d{1,3}-?\d{0,3}) +(\d{2}(?:/\d{2})?) +0?(\d{1,2}) ?[X×*] ?\d")          # a carton number that is none, then size, cartons and pieces as they should be
+
+
+def _goes_on(lines: Sequence[Written], at: int, last: int) -> bool:
+    """Does the next carton line begin right after carton `last`, with as many cartons as its numbers say?"""
+    below = next((line for line in lines[at + 1:] if line.kind == "carton"), None)
+    row, way = parse_line(below.text, "40") if below else (None, None)
+    return way is not None and row.first == last + 1 and row.last - row.first + 1 == row.cartons
+
+
 def _counted_on(lines: list[Written], tables: Sequence[np.ndarray], memory: dict) -> tuple[list[Written], list[np.ndarray], dict[int, list[str]]]:
     """A carton line without its number or its size, "\" 1x5 5 3.200-2.500" (the 21 before it has a ring around it), or a last one whose number goes back, 74 and then 70: read as if the
     number that follows from the line above stood there, and a ditto mark for the size. Everything behind it is read as always. Gives which line has what of that: join() asks about
@@ -951,6 +977,8 @@ def _counted_on(lines: list[Written], tables: Sequence[np.ndarray], memory: dict
             cut, names = m.end(), [name for name, seen in ((NAMES["first"], m[1] == str(last + 1)), (NAMES["size"], m[1] == '"')) if not seen]
             cartons = int(re.match(r"\d+", text[cut:])[0])
             start = '"-'
+        elif way is None and last and (m := SPOILT.match(text)) and not any(int(n) == last + 1 for n in m[1].split("-") if n) and _goes_on(lines, i, last + int(m[3])):
+            cut, names, cartons, start = m.start(2), [NAMES["first"]], int(m[3]), ""                          # "60-0 50 01x21 21 ..." between 9 and 11: only its number is spoilt
         elif way is not None and i == end and chain and last and row.first <= last and row.cartons >= 1 and "size" in way.spans and (row.first, row.last) not in numbers_:      # else it is a line written again
             cut, names, cartons, start = way.spans["size"][0], [NAMES["first"]], row.cartons, ""
         if cut is None or len(text) != len(line.text):
@@ -1010,6 +1038,7 @@ def _decoded(lines: list[Written], tables: Sequence[np.ndarray], limits: Limits,
         out = _line_by_line(out, table, meanings, limits, tables, lines, known, raw) if table else _refused(out)
         for i, ink in zip(out.sources, out.ink):
             ink.assumed = assumed.get(i, [])
+            ink.pairs, ink.end = _allowed(meanings.get(i))
         return out
     page, table = found
     sheet = out.sheet
@@ -1039,9 +1068,21 @@ def _decoded(lines: list[Written], tables: Sequence[np.ndarray], limits: Limits,
     _same_size_same_doubt(page.rows)
     for i, ink in zip(out.sources, out.ink):
         ink.assumed = assumed.get(i, [])
+        ink.pairs, ink.end = _allowed(meanings.get(i))
     return out
 
 
+def _allowed(choice: tuple[list[Choice], float] | None) -> tuple[dict[tuple[int, int], float], float]:
+    """Every gross and net that the ink of a line allows, with what it costs more than the cheapest, and what any other pair costs at least: for join._weighed()."""
+    pairs: dict[tuple[int, int], float] = {}
+    for way in choice[0] if choice else ():
+        at = way.values[6], way.values[7]
+        pairs[at] = min(way.cost, pairs.get(at, math.inf))
+    least = min(pairs.values(), default=0.0)
+    return {at: cost - least for at, cost in pairs.items()}, min(DEPTH, choice[1] - least) if choice else 0.0
+
+
+WORD = 0.5                      # nats for taking what stands behind a page total for a word
 MENDED = 0.3                    # a line that costs more was changed to fit
 
 

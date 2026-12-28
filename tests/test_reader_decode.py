@@ -470,3 +470,28 @@ def test_a_line_that_starts_with_a_sign_no_number_can_have_does_not_stop_the_rea
     line = f"{mark}  {ROWS[0]}"
     assert isinstance(D.choices(table(line)), object)
     assert D._without_tick({}) == {}
+
+
+SPOILT = [*ROWS[:4], "60-0 44/46 1x28 28 9.800 8.800", ROWS[5]]
+
+
+def test_a_line_whose_carton_number_is_spoilt_keeps_the_rest_and_is_asked():
+    """A 9 or 10 that no reader can read as a number: everything behind it was lost, and with it the proof by the page total."""
+    got = read(SPOILT)
+    sheet = join([got] * 4)
+    assert fields(sheet.rows[4]) == (9, 9, "44/46", 1, 28, 28, 9800, 8800) and "carton numbers" in sheet.rows[4].doubts and sheet.total == TOTAL
+    assert [bool(r.doubts) for r in sheet.rows] == [False] * 4 + [True, False]
+
+
+def test_a_spoilt_number_is_not_counted_on_when_the_next_line_does_not_follow():
+    rows = [*SPOILT[:5], ROWS[5].replace("10-", "12-", 1)]
+    assert join([read(rows)] * 4).rows[4].doubts
+
+
+@pytest.mark.parametrize("behind", [" R4", " 8409", " NC4", " PCS"])
+def test_a_scribble_behind_the_page_total_is_a_word(behind):
+    """"258 Pcs" in a hurried hand. The lines of the page say that it is 258; they never bend to it."""
+    got = read(total=f"{TOTAL}{behind}")
+    assert got.sheet.total == TOTAL                                     # what looks like another number in every look stays a question
+    assert {p.text for p in check(join([got] * 4))} <= ({"The page total could not be read clearly"} if behind == " 8409" else set())
+    assert "total" in {p.code for p in check(read(total=f"{TOTAL + 10}{behind}").sheet)} or read(total=f"{TOTAL + 10}{behind}").sheet.doubts

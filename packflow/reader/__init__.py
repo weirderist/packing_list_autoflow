@@ -259,7 +259,7 @@ def read_page(page, models: list, development: bool = False, orders: dict[str, l
                 _doubt(sheet.rows[k].doubts, LINE)
         if 3 * len(near) > len(sheet.rows):
             sheet.doubts.append(BLANK)
-    if sheet.rows and _missed_line(shared["missed"], lines, first):
+    if sheet.rows and _missed_line(shared["missed"], lines, first, sum(r.total for r in sheet.rows)):
         _doubt(sheet.doubts, TOTAL)                                     # a person compares it: with the true total check() shows that pieces are missing
         _doubt(sheet.doubts, f"{MISSED}{sheet.rows[-1].last}")
     if page.places:                                                     # show where the rows really are
@@ -281,9 +281,10 @@ def _in_its_place(sheet: Sheet, k: int) -> bool:
     return against_the_others(rows, [i for i, r in enumerate(rows) if not r.doubts])[k] <= ODD
 
 
-def _missed_line(places: list[tuple[float, float]], lines: list, first: dict) -> bool:
+def _missed_line(places: list[tuple[float, float]], lines: list, first: dict, total: int = 0) -> bool:
     """Is one of these rows below the table a carton line that was not found? Not when it was read as one thing that belongs there, like "TOTAL CARTONS 15" or
-    "SHIP MODE SEA": carton lines have more numbers than one."""
+    "SHIP MODE SEA": carton lines have more numbers than one. `total`: what the lines make that were
+    found. Where both readers see that number at the beginning of such a row, one of them with nothing at its end, it is the page total, whatever the scribble behind it ("306 Pcs"), and no line is missing."""
     from .parse import Written, beside_the_total, settle
 
     def known(top: float, bottom: float) -> bool:
@@ -291,6 +292,8 @@ def _missed_line(places: list[tuple[float, float]], lines: list, first: dict) ->
         digits = lambda text: re.sub(r"\D", "", text.upper().replace("O", "0"))
         if any(re.search("4030[24]0", d) and len(d) <= 10 for i in here for d in (digits(text.text) for _, text in first[i])):
             return True                                                 # "40x30x40 - 44 box": carton lines have more numbers behind that
+        if total and any(any(re.match(rf"\W*{total}(?!\d)", text.text) for _, text in first[i]) and all(re.match(rf"\W*{total}", text.text) for _, text in first[i]) for i in here):
+            return True                                                 # "738 CA" and "738209": 738 PCS
         if len(here) == 2:                                              # "TOTAL = 476" in two pieces: the word, and the number beside it
             number = [i for i in here if not all(beside_the_total(text.text) and len(text.text.strip()) > 1 for _, text in first[i])]
             return len(number) == 1 and all(re.fullmatch(r"\W*\d{2,4}(?: +\w{2,6})?\W*", text.text) for _, text in first[number[0]])
