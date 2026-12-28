@@ -22,7 +22,7 @@ USUAL = {box_text([size]) for size in BOXES.values()}                   # 40x30x
 LIMIT = 0.80        # below this a sign counts as not read, where only the text of a reader is known
 HALF = 0.5          # one reader may be less sure when the other one is surer, but never below this share of what a value needs
 NO_SECOND = "second reading"
-LEANS, SLIP, SURELY = 6.0, 3.0, 15.0      # nats: so clearly the end of a line has to look like one of SEA and AIR in three looks, and so little like the other word in every look, when a reader cannot read it
+LEANS, AGAINST, SURELY = 6.0, 3.0, 15.0      # nats: so clearly the end of a line has to look like one of SEA and AIR in three looks, and so little like the other word in every look, when a reader cannot read it
 NEAR, CLEARER = 6.0, 3.0    # nats: how badly an order of the ERP may fit the ink, and how much worse every other order has to fit
 Orders = "Mapping[str, Sequence[str]]"      # what the ERP knows: order number -> its styles
 
@@ -253,7 +253,7 @@ def _mode_by_letters(first: Sequence[Parsed], second: Sequence[Parsed], limit: f
         for at in {m.line for m in seen if m.word == word and m.line >= 0}:
             side = 1 if word == "SEA" else -1
             lean = [{side * p.leaning[at] for p in family if at in p.leaning} for family in (first, second)]
-            if not all(some and min(some) > -SLIP for some in lean):
+            if not all(some and min(some) > -AGAINST for some in lean):
                 continue
             if len({m.ink for m in seen if m.word == word and m.line == at}) >= 3 and all(sum(v >= LEANS for v in some) >= 3 for some in lean):
                 return word
