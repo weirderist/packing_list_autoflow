@@ -223,3 +223,28 @@ def test_a_slow_pc_gets_time_to_start_the_browser(monkeypatch, tmp_path):
     with pytest.raises(driver.StopBatch):
         session.__enter__()
     assert given["timeout"] >= 120_000
+
+
+def test_what_the_self_test_left_open_is_ended_and_nothing_else(tmp_path):
+    """Parts of the test browser stayed open, and the update failed: Windows does not rename a folder with a running program in it."""
+    import os
+    import shutil
+    import subprocess
+    import time
+    from packflow.older import end_left_open
+    source = Path(os.environ["SystemRoot"]) / "System32/PING.EXE"
+    ours, other = tmp_path / "new/browser.exe", tmp_path / "old/browser.exe"
+    for file in (ours, other):
+        file.parent.mkdir()
+        shutil.copyfile(source, file)
+    start = lambda file: subprocess.Popen([str(file), "-n", "60", "127.0.0.1"], stdout=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+    running = [start(ours), start(other), start(ours)]
+    try:
+        assert end_left_open(str(ours), time.time() + 60) == 0                              # it ran before: not ours to end
+        assert end_left_open(str(ours), time.time() - 30) == 2
+        assert [p.poll() is None for p in running] == [False, True, False]
+        os.rename(ours.parent, tmp_path / "ready")
+    finally:
+        for p in running:
+            p.kill()
+            p.wait()

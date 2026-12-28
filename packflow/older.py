@@ -86,6 +86,36 @@ def no_login_try(profile: Path) -> Path:
     return profile
 
 
+def end_left_open(program: str, since: float) -> int:
+    """Ends what is still open of this program file and was started after `since` (time.time()). How many there were.
+    The self-test of an update starts the browser once, and on a busy PC parts of it stayed open: Windows then refused to rename the new version, and the update failed (28 December 2026)."""
+    import ctypes
+    from ctypes import wintypes as w
+    kernel, psapi = ctypes.WinDLL("kernel32", use_last_error=True), ctypes.WinDLL("psapi")
+    kernel.OpenProcess.restype, kernel.OpenProcess.argtypes = w.HANDLE, (w.DWORD, w.BOOL, w.DWORD)
+    kernel.QueryFullProcessImageNameW.argtypes = (w.HANDLE, w.DWORD, w.LPWSTR, ctypes.POINTER(w.DWORD))
+    kernel.GetProcessTimes.argtypes = (w.HANDLE,) + (ctypes.POINTER(w.FILETIME),) * 4
+    kernel.TerminateProcess.argtypes, kernel.WaitForSingleObject.argtypes, kernel.CloseHandle.argtypes = (w.HANDLE, w.UINT), (w.HANDLE, w.DWORD), (w.HANDLE,)
+    ids, used = (w.DWORD * 8192)(), w.DWORD()
+    psapi.EnumProcesses(ids, ctypes.sizeof(ids), ctypes.byref(used))
+    ended = 0
+    for one in ids[:used.value // ctypes.sizeof(w.DWORD)]:
+        handle = kernel.OpenProcess(0x1000 | 0x0001 | 0x00100000, False, one)          # ask about it, end it, wait for it
+        if not handle:
+            continue
+        try:
+            name, size = ctypes.create_unicode_buffer(32768), w.DWORD(32768)
+            born, *rest = times = [w.FILETIME() for _ in range(4)]
+            if (kernel.QueryFullProcessImageNameW(handle, 0, name, ctypes.byref(size)) and os.path.normcase(name.value) == os.path.normcase(os.path.abspath(program))
+                    and kernel.GetProcessTimes(handle, *map(ctypes.byref, times)) and ((born.dwHighDateTime << 32) + born.dwLowDateTime) / 1e7 - 11644473600 >= since - 1
+                    and kernel.TerminateProcess(handle, 1)):
+                kernel.WaitForSingleObject(handle, 5000)
+                ended += 1
+        finally:
+            kernel.CloseHandle(handle)
+    return ended
+
+
 def sound_handles() -> None:
     """The program has no black window, so it has no standard handles either. Windows 7 may leave rubbish in their place, above all after a restart by the update. Every program
     that is started from here inherits them, and Windows refuses that: "The handle is invalid", and the ERP could not be opened. Seen on an office PC on 26 December 2026."""
