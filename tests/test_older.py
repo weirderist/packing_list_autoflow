@@ -126,12 +126,12 @@ def test_a_new_browser_folder_does_not_try_a_windows_password(tmp_path, monkeypa
 
 
 def test_nothing_of_ours_starts_a_browser_in_an_unprepared_folder():
-    """chromium.launch() makes a new folder each time. Only the self-test of an update on Windows 7 may: once per update."""
+    """chromium.launch() makes a new folder each time, and each new folder is one wrong Windows password."""
     starts = re.compile(r"\.launch\(")
     found = [f"{path.relative_to(ROOT).as_posix()}" for part in ("packflow", "tests", "tools", "packaging", "control", "practice_erp") for path in sorted((ROOT / part).rglob("*.py"))
              for line in path.read_text("utf-8").splitlines() if starts.search(line) and "Never" not in line and path.name != "test_older.py"]
-    assert found == ["packflow/update.py"]
-    for path in ("packflow/erp/driver.py", "packflow/server.py", "control/server.py", "tools/record_erp.py", "packaging/build.py", "tests/fakes.py"):
+    assert not found
+    for path in ("packflow/erp/driver.py", "packflow/server.py", "control/server.py", "tools/record_erp.py", "packaging/build.py", "packflow/update.py", "tests/fakes.py"):
         assert "no_login_try(" in (ROOT / path).read_text("utf-8"), path
 
 

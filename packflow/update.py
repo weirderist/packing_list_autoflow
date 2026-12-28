@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import __version__
-from .older import edition, own_browser, sha256
+from .older import edition, no_login_try, own_browser, sha256
 
 log = logging.getLogger("packflow")
 REPOSITORY = "https://github.com/weirderist/packing_list_autoflow"
@@ -505,7 +505,7 @@ def self_test(complete: bool = True) -> str:
         from playwright.sync_api import sync_playwright
         with sync_playwright() as play:
             if own_browser():                      # the PC has no other one that would do, so it must really start
-                play.chromium.launch(executable_path=own_browser()).close()
+                play.chromium.launch_persistent_context(str(no_login_try(Path(folder) / "browser")), executable_path=own_browser()).close()
         from .server import find_browser
         if not (own_browser() or find_browser("chrome.exe") or find_browser("msedge.exe")):
             return "Google Chrome is missing. Install it from google.com/chrome and try again."
