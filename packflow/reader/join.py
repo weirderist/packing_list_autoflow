@@ -229,6 +229,12 @@ def _mode_by_letters(first: Sequence[Parsed], second: Sequence[Parsed], limit: f
             return word
         if any(clear) and all(len(some) >= 4 for some in looks):        # clear for one reader, and the other sees the same word in four looks, but cannot read the small print before it
             return word
+        # Clear for one reader in every look, and the other is at most one letter off in each of three looks or more: SEO, SE0. Both read the label right each time, and no letter of AIR stands in the same place (28 December 2026).
+        for sure, off in ((first, second), (second, first)):
+            one, two = ([m for p in family for m in p.modes] for family in (sure, off))
+            if (len({m.ink for m in one if m.sure >= limit}) >= 2 and all(m.named and m.word == word for m in one)
+                    and len({m.ink for m in two}) >= 3 and all(m.named and distance(m.word, word) <= 1 < distance(m.word, other) for m in two)):
+                return word
     return ""
 
 

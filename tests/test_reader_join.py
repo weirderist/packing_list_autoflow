@@ -515,6 +515,22 @@ def test_both_words_on_the_line_are_asked_because_one_of_them_is_circled(text):
     assert "ship mode" in join(ship_looks(((text, 0.95), (text, 0.95)), ((text, 0.95), (text, 0.95)))).doubts
 
 
+def test_the_ship_mode_counts_when_one_reader_is_always_one_letter_off():
+    """28 Dec: "SHIP : SEA" was the only question of a sheet. One reader saw SEA clearly in every look, the other SEO."""
+    plain = lambda word: (f"SHIP: {word}", 0.95)
+    for word, off in (("SEA", "SEO"), ("SEA", "SE0"), ("AIR", "A1R"), ("AIR", "AIP")):
+        for turn in (1, -1):
+            sheet = join(ship_looks(*[((plain(off), plain(word))[::turn])] * 4))
+            assert sheet.ship == word and "ship mode" not in sheet.doubts, (word, off, turn)
+    asked = lambda *pairs: "ship mode" in join(ship_looks(*pairs)).doubts
+    four = [(plain("SEO"), plain("SEA"))] * 4
+    assert not asked(*four[:3]) and asked(*four[:2])                                                               # too few looks
+    assert asked(*four, (plain("AIR"), plain("SEA"))) and asked(*four, (plain("SIR"), plain("SEA")))      # somebody saw the other word, or something between the two
+    assert asked(*four, (plain("SEO"), plain("SEO")))                                       # nobody is sure every time
+    assert asked(*[(plain("SEO"), ("SHIP: SEA", 0.4))] * 4)
+    assert asked(*[(("SHION NT: SEO", 0.95), plain("SEA"))] * 4)                            # the label has to be read as well
+
+
 def test_the_cartons_counted_on_the_paper_tell_of_a_lost_line():
     """Nine big cartons on the paper, four were read, and the total was misread so that it fits: the count must not be dropped because it is larger than the last carton."""
     from packflow.checks import check
