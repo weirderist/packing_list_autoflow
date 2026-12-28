@@ -493,6 +493,10 @@ class Session:
                     raise StopBatch("The ERP cannot be reached. Check the internet connection and the ERP address in Settings", passing=True) from e
             self.page.wait_for_timeout(1000)
 
+    def _at_login(self) -> bool:
+        """/Login/LoginIndex and /SupplierLogin/SupplierLoginIndex. While the page loads again after a wrong password it has no password box for a moment, and that is no sign-in."""
+        return "login" in urlsplit(self.page.url).path.lower()
+
     def _password_box(self):
         return self.page.locator("input[type=password]:visible").first
 
@@ -520,7 +524,7 @@ class Session:
                 raise StopBatch(BROKE, passing=True, at_login=True) from e
             raise StopBatch("The ERP login page looks different from what the program knows") from e
         try:
-            self._wait(lambda: self._in_use or "/login" not in self.page.url.lower() and not self._password_box().count(), "the start page")
+            self._wait(lambda: self._in_use or not self._at_login() and not self._password_box().count(), "the start page")
         except SkipSheet:
             if self._broke():
                 raise StopBatch(BROKE, passing=True, at_login=True) from None

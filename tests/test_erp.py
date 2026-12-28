@@ -396,6 +396,14 @@ def test_wrong_password_is_tried_once(erp, settings):
     assert "s3cret-pw" not in repr(replace(settings, password="s3cret-pw"))
 
 
+@pytest.mark.parametrize("url, there", (("http://x/Login/LoginIndex", True), ("http://x/SupplierLogin/SupplierLoginIndex", True), ("http://x/SupplierDefaultPage/SupplierDefaultPage?UserName=login", False),
+                                        ("http://login.example/DefaultPage/DefaultPage", False)))
+def test_the_login_page_is_known_by_its_address(url, there):
+    """The real login page for suppliers has no "/login" in its address. While it loaded again it had no password box, and the program believed that it was signed in."""
+    from types import SimpleNamespace
+    assert Session._at_login(SimpleNamespace(page=SimpleNamespace(url=url))) == there
+
+
 def test_unreachable_erp_stops_the_batch(settings):
     with pytest.raises(StopBatch, match="cannot be reached"):
         run(replace(settings, address="http://127.0.0.1:9/"), sheet())
