@@ -142,6 +142,103 @@ def _without_rules(ink: np.ndarray, rules: list[int]) -> np.ndarray:
     return out
 
 
+def _side(part: np.ndarray, top: np.ndarray, under: np.ndarray, u: int, y0: int, near: float, end: float) -> tuple[float, float, float]:
+    """The upright of a frame between `near` and `end` of its bars: how much of the way from bar to bar has ink, and its x at both bars. Of the straight lines that are all ink the
+    one nearest to `end`, or else the one with the most ink."""
+    thick = cv2.dilate(part, np.ones((1, 3), np.uint8))
+    a = np.arange(int(min(near, end)), int(max(near, end)) + 1, 2)
+    lean = np.arange(-int(0.35 * PITCH), int(0.35 * PITCH) + 1, 2)
+    a, b = (v.ravel() for v in np.meshgrid(a, lean, indexing="ij"))
+    b = a + b
+    steps = np.linspace(0.08, 0.92, 30)[:, None]
+    xs = np.round(a + (b - a) * steps).astype(int) - u
+    y_top = np.polyval(top, a)
+    ys = np.round(y_top + (np.polyval(under, b) - y_top) * steps).astype(int) - y0
+    inside = (xs >= 0) & (xs < part.shape[1]) & (ys >= 0) & (ys < part.shape[0])
+    score = np.where(inside, thick[np.clip(ys, 0, part.shape[0] - 1), np.clip(xs, 0, part.shape[1] - 1)], 0).mean(0)
+    if not len(score):
+        return 0.0, end, end
+    sure = np.flatnonzero(score >= min(0.9, score.max()))
+    far = np.abs((a + b)[sure] / 2 - end)
+    k = int(sure[np.lexsort((-score[sure], np.round(far / 4)))[0]])
+    return float(score[k]), float(a[k]), float(b[k])
+
+
+def _frames(ink: np.ndarray, left: float) -> np.ndarray | None:
+    """Some makers draw a frame around the numbers of every small carton. Its uprights were read as a 1 or a slash, 06-06 as 06-061, and then the lines beside it were asked too (28 December
+    2026). A frame is a bar above and a bar below, about as long as each other, with an upright at one end at least that reaches from bar to bar. No digit is as high as that. Only at the
+    left of the page (`left`), where the carton numbers stand: a total between two bars has no uprights. The points of all frames, None when there is none."""
+    w = int(min(left, ink.shape[1]))
+    on = _more(ink[:, :w], FAINT * PEN)
+    joined = cv2.morphologyEx(cv2.dilate(on, np.ones((5, 1), np.uint8)), cv2.MORPH_CLOSE, np.ones((1, 15), np.uint8))
+    long = cv2.morphologyEx(joined, cv2.MORPH_OPEN, np.ones((1, int(1.5 * PITCH)), np.uint8))
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(long, connectivity=8)
+    flat = cv2.morphologyEx(joined, cv2.MORPH_OPEN, np.ones((1, int(0.45 * PITCH)), np.uint8))       # longer than any stroke at the foot or the head of a digit
+    bars = []
+    for i in range(1, n):
+        x, y, a, b = (int(v) for v in stats[i, :4])
+        if a < 5 * PITCH and b < 0.5 * PITCH:
+            ys, xs = np.nonzero(labels[y:y + b, x:x + a] == i)
+            line = np.polyfit(xs + x, ys + y, 1)
+            for _ in range(2):                                          # the rest of a bar that the pen left out for a moment
+                u, v = max(0, x - int(1.5 * PITCH)), min(w, x + a + int(1.5 * PITCH))
+                ys, xs = np.nonzero(flat[max(0, y - PITCH // 2):y + b + PITCH // 2, u:v])
+                ys, xs = ys + max(0, y - PITCH // 2), xs + u
+                near = np.abs(ys - np.polyval(line, xs)) < 0.2 * PITCH
+                if near.sum() < 20 or not 1.5 * PITCH < np.ptp(xs[near]) < 4.5 * PITCH:
+                    break
+                line, x, a = np.polyfit(xs[near], ys[near], 1), int(xs[near].min()), int(np.ptp(xs[near])) + 1
+            at = np.arange(x, x + a)
+            on_bar = np.clip(np.round(np.polyval(line, at)).astype(int)[:, None] + np.arange(-4, 5), 0, ink.shape[0] - 1)
+            if a < 5 * PITCH and abs(line[0]) < 0.12 and np.median(ink[on_bar, at[:, None]].max(1)) > 0.5 * PEN:          # drawn with the pen, not what is left of a ruled line
+                bars.append((x, x + a, line))
+    out = None
+    for x0, x1, top in bars:
+        for u0, u1, under in bars:
+            a, b = max(x0, u0), min(x1, u1)
+            middle = (a + b) / 2
+            high = float(np.polyval(under, middle) - np.polyval(top, middle))
+            if not 0.6 * PITCH < high < 1.35 * PITCH or b - a < 0.6 * max(x1 - x0, u1 - u0):
+                continue
+            y0, y1 = int(np.polyval(top, middle) - 0.3 * PITCH), int(np.polyval(under, middle) + 0.3 * PITCH)
+            u, v = max(0, min(x0, u0) - int(0.4 * PITCH)), min(w, max(x1, u1) + int(0.4 * PITCH))
+            if y0 < 0 or y1 > ink.shape[0]:
+                continue
+            part = on[y0:y1, u:v]
+            left_side = _side(part, top, under, u, y0, middle - 0.6 * PITCH, min(x0, u0) - 0.35 * PITCH)
+            right_side = _side(part, top, under, u, y0, middle + 0.6 * PITCH, max(x1, u1) + 0.35 * PITCH)
+            if max(left_side[0], right_side[0]) < 0.9:
+                continue
+            rows, cols = np.arange(y0, y1)[:, None], np.arange(u, v)
+            bars_at = (cv2.dilate(flat[y0:y1, u:v], np.ones((3, 9), np.uint8)) > 0) & (np.minimum(np.abs(rows - np.polyval(top, cols)), np.abs(rows - np.polyval(under, cols))) < 0.09 * PITCH)
+            foot = cv2.dilate(cv2.morphologyEx(part, cv2.MORPH_OPEN, np.ones((int(0.2 * PITCH), 1), np.uint8)), np.ones((1, 3), np.uint8)) > 0       # a digit that touches a bar keeps its foot
+            gone = bars_at & ~foot
+            for sure, at_top, at_foot in (left_side, right_side):
+                if sure >= 0.9:
+                    y_top, y_foot = np.polyval(top, at_top), np.polyval(under, at_foot)
+                    x_at = at_top + (rows - y_top) * (at_foot - at_top) / (y_foot - y_top)
+                    gone |= (np.abs(cols - x_at) < 0.075 * PITCH) & (rows > y_top - 0.08 * PITCH) & (rows < y_foot + 0.08 * PITCH)
+                    gone |= bars_at & (np.abs(cols - x_at) < 0.2 * PITCH)
+            # What is left of an upright that does not reach both bars: "(" or "/" before the first digit, or a hook behind the last. The outermost stroke, and it stands alone.
+            m, own, box, _ = cv2.connectedComponentsWithStats((part.view(bool) & ~gone & (rows > np.polyval(top, cols)) & (rows < np.polyval(under, cols) + 0.05 * PITCH)).astype(np.uint8), connectivity=8)
+            real = [k for k in range(1, m) if box[k, 3] > 0.3 * PITCH]
+            for (sure, _, _), end, way in ((left_side, min(x0, u0), 1), (right_side, max(x1, u1), -1)):
+                if sure < 0.9 and len(real) > 2:
+                    k = min(real, key=lambda k: way * (2 * box[k, 0] + box[k, 2]))
+                    if abs(box[k, 0] + box[k, 2] / 2 + u - end) < 0.4 * PITCH and box[k, 2] < 0.4 * PITCH and box[k, 3] > 0.5 * high and box[k, 4] < 9 * np.hypot(box[k, 2], box[k, 3]):
+                        gone |= cv2.dilate((own == k).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+            # "06-06" stands in a frame: four digits, two of which may touch. A single digit between two leftover pieces of ruled line is no frame.
+            m, _, box, _ = cv2.connectedComponentsWithStats((part.view(bool) & ~gone & (rows > np.polyval(top, cols)) & (rows < np.polyval(under, cols))).astype(np.uint8), connectivity=8)
+            at_left, at_right = max(min(x0, u0), left_side[1] if left_side[0] >= 0.9 else 0) - u, (min(max(x1, u1), right_side[1]) if right_side[0] >= 0.9 else max(x1, u1)) - u
+            digits = sum(box[k, 3] > 0.25 * PITCH and at_left < box[k, 0] + box[k, 2] / 2 < at_right for k in range(1, m))
+            if digits < 3 or at_right - at_left < 1.8 * PITCH:
+                continue
+            if out is None:
+                out = np.zeros(ink.shape, bool)
+            out[y0:y1, u:v] |= gone
+    return out
+
+
 def _strokes(ink: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Connected pen strokes: label image, stats (x, y, w, h, area), middle y, and which ones are real ink."""
     on = _more(ink, FAINT * PEN)
@@ -362,6 +459,10 @@ def find_all(page: Page, look: Look = LOOKS[0], shared: dict | None = None) -> l
     """The same with the notes: words below the table on the left, such as a ship mode or CORRECTIONS. All below the table is in reading order.
     `shared`: an empty dict, given again with every look at the same page, saves work. The first look leaves there where a carton line may be "missed"."""
     ink = clean_ink(page, look, shared)
+    # Found in the plain look only: in the fainter ones the rests of the ruled lines look like bars.
+    frames = _once(shared, "frames", lambda: _frames(ink if look == LOOKS[0] else clean_ink(page, LOOKS[0], shared), page.margin_x + 1.5 * PITCH if page.margin_x else 0.3 * page.image.shape[1]))
+    if frames is not None:
+        ink = np.where(frames, 0, ink).astype(ink.dtype)
     labels, stats, centre, good = _strokes(ink)
     good[_margin_scraps(page, labels, stats, good, shared)] = False
     labels, stats, centre, good = _without_braces(labels, stats, centre, good, page.red_y, page.margin_x + 5 * PITCH)

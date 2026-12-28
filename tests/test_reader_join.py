@@ -639,3 +639,62 @@ def test_the_rest_of_the_page_never_takes_the_place_of_the_second_reader():
     assert not any(r.doubts for r in join(_pages(lines, total)).rows)
     assert join(_pages(lines, total, {2: lines[2].replace("47", "41")})).rows[2].doubts
     assert join(_pages(lines, total, {2: lines[2].replace("3-38", "8-38", 1)})).rows[2].doubts
+
+
+# --- the cartons count themselves (28 December 2026)
+
+def counted(rows=None, total=100, others=None, looks=6):
+    """_counted() for lines (first, last, size, cartons, pieces, doubts) that both readers see alike, but for `others`: {(reader, look, line): (first, last, size)}"""
+    from copy import deepcopy
+    from types import SimpleNamespace as Made
+    from packflow.reader import decode, join as module
+    from packflow.sheet import Row
+    rows = rows or [(1, 1, "36", 1, 20, []), (2, 4, "38", 3, 20, ["carton numbers", "size"]), (5, 5, "40", 1, 20, ["carton numbers"])]
+    made = [Row(a, b, size, n, each, n * each, 9000, 8000, list(doubts)) for a, b, size, n, each, doubts in rows]
+    before = deepcopy(made)
+
+    def look(reader, number):
+        seen = deepcopy(made)
+        for (who, which, line), (a, b, size) in (others or {}).items():
+            if (who, which) == (reader, number):
+                seen[line].first, seen[line].last, seen[line].size = a, b, size
+        return Made(sheet=Made(rows=seen), ink=[Made(margins=dict.fromkeys(("first", "size"), 9.0), asks=set(), mended=set(), assumed=set(), said=set()) for _ in seen])
+    module._counted(made, total, *([look(reader, n) for n in range(looks)] for reader in range(2)), limits_of=decode.LIMITS)
+    assert [(r.first, r.last, r.size, r.cartons, r.pieces) for r in made] == [(r.first, r.last, r.size, r.cartons, r.pieces) for r in before]           # no value ever changes
+    return [r.doubts for r in made]
+
+
+def test_carton_numbers_that_the_counts_and_the_page_total_prove_are_not_asked():
+    """25 of 25 carton numbers that were asked on real sheets had been read right: "15-15 8" was 15-58 for one of the readers."""
+    assert counted() == [[], ["size"], []]                                                  # every look read the size: it is asked for another reason, because it is unusual on this page
+    assert counted(others={(1, 0, 1): (24, 38, "8")}) == [[], [], []]                       # a look that mixed up the numbers says nothing about the size
+
+
+def test_what_the_counts_do_not_prove_is_still_asked():
+    asked = [[], ["carton numbers", "size"], ["carton numbers"]]
+    assert counted(total=120) == asked                                                      # a line may be missing
+    assert counted([(1, 1, "36", 1, 20, []), (2, 4, "38", 3, 20, asked[1]), (6, 6, "40", 1, 20, asked[2])]) == asked            # the numbers have a gap
+    assert counted([(2, 2, "36", 1, 20, []), (3, 5, "38", 3, 20, asked[1]), (6, 6, "40", 1, 20, asked[2])]) == asked
+    for doubt in ("line", "number of cartons"):
+        assert counted([(1, 1, "36", 1, 20, [doubt]), (2, 4, "38", 3, 20, asked[1]), (5, 5, "40", 1, 20, asked[2])]) == [[doubt], *asked[1:]]
+    weights = ["pieces", "gross weight", "net weight"]
+    assert counted([(1, 1, "36", 1, 20, weights), (2, 4, "38", 3, 20, asked[1]), (5, 5, "40", 1, 20, asked[2])]) == [weights, ["size"], []]            # never a word about pieces or weights
+    assert counted(others={(1, 0, 1): (2, 4, "36")}) == [[], ["size"], []]                  # right numbers and another size: that is a question
+    assert counted(others={(1, n, 1): (24, 38, "8") for n in range(4)}) == [[], ["size"], []]                          # too few looks are left
+
+
+def test_both_readers_must_have_seen_the_carton_number_once():
+    never = {(1, n, 1): (24, 38, "38") for n in range(6)}
+    assert counted(others=never) == [[], ["carton numbers", "size"], []]
+    assert counted(others={k: v for k, v in never.items() if k[1]}) == [[], ["size"], []]
+
+
+def test_another_number_that_both_readers_saw_may_be_what_the_maker_wrote():
+    assert counted(others={(0, 1, 1): (14, 22, "38"), (1, 3, 1): (14, 22, "38")}) == [[], ["carton numbers", "size"], []]
+
+
+def test_one_slip_of_the_writer_is_asked_and_no_other_line():
+    """"03-06" and "06 x 38": the numbers go on with 7, the page total has all 228 pieces."""
+    lines = [(1, 1, "36", 1, 20, ["carton numbers"]), (2, 4, "38", 5, 10, ["carton numbers"]), (5, 5, "40", 1, 30, ["carton numbers"])]
+    assert counted(lines) == [[], ["carton numbers"], []]
+    assert counted([lines[0], lines[1], (5, 7, "40", 1, 30, ["carton numbers"])]) == [["carton numbers"]] * 3                   # two slips: something else is wrong

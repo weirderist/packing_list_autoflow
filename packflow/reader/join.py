@@ -89,6 +89,11 @@ def join(readings: Sequence[Parsed], limit: float = LIMIT, development: bool = F
             _join_total(alone, readings[::2], readings[1::2], limit, table=table)
             if TOTAL not in alone.doubts and alone.total:
                 _by_the_page_total(out.rows, alone.total, looks)
+        if not table:
+            alone = Sheet()
+            _join_total(alone, readings[::2], readings[1::2], limit)
+            if TOTAL not in alone.doubts and alone.total:
+                _counted(out.rows, alone.total, looks[::2], looks[1::2], limits_of=D.LIMITS)
         clear, lines = not any(r.doubts for r in out.rows), sum(r.total for r in out.rows)
         _join_total(out, readings[::2], readings[1::2], limit, lines if clear else None, table)
         if not clear or TOTAL in out.doubts or out.total != lines or not _proves(readings[::2], readings[1::2], lines):
@@ -283,6 +288,40 @@ def _by_the_numbers_around(rows: list[Row], looks: Sequence[Parsed]) -> None:
                 row.cartons == 1 and str(row.first) == f"1{first}")              # 118 for 18: a stroke in front of it
         if proved:
             row.first, row.last, row.doubts = first, last, [d for d in row.doubts if d not in (asked, count)]
+
+
+def _read_there(p: Parsed, k: int, row: Row) -> bool:
+    """Has this look read these carton numbers in the ink of the line, and not mended them or filled them in from the lines around?"""
+    seen, ink = p.sheet.rows[k], p.ink[k]
+    return (seen.first, seen.last) == (row.first, row.last) and bool(ink.margins) and not ({"first", "last"} & {*ink.mended} or {"first", "last", NAMES["first"]} & {*ink.assumed})
+
+
+def _counted(rows: list[Row], total: int, first: Sequence[Parsed], second: Sequence[Parsed], limits_of: D.Limits) -> None:
+    """The cartons count themselves: how many cartons a line has is clear, and all lines together make the page total, so no line is missing; the first carton is 1, and the numbers that
+    were read are just the ones that the counts give. Then the carton numbers are proven, though one look took "15-15 8" for 15-58 (28 December 2026: 25 of 25 carton numbers that were asked on
+    real sheets had been read right). No value changes. And a look that has another carton number has mixed up the beginning of that line, so it says nothing about the size either."""
+    open_ = {LINE, NAMES["cartons"]}
+    end, slips = 0, set()
+    for k, r in enumerate(rows):
+        if open_ & {*r.doubts} or r.cartons < 1 or r.cartons * r.pieces != r.total or r.first != end + 1 or r.last < r.first:
+            return
+        if r.last - end != r.cartons:                                   # "03-06" and "06 x 38": a slip of the writer. That line is asked, and it says nothing against the others
+            slips.add(k)
+        end = r.last
+    if sum(r.total for r in rows) != total or len(slips) > 1 or len(rows) < 3:
+        return
+    for k, r in enumerate(rows):
+        if k in slips or any(NAMES["first"] in p.ink[k].asks for p in (*first, *second)) or not all(any(_read_there(p, k, r) for p in family) for family in (first, second)) or all(
+                any((p.sheet.rows[k].first, p.sheet.rows[k].last) != (r.first, r.last) or {"first", "last"} & {f for f, _ in p.ink[k].said} for p in family) for family in (first, second)):
+            continue                                                    # both saw another number too: the maker may have written it. And the rest of the page never takes the place of the second reader, and a number that was only counted on was not read
+        r.doubts = [d for d in r.doubts if d != NAMES["first"]]
+        if NAMES["size"] not in r.doubts or not r.size:
+            continue
+        families = [[p for p in family if (p.sheet.rows[k].first, p.sheet.rows[k].last) == (r.first, r.last) and p.ink[k].margins] for family in (first, second)]
+        mixed_up = any((p.sheet.rows[k].first, p.sheet.rows[k].last) != (r.first, r.last) and p.sheet.rows[k].size != r.size for p in (*first, *second))        # else it is asked for another reason
+        if mixed_up and all(len(f) >= 4 and 2 * len(f) >= len(family) and all(p.sheet.rows[k].size == r.size and p.ink[k].margins["size"] >= 2 * limits_of.margin and not {"size", NAMES["size"]} & {*p.ink[k].asks, *p.ink[k].assumed, *p.ink[k].mended, *(f for f, _ in p.ink[k].said)} for p in f)
+               for f, family in zip(families, (first, second))):
+            r.doubts.remove(NAMES["size"])
 
 
 def _by_the_page_total(rows: list[Row], total: int, looks: Sequence[Parsed]) -> None:
