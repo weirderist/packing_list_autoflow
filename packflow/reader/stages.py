@@ -21,6 +21,7 @@ from .recognise import Text
 STAGES = [(look, pair) for look in (0, 2, 1, 3, 4, 5, 6) for pair in (0, 1, 2)]   # which of lines.LOOKS, and which two readers: the small ones, the big ones, then the third pair
 # In turns, because a slow PC does not get to the end: 419 clear lines instead of 399 on 40 sheets when there was a third of the time.
 HEADING = 3          # the heading is always read in this many looks: no sum shows a wrong digit in the order number, only another look does
+WEIGHTS = re.compile(r"\d{1,2}[.,\- ]\d{1,3}\D{1,3}\d{1,2}[.,\- ]\d{1,3}(?:\D{0,3}\d?)?$")
 LONGEST = 15.0       # seconds for one page on a slow PC: after that only the heading is still looked at, and what is unclear stays unclear
 Seen = "tuple[np.ndarray, Text]"                                  # what one reader makes of a line: its table, and the most probable text
 See = "Callable[[int, int, Mapping[int, str]], Mapping[int, tuple[Seen, Seen]]]"
@@ -80,6 +81,9 @@ def each_stage(kinds: Sequence[str], see: See, pairs: int = 1, development: bool
                     break
                 kinds[i] = "header"
                 look_at(look, pair, [i])
+            for i in in_the_heading(kinds, lines):
+                kinds[i] = "carton"
+                look_at(look, pair, [i])
             starts = [min(small_sizes(settle([line for line in some if line])), default=0) for some in lines]
             if starts[0] == starts[1] and all(line for some in lines for line in some):
                 for i in (i for i in range(starts[0]) if kinds[i] == "carton"):          # above carton 01-01 is the heading, however far down it goes
@@ -99,6 +103,20 @@ def each_stage(kinds: Sequence[str], see: See, pairs: int = 1, development: bool
         pages[-2].pair = pages[-1].pair = pair
         sheet = join(pages, development=development, orders=orders, table=table)
         yield pair, sheet, list(pages)
+
+
+def in_the_heading(kinds: Sequence[str], lines: Sequence[Sequence[Written | None]]) -> list[int]:
+    """Lines of the table that were taken for the heading. Between them and the rest stood a row that was hard to see, the circled carton 17: of 14 lines only the 6 below it were left, and the
+    sheet was entered so (28 December 2026). Three lines that look like carton lines to both readers are no heading; what stands between them and the table belongs to it too. They need not be read rightly."""
+    end = next((i for i, kind in enumerate(kinds) if kind == "carton"), 0)
+    whole = [i for i in range(end) if kinds[i] == "header" and all(some[i] and _like_a_carton_line(some[i].text) for some in lines)]
+    return [i for i in range(whole[0], end) if kinds[i] == "header"] if len(whole) >= 3 else []
+
+
+def _like_a_carton_line(text: str) -> bool:
+    """Nearly only numbers, at least five of them, and two weights at the end."""
+    signs = re.sub(r"[^A-Z0-9]", "", text.upper().replace("O", "0"))
+    return len(re.findall(r"\d+", text)) >= 5 and 4 * sum(c.isdigit() for c in signs) >= 3 * len(signs) and bool(WEIGHTS.search(text))
 
 
 def cartons_below(kinds: Sequence[str], lines: Sequence[Sequence[Written]], pages: Sequence[Parsed]) -> list[int]:

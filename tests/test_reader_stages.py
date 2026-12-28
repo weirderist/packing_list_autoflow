@@ -215,3 +215,17 @@ def test_the_word_total_far_from_its_number_does_not_spoil_the_total(monkeypatch
     assert check(sheet) == [] and sheet.total == TOTAL
     monkeypatch.setitem(globals(), "TEXTS", [*HEADER, *ROWS, "70790"])
     assert check(in_stages(KINDS, see(), 2)[0]) != []                  # alone it stays, and a person is asked
+
+
+def test_the_upper_half_of_the_table_is_no_heading():
+    """A faint row cut the table in two, and only the 6 lines below it were left of 14. Read as two readers saw them, with their slips; the numbers of the heading are made up."""
+    from packflow.reader.parse import Written
+    from packflow.reader.stages import in_the_heading
+    head = [("OLN-990000001:", "OTT:990000001"), ("AU10020B-S", "ET-100200"), ("SLN K36S89-ABC-DEMO-551-N", "STY - K36S89-ABC-DEMO-551-"), ("OTY-850", "OTYL - 8507"), ("40x30x40 = 15", "40x30x40-15"), ("28-12-2026", "28.12.2026")]
+    lost = [("1-2-36-3202=B4-6.3-7.3", "1-2-36-322=64-6.3-7.3"), ("3-5-38-34x3=102-6.9-7.9", "35-38-34x3=102-68-7.9"), ("6-8-4O-40x3=120-8.5-9.5", "6-8-40-40x3=120-8.5-9.5"), ("C917X1=17-3.7-4.47", "17O1=17-3-7-4.4"),
+            ("14-16-44-41Y3=103-9.3-10.37", "14-16-44-11x3=123-9.3-10.3"), ("CY21381-13-3.0-3.7 T", "131=133.0-3.7")]
+    rest = [("18-20-46-37x3=101-8.9-9.9",) * 2] * 2
+    def found(rows):
+        kinds = ["header"] * (len(rows) - 2) + ["carton"] * 2
+        return in_the_heading(kinds, [[Written(kind, row[k], ()) for kind, row in zip(kinds, rows)] for k in (0, 1)])
+    assert found(head + lost + rest) == list(range(len(head), len(head) + len(lost))) and found(head + rest) == [] and found(head + lost[:2] + rest) == []
