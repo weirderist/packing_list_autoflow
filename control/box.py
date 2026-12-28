@@ -18,6 +18,7 @@ KINDS = {"pressed": "Report button","error": "Fault in the program", "page": "Fa
 ERRORS = ("error", "page", "question", "halt")               # the program did something wrong or could not go on
 ACTIVE = 7                                                  # days without a word, then a PC does not count as active
 NAME = re.compile(r"[\w.-]{1,120}\.zip")
+PHONE_DAYS, PHONE_FILES = 60, 300                            # what a phone gets when it is linked: problem reports of so many days, and the last count of each PC
 LARGEST = 20 * 1024 * 1024                                  # of one part of a report: a damaged or strange file must not fill the memory
 
 
@@ -31,6 +32,7 @@ class Box:
         self._known: dict[str, dict] = {}
         self._lock = threading.Lock()
         self._syncing = threading.Lock()
+        self.link = ""                                      # for the phone's QR code, only while it is shown
 
     # --- reading
 
@@ -85,7 +87,7 @@ class Box:
         last = datetime.fromisoformat(notes["synced"]) if notes["synced"] else None
         return {"pcs": pcs, "installations": len(pcs), "active": sum(pc["active"] for pc in pcs), "done": done, "problems": problems[:500], "all_problems": len(problems), "kinds": KINDS,
                 "errors": sum(p["error"] for p in problems), "new_errors": sum(p["error"] and p["new"] for p in problems),
-                "synced": notes["synced"], "came": notes["came"], "fault": notes["fault"], "overdue": last is not None and now - last > timedelta(days=6), "syncing": self._syncing.locked(),
+                "synced": notes["synced"], "came": notes["came"], "fault": notes["fault"], "overdue": last is not None and now - last > timedelta(days=6), "syncing": self._syncing.locked(), "phone": _phone(),
                 "numbers_from": min((pc["counted"] for pc in pcs if pc["counted"]), default="")}
 
     @staticmethod
@@ -119,7 +121,28 @@ class Box:
         notes["seen"] = sorted(here if names is None else (set(notes["seen"]) | set(names)) & here)
         _write(notes)
 
-    # --- the only thing that uses the internet
+    # --- the owner's phone: it fetches the reports from Cloudflare itself (relay/src/control.html), this PC only links it
+
+    def for_phone(self) -> dict:
+        """What the phone gets at once. What comes later it finds at Cloudflare."""
+        reports, first = self.all(), f"{datetime.now() - timedelta(days=PHONE_DAYS):%Y-%m-%d}"
+        counts = {}
+        for r in reports:                                   # the newest first
+            if r["kind"] == "usage":
+                counts.setdefault(r["pc"], r["file"])
+        here = {r["file"] for r in reports}
+        return {"seen": [n for n in _notes()["seen"] if n in here], "files": [*counts.values(), *[r["file"] for r in reports if r["kind"] != "usage" and r["at"] >= first][:PHONE_FILES]]}
+
+    def phone(self, what: str) -> str:
+        """phone: a new link, and a phone that was linked before is cut off. phone-done: the link is used up. phone-off: no phone may look. Why it did not work, or ""."""
+        with self._syncing:
+            self.link = ""
+            fault, out = _relay(what, json.dumps(self.for_phone()) if what == "phone" else "")
+            if not fault and what == "phone":
+                self.link = json.loads(out.strip().splitlines()[-1])["link"]
+            return fault
+
+    # --- the only other thing that uses the internet
 
     def sync(self) -> None:
         """Brings what waits at Cloudflare to this PC. Runs once for each press of the button."""
@@ -139,25 +162,40 @@ class Box:
             self._syncing.release()
 
 
-def _collect() -> str:
-    """Why it did not work, in plain words; "" when it did."""
-    if not (folder() / "training_box.json").is_file():
-        return "The key file data/training_box.json is not on this PC. Without it nothing can be opened."
+def _phone() -> str:
+    """Since when a phone may look; "" when none may."""
     try:
-        done = subprocess.run(["node", str(ROOT / "relay/training.mjs"), "collect"], cwd=str(ROOT), env={**os.environ, "TRAINING_DATA": str(folder())}, capture_output=True, text=True,
+        return datetime.fromisoformat(json.loads((folder() / "control_phone.json").read_text("utf-8"))["at"].replace("Z", "+00:00")).astimezone().replace(tzinfo=None).isoformat(" ", "seconds")
+    except (OSError, ValueError, KeyError, AttributeError):
+        return ""
+
+
+def _collect() -> str:
+    fault, out = _relay("collect")
+    bad = re.search(r"(\d+) could not be opened", out)
+    return fault or (f"{bad[1]} of them could not be opened. They may be damaged; Cloudflare deletes them after 7 days." if bad else "")
+
+
+def _relay(command: str, given: str = "") -> tuple[str, str]:
+    """Why it did not work, in plain words, or "", and what relay/training.mjs printed."""
+    if not (folder() / "training_box.json").is_file():
+        return "The key file data/training_box.json is not on this PC. Without it nothing can be opened.", ""
+    try:
+        done = subprocess.run(["node", str(ROOT / "relay/training.mjs"), command], input=given, cwd=str(ROOT), env={**os.environ, "TRAINING_DATA": str(folder())}, capture_output=True, text=True,
                               encoding="utf-8", errors="replace", timeout=1800, creationflags=subprocess.CREATE_NO_WINDOW)
     except FileNotFoundError:
-        return "Node is not installed on this PC."
+        return "Node is not installed on this PC.", ""
     except subprocess.TimeoutExpired:
-        return "It took longer than half an hour and was stopped. Press Sync again: what came is kept."
+        return "It took longer than half an hour and was stopped. Try again: what came is kept.", ""
     if done.returncode == 0:
-        bad = re.search(r"(\d+) could not be opened", done.stdout)
-        return f"{bad[1]} of them could not be opened. They may be damaged; Cloudflare deletes them after 7 days." if bad else ""
+        return "", done.stdout
     if answer := re.search(r"The relay answered (\d+)", done.stderr):
-        return "The free limit of Cloudflare for today is used up. Press Sync again tomorrow." if answer[1] == "429" else f"Cloudflare answered with a fault ({answer[1]}). Press Sync again later."
+        if answer[1] == "404":
+            return "The relay at Cloudflare is an older version that knows no phone. Put the new one online first: node relay/training.mjs deploy", ""
+        return "The free limit of Cloudflare for today is used up. Try again tomorrow." if answer[1] == "429" else f"Cloudflare answered with a fault ({answer[1]}). Try again later.", ""
     if re.search(r"fetch failed|ENOTFOUND|ECONN|ETIMEDOUT|EAI_AGAIN|UND_ERR", done.stderr):
-        return "Cloudflare could not be reached. Check the internet, then press Sync again."
-    return f"The collection stopped: {(done.stderr.strip().splitlines() or ['no reason given'])[-1][:200]}"
+        return "Cloudflare could not be reached. Check the internet, then try again.", ""
+    return f"It stopped: {(done.stderr.strip().splitlines() or ['no reason given'])[-1][:200]}", ""
 
 
 def _photos() -> int:

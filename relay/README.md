@@ -30,6 +30,15 @@ Step 3 above switches nothing on, so an office with a Cloudflare account of its 
 The phone seals the key of each photo for the maker's key, so Cloudflare still cannot open anything, and a copy opens no other photo. At most
 800 copies or 800 MB wait at a time; after that no copies are made, and the photos reach the office PC all the same.
 
+## The master control on the owner's phone
+
+The relay also serves `/control`, a page for the phone of the maker. It shows what the control page on the laptop shows, also when the laptop is off. Link it once: on the laptop, Master control, Phone,
+Show the code, and scan it. The code is good for one phone and 30 minutes. The phone then fetches the reports itself and opens them itself: the relay cannot. It can only look, not delete or hand in.
+One phone at a time; a new code, or Cut the phone off, ends the access of the phone before at once.
+
+While a phone is linked, `collect` leaves the reports (not the photos) on the relay until their 7 days are over, at most the newest 300. A phone that is not opened for longer than that misses some; a new code
+brings everything of the last 60 days. The key that opens reports is then on the phone too. If the phone is lost, cut it off on the laptop.
+
 ## If something is wrong
 
 - A phone with the code was lost: make a new code on the PC. The old one stops working, and phones with it are told to scan again.

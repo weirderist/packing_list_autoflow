@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="format-detection" content="telephone=no">
+<meta name="theme-color" content="#1f4e79">
+<meta name="robots" content="noindex">
+<title>Master control</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%231f4e79' d='M0 0h32v32H0z'/%3E%3Cpath fill='none' stroke='%23fff' stroke-width='3' d='M8 25V15m8 10V7m8 18v-7'/%3E%3C/svg%3E">
+<style>
+:root { --ink: #1b1f24; --soft: #4d5661; --line: #b9c0c8; --back: #f5f6f7; --accent: #1f4e79; --bad: #a11616; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; font: 17px/1.4 system-ui, Roboto, Arial, sans-serif; color: var(--ink); background: var(--back); overflow-wrap: anywhere; }
+h1, h2, h3, p, ul, ol, dl, dd { margin: 0; padding: 0; }
+header { background: var(--accent); color: #fff; padding: calc(12px + env(safe-area-inset-top)) 16px 12px; }
+h1 { font-size: 19px; font-weight: 600; }
+main { max-width: 760px; margin: 0 auto; padding: 16px 16px calc(32px + env(safe-area-inset-bottom)); }
+h2 { font-size: 22px; line-height: 1.25; font-weight: 600; }
+h3 { font-size: 18px; margin: 26px 0 8px; }
+p + p { margin-top: 6px; }
+.soft { color: var(--soft); }
+.bad { color: var(--bad); }
+button, select { font: inherit; font-weight: 600; min-height: 48px; padding: 8px 16px; border: 1px solid #7d8791; border-radius: 4px; background: #fff; color: var(--ink); touch-action: manipulation; }
+button:active { background: #e4e9ee; }
+button.main { background: var(--accent); border-color: var(--accent); color: #fff; }
+button:disabled { opacity: .55; }
+:focus-visible { outline: 3px solid #e0a100; outline-offset: 2px; }
+.state { display: flex; gap: 14px; align-items: center; justify-content: space-between; }
+.state div { flex: 1; }
+.numbers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; margin-top: 16px; background: var(--line); border: 1px solid var(--line); }
+.numbers div { background: #fff; padding: 10px 12px; }
+.numbers b { display: block; font-size: 29px; line-height: 1.15; font-weight: 600; font-variant-numeric: tabular-nums; }
+.numbers span { color: var(--soft); font-size: 15px; }
+.numbers .bad b { color: var(--bad); }
+.card { display: block; width: 100%; background: #fff; border: 1px solid var(--line); border-radius: 0; padding: 12px 14px; font-weight: 400; text-align: left; }
+.card + .card { border-top: 0; }
+.card b { font-weight: 600; }
+.card.new { box-shadow: inset 5px 0 var(--accent); }
+.card.new.error { box-shadow: inset 5px 0 var(--bad); }
+.card.new .what { font-weight: 600; }
+.card.asleep { color: var(--soft); }
+.card .top { display: flex; justify-content: space-between; gap: 10px; color: var(--soft); font-size: 15px; }
+.card dl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 10px; margin-top: 8px; }
+.card dt { color: var(--soft); font-size: 14px; }
+.card dd { font-variant-numeric: tabular-nums; font-weight: 600; }
+.row { display: flex; gap: 10px; flex-wrap: wrap; margin: 0 0 10px; }
+.row select { flex: 1; }
+.more { width: 100%; margin-top: 10px; }
+img { display: block; width: 100%; border: 1px solid var(--line); background: #fff; }
+pre { margin: 0; padding: 10px 12px; background: #fff; border: 1px solid var(--line); font: 13px/1.5 monospace; white-space: pre-wrap; max-height: 60vh; overflow: auto; }
+table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid var(--line); font-size: 15px; }
+th, td { text-align: left; padding: 7px 8px; border-top: 1px solid #dfe3e7; vertical-align: top; }
+th { color: var(--soft); font-weight: 600; }
+.number { text-align: right; font-variant-numeric: tabular-nums; }
+.reasons { margin: 10px 0 0 20px; }
+.steps { padding-left: 24px; margin-top: 14px; }
+.steps li { padding: 5px 0; }
+footer { margin-top: 34px; padding-top: 14px; border-top: 1px solid var(--line); display: grid; gap: 10px; }
+</style>
+</head>
+<body>
+<header><h1>Packing List Autoflow: master control</h1></header>
+<main id="view"><p>One moment</p><noscript><p>This page needs JavaScript. Open it in Chrome.</p></noscript></main>
+<script>
+"use strict";
+// The master control for the owner's phone. The laptop links it once with a QR code (relay/training.mjs phone). From then on this page fetches the reports of the offices from the relay
+// itself and opens them here: the relay cannot. It may only look: it can neither delete a report nor hand one in. Text from reports only ever goes into the page as text.
+// The numbers are worked out as in control/box.py; tests/test_control_phone.py compares both.
+const KINDS = { pressed: "Report button", error: "Fault in the program", page: "Fault on the page", question: "Same question again", halt: "Entering stopped", sheet: "Sheet needs a person", corrected: "Corrected by a person" };
+const ERRORS = ["error", "page", "question", "halt"], ACTIVE = 7, KEEP_DAYS = 90, RELAY_DAYS = 7;
+const RSA = { name: "RSA-OAEP", hash: "SHA-256" }, text = new TextDecoder(), subtle = crypto.subtle;
+const $ = (id) => document.getElementById(id);
+let link = null, reports = [], seen = new Set(), checked = 0, busy = "", fault = "", shown = "errors", all = false, open = null, addresses = [];
+
+// --- What this phone keeps. The key is stored in a way that lets this page use it, but nobody read it out.
+
+const base = new Promise((done, failed) => {
+  const ask = indexedDB.open("control", 1);
+  ask.onupgradeneeded = () => { ask.result.createObjectStore("reports", { keyPath: "id" }); ask.result.createObjectStore("photos", { keyPath: "id" }); ask.result.createObjectStore("notes"); };
+  ask.onsuccess = () => done(ask.result);
+  ask.onerror = () => failed(new Error("This phone does not let the page keep anything. Open it in Chrome, not in a private tab."));
+});
+async function store(names, mode, work) {
+  const change = (await base).transaction(names, mode);
+  const result = work(...[names].flat().map((n) => change.objectStore(n)));
+  await new Promise((done, failed) => { change.oncomplete = done; change.onerror = change.onabort = () => failed(new Error("The memory of this phone is full.")); });
+  return result?.result;
+}
+const note = (name, value) => store("notes", "readwrite", (s) => { s.put(value, name); });
+const noted = (name) => store("notes", "readonly", (s) => s.get(name));
+
+// --- Opening what comes from the relay
+
+const bytes = (base64) => Uint8Array.from(atob(base64.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+const hex = (data) => Array.from(data, (b) => b.toString(16).padStart(2, "0")).join("");
+const sha256 = async (data) => new Uint8Array(await subtle.digest("SHA-256", data));
+const url64 = (data) => btoa(String.fromCharCode(...data)).replace(/\+/g, "-").replace(/\//g, "_").replace("=", "");
+
+async function get(path, headers, method = "GET") {
+  let answer;
+  try { answer = await fetch("/v1/" + path, { method, headers }); } catch { throw new Error("There is no internet, or Cloudflare could not be reached."); }
+  if (answer.ok) return answer;
+  const error = new Error(answer.status === 429 ? "The free limit of Cloudflare for today is used up. Try again tomorrow." : `Cloudflare answered with a fault (${answer.status}). Try again later.`);
+  error.status = answer.status;
+  throw error;
+}
+const look = (path = "") => get(`view/${link.channel}${path}`, { "X-View-Secret": link.secret });
+
+async function keyOf(data) {
+  const inside = new Uint8Array(await subtle.decrypt(RSA, link.key, data.subarray(0, 256)));
+  return { raw: inside.slice(0, 32), channel: text.decode(inside.subarray(32)) };
+}
+/** The first two letters say whether it is a report or a training copy of a photo, which this page does not need. AES-GCM is AES-CTR, which starts at 2, and a seal. */
+async function isReport(data) {
+  const key = await subtle.importKey("raw", (await keyOf(data)).raw, "AES-CTR", false, ["decrypt"]), counter = new Uint8Array(16);
+  counter.set(data.subarray(256, 268));
+  counter[15] = 2;
+  return text.decode(await subtle.decrypt({ name: "AES-CTR", counter, length: 32 }, key, data.subarray(268, 270))) === "PK";
+}
+async function unsealed(id, data) {
+  const { raw, channel } = await keyOf(data), key = await subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
+  return new Uint8Array(await subtle.decrypt({ name: "AES-GCM", iv: data.subarray(256, 268), additionalData: new TextEncoder().encode(`2/${channel}/${id}`) }, key, data.subarray(268)));
+}
+
+/** The files in a zip file, each as a function that unpacks it. */
+function zip(data) {
+  const at = new DataView(data.buffer, data.byteOffset, data.byteLength), files = {};
+  let end = data.length - 22;
+  while (end >= 0 && at.getUint32(end, true) !== 0x06054b50) end--;
+  if (end < 0) throw new Error("no zip file");
+  for (let n = at.getUint16(end + 10, true), p = at.getUint32(end + 16, true); n > 0; n--) {
+    const [method, size, full, name, extra, comment, start] = [at.getUint16(p + 10, true), at.getUint32(p + 20, true), at.getUint32(p + 24, true), at.getUint16(p + 28, true), at.getUint16(p + 30, true), at.getUint16(p + 32, true), at.getUint32(p + 42, true)];
+    const from = start + 30 + at.getUint16(start + 26, true) + at.getUint16(start + 28, true), packed = data.subarray(from, from + size);
+    if (full <= 20 * 1024 * 1024) files[text.decode(data.subarray(p + 46, p + 46 + name))] = async () => method === 0 ? packed : new Uint8Array(await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer());
+    p += 46 + name + extra + comment;
+  }
+  return files;
+}
+
+const plain = (v) => v === null || v === undefined || v === false ? "" : String(v), local = (date) => new Date(date - date.getTimezoneOffset() * 6e4).toISOString().replace("T", " ").slice(0, 19);
+async function head(data, came) {
+  try {
+    const r = JSON.parse(text.decode(await zip(data)["report.json"]())), out = {};
+    for (const k of ["kind", "text", "at", "version", "windows", "pc"]) out[k] = plain(r[k]);
+    if (!/^\d{4}-\d\d-\d\d/.test(out.at)) throw new Error("no time");
+    if (out.kind === "usage") for (const k of ["total", "days", "supplier", "since", "seconds", "practice"]) out[k] = r[k];
+    else {
+      out.entered = {};
+      for (const s of [r.sheet, ...(r.recent || [])]) if (s && s.state === "entered" && s.updated) out.entered[s.id] = plain(s.updated);
+    }
+    return out;
+  } catch {
+    return { kind: "error", text: "This report cannot be opened: the file is damaged", at: local(new Date(came)), version: "", windows: "", pc: "unknown" };
+  }
+}
+const keep = async (id, data, came) => { const one = { id, data, head: await head(data, came) }; await store("reports", "readwrite", (s) => { s.put(one); }); return one; };
+
+// --- Linking and refreshing
+
+async function pair(code) {
+  const raw = bytes(code), secret = { "X-Pickup-Secret": hex(raw) }, here = url64(await sha256(raw)), found = [];
+  const key = await subtle.importKey("raw", await sha256(new Uint8Array([...new TextEncoder().encode("master control "), ...raw])), "AES-GCM", false, ["decrypt"]);
+  const waiting = (await (await get("photos", secret)).json()).photos;
+  for (const { id } of waiting) {
+    say(`Getting the reports, part ${found.length + 1} of ${waiting.length}`);
+    const data = new Uint8Array(await (await get("photos/" + id, secret)).arrayBuffer());
+    const all = new Uint8Array(await subtle.decrypt({ name: "AES-GCM", iv: data.subarray(0, 12), additionalData: new TextEncoder().encode(`control/${here}/${id}`) }, key, data.subarray(12)));
+    const size = new DataView(all.buffer).getUint32(0);
+    found.push({ about: JSON.parse(text.decode(all.subarray(4, 4 + size))), data: all.subarray(4 + size) });
+  }
+  const first = found.find((f) => f.about.link)?.about;
+  if (!first || found.length < first.parts || first.link.until < Date.now()) throw Object.assign(new Error("old"), { status: 410 });
+  for (const { about, data } of found) {
+    let from = 0;
+    for (const { name, size } of about.files) {
+      const id = name.match(/([0-9a-f]{32})\.zip$/)?.[1] ?? name;
+      await keep(id, data.slice(from, from += size), Date.now());
+    }
+  }
+  const { channel, private: secretKey, secret: mine } = first.link;
+  await note("link", { channel, secret: mine, key: await subtle.importKey("pkcs8", bytes(secretKey), RSA, false, ["decrypt"]), at: Date.now() });
+  const names = new Set(first.seen.map((n) => n.match(/([0-9a-f]{32})\.zip$/)?.[1] ?? n));
+  await note("seen", [...new Set([...(await noted("seen") || []), ...names])]);
+  await note("checked", Date.now());
+  navigator.storage?.persist?.().catch(() => {});
+  await get("photos", secret, "DELETE").catch(() => {});                                       // the code is used up
+}
+
+async function refresh() {
+  if (busy || !link) return;
+  fault = "";
+  try {
+    say("Looking for new reports");
+    const waiting = (await (await look()).json()).photos, have = new Set(reports.map((r) => r.id)), photos = new Set(await store("photos", "readonly", (s) => s.getAllKeys()));
+    const fresh = waiting.filter((w) => !have.has(w.id) && !photos.has(w.id));
+    for (const [n, { id, at }] of fresh.entries()) {
+      say(`Looking at ${n + 1} of ${fresh.length} new`);
+      try {
+        if (!await isReport(new Uint8Array(await (await look(`/${id}?start`)).arrayBuffer()))) { await store("photos", "readwrite", (s) => { s.put({ id, at }); }); continue; }
+        const data = await unsealed(id, new Uint8Array(await (await look("/" + id)).arrayBuffer()));
+        reports.push(await keep(id, data, at));
+      } catch (error) {
+        if (error.name !== "OperationError" && error.status !== 404) throw error;               // OperationError: rubbish that nobody can open. 404: it went away just now
+      }
+    }
+    const gone = Date.now() - 2 * RELAY_DAYS * 864e5, first = local(new Date(Date.now() - KEEP_DAYS * 864e5)), last = latest();
+    await store(["reports", "photos"], "readwrite", (r, p) => {
+      for (const one of reports) if (one.head.at < first && last[one.head.pc] !== one) r.delete(one.id);
+      p.openCursor().onsuccess = ({ target: { result: c } }) => { if (c) { if (c.value.at < gone) c.delete(); c.continue(); } };
+    });
+    reports = reports.filter((one) => one.head.at >= first || last[one.head.pc] === one);
+    missed = checked && Date.now() - checked > RELAY_DAYS * 864e5 ? checked : missed;
+    await note("checked", checked = Date.now());
+  } catch (error) {
+    fault = error.message;
+    if (error.status === 401 || error.status === 403 || error.status === 410) { link = null; await store("notes", "readwrite", (s) => { s.delete("link"); }); fault = ""; busy = ""; return unlinked("This phone is no longer linked"); }
+  }
+  busy = "";
+  main();
+}
+let missed = 0;
+
+// --- What the reports say together, as in control/box.py
+
+const whole = (v) => Number.isInteger(v) && v >= 0 ? v : 0;
+const sorted = () => reports.slice().sort((a, b) => a.head.at < b.head.at ? 1 : a.head.at > b.head.at ? -1 : a.id < b.id ? 1 : -1);
+const latest = () => { const out = {}; for (const r of sorted()) if (r.head.kind === "usage") out[r.head.pc] ??= r; return out; };
+function windows(version) {
+  const [a, b, build] = version.split(".").map(Number);
+  return !Number.isInteger(build) ? "" : { "6.1": "7", "6.2": "8", "6.3": "8.1" }[`${a}.${b}`] || (build >= 22000 ? "11" : "10");
+}
+function summary() {
+  const now = new Date(), back = (days) => local(new Date(now.getFullYear(), now.getMonth(), now.getDate() - days, 12)).slice(0, 10), today = back(0), week = back(6), asleep = local(new Date(now - ACTIVE * 864e5)), pcs = new Map();
+  for (const { head: r } of sorted()) {
+    if (!pcs.has(r.pc)) pcs.set(r.pc, { pc: r.pc, heard: r.at, version: r.version, windows: windows(r.windows), count: null, errors: 0, later: {} });
+    const pc = pcs.get(r.pc);
+    if (r.kind === "usage") pc.count ??= r;
+    pc.errors += ERRORS.includes(r.kind);
+    for (const [sheet, when] of Object.entries(r.entered || {})) if (when > (pc.later[sheet] || "")) pc.later[sheet] = when;
+  }
+  for (const pc of pcs.values()) {
+    const count = pc.count || {}, days = Object.entries(count.days || {}), total = count.total || {}, names = ["entered", "without"];
+    const span = (first) => Object.fromEntries(names.map((k) => [k, days.reduce((sum, [day, d]) => sum + (day >= first && d && typeof d === "object" ? whole(d[k]) : 0), 0)]));
+    Object.assign(pc, { supplier: plain(count.supplier), practice: Boolean(count.practice), seconds: count.seconds ?? null, active: pc.heard >= asleep,
+      waits: ["skipped", "retake", "unsure", "no_order"].reduce((sum, k) => sum + whole(total[k]), 0), done: { today: span(today), week: span(week), all: Object.fromEntries(names.map((k) => [k, whole(total[k])])) } });
+    for (const when of Object.values(pc.later)) if (when > (count.at || "")) for (const [name, first] of [["all", ""], ["week", week], ["today", today]]) if (when >= first) pc.done[name].entered++;      // a PC sends its count a while after the work, but a report at once
+  }
+  const list = [...pcs.values()], done = Object.fromEntries(["today", "week", "all"].map((s) => [s, { entered: list.reduce((n, p) => n + p.done[s].entered, 0), without: list.reduce((n, p) => n + p.done[s].without, 0) }]));
+  const problems = sorted().filter((r) => r.head.kind !== "usage").map((r) => ({ id: r.id, ...r.head, error: ERRORS.includes(r.head.kind), fresh: !seen.has(r.id) }));
+  return { pcs: list, installations: list.length, active: list.filter((p) => p.active).length, done, problems, errors: problems.filter((p) => p.error).length, new_errors: problems.filter((p) => p.error && p.fresh).length };
+}
+
+// --- The page
+
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) key === "class" ? node.className = value : key.startsWith("on") ? node.addEventListener(key.slice(2), value) : key in node ? node[key] = value : node.setAttribute(key, value);
+  node.append(...children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false).map((c) => c instanceof Node ? c : String(c)));
+  return node;
+}
+const button = (label, work, kind = "", more = {}) => el("button", { type: "button", class: kind, onclick: work, ...more }, label);
+const draw = (...nodes) => $("view").replaceChildren(...nodes.flat(Infinity).filter(Boolean));
+function when(at) {
+  if (!at) return "never";
+  const date = new Date(typeof at === "string" ? at.replace(" ", "T") : at), time = date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }), days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(date).setHours(0, 0, 0, 0)) / 864e5);
+  return days === 0 ? `today ${time}` : days === 1 ? `yesterday ${time}` : `${date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })} ${time}`;
+}
+const share = (d) => d.entered ? `${Math.round(100 * d.without / d.entered)} %` : "-";
+function say(what) { busy = what; if ($("busy")) $("busy").textContent = what; else if (link) main(); else draw(el("h2", { id: "busy", role: "status" }, what)); }
+
+function unlinked(title) {
+  open = null;
+  draw(el("h2", {}, title), el("ol", { class: "steps" }, ["On the laptop, open Master control and press Phone, then Show the code.", "Open the camera on this phone and point it at the code.", "Open the link that appears in Chrome."].map((t) => el("li", {}, t))),
+    reports.length > 0 && el("footer", {}, el("p", { class: "soft" }, `${reports.length} reports are still on this phone. They are shown again when it is linked.`), button("Delete them from this phone", forget)));
+}
+
+function main() {
+  if (!link) return unlinked("This phone is not linked");
+  if (open) return;
+  const s = summary(), cell = (n, name, kind = "") => el("div", { class: kind }, el("b", {}, n), el("span", {}, name)), fits = { errors: (p) => p.error, all: () => true }[shown] || ((p) => p.kind === shown);
+  const found = s.problems.filter(fits), few = all ? found : found.slice(0, 20), number = (key) => s.problems.filter({ errors: (p) => p.error, all: () => true }[key] || ((p) => p.kind === key)).length;
+  draw(el("section", { class: "state" }, el("div", {}, el("h2", { id: "busy", role: "status" }, busy || `Up to date ${when(checked)}`), fault && el("p", { class: "bad" }, fault + " What was here before is shown below."),
+      missed > 0 && el("p", { class: "bad" }, `Before today this phone last looked ${when(missed)}. Cloudflare keeps reports for 7 days, so some may be missing here. To get them, press Phone on the laptop again.`)), button("Refresh", refresh, "main", { disabled: Boolean(busy) })),
+    el("div", { class: "numbers" }, cell(s.done.today.entered, "entered today"), cell(s.done.week.entered, "in 7 days"), cell(s.done.all.entered, "in all"), cell(share(s.done.week), "no question, 7 days"), cell(share(s.done.all), "no question, all"), cell(`${s.active} of ${s.installations}`, "PCs active"),
+      cell(s.new_errors, "new errors", s.new_errors ? "bad" : ""), cell(s.errors, "errors in all"), cell(s.problems.length, "reports")),
+    el("h3", {}, "PCs"), s.pcs.length ? s.pcs.map((p) => el("section", { class: "card" + (p.active ? "" : " asleep") }, el("div", { class: "top" }, el("b", {}, p.pc + (p.supplier ? `, ${p.supplier}` : "") + (p.practice ? " (practice mode)" : "")), el("span", {}, when(p.heard))),
+      el("dl", {}, [["Today", p.done.today.entered], ["7 days", p.done.week.entered], ["All", p.done.all.entered], ["No question", share(p.done.all)], ["Waiting", p.waits], ["Errors", p.errors], ["Seconds a sheet", p.seconds === null ? "-" : Math.round(p.seconds)], ["Version", p.version], ["Windows", p.windows || "-"]]
+        .map(([name, value]) => el("div", {}, el("dt", {}, name), el("dd", {}, value)))))) : el("p", { class: "soft" }, "No PC has sent anything yet."),
+    el("h3", {}, "What went wrong"), el("div", { class: "row" }, el("select", { "aria-label": "Which reports", onchange: (e) => { shown = e.target.value; all = false; main(); } }, [["errors", "Errors"], ...Object.entries(KINDS).filter(([k]) => number(k)), ["all", "All"]].map(([k, name]) => el("option", { value: k, selected: k === shown }, `${name} (${number(k)})`))),
+      s.problems.some((p) => p.fresh) && button("Mark all as seen", async () => { for (const p of s.problems) seen.add(p.id); await note("seen", [...seen]); main(); })),
+    few.length ? few.map((p) => button([el("div", { class: "top" }, el("span", {}, `${KINDS[p.kind] || p.kind}, PC ${p.pc}`), el("span", {}, when(p.at))), el("div", { class: "what" }, p.text.length > 220 ? p.text.slice(0, 220) + " ..." : p.text)], () => history.pushState({ id: p.id, y: scrollY }, "") || show(p.id), `card${p.fresh ? " new" : ""}${p.error ? " error" : ""}`))
+      : el("p", { class: "soft" }, "Nothing."),
+    found.length > few.length && button(`Show ${found.length - few.length} more`, () => { all = true; main(); }, "more"),
+    el("footer", {}, el("p", { class: "soft" }, "The reports come from Cloudflare straight to this phone; the laptop may be off. Whoever can unlock this phone can see them."), button("Unlink this phone", forget)));
+}
+
+async function show(id) {
+  const one = reports.find((r) => r.id === id);
+  if (!one) return;
+  open = id;
+  for (const address of addresses.splice(0)) URL.revokeObjectURL(address);
+  if (!seen.has(id)) { seen.add(id); note("seen", [...seen]).catch(() => {}); }
+  let files = {}, r = {};
+  try { files = zip(one.data); r = JSON.parse(text.decode(await files["report.json"]())); } catch { }
+  const picture = async (name, title) => { if (!files[name]) return null; const data = await files[name](); addresses.push(URL.createObjectURL(new Blob([data], { type: "image/jpeg" }))); return data.length > 0 && [el("h3", {}, title), el("img", { src: addresses.at(-1), alt: title })]; };
+  const pictures = [await picture("window.jpg", "The window when Report was pressed"), await picture("photo.jpg", "Photo of the sheet"), await picture("erp.jpg", "The ERP at that moment")], log = files["log.txt"] ? text.decode(await files["log.txt"]()) : "";
+  if (open !== id) return;
+  const h = one.head, sheet = r.sheet?.sheet, kg = (g) => Number.isFinite(g) ? (g / 1000).toFixed(3) : "";
+  draw(button("Back", () => history.back()), el("h2", { style: "margin-top: 16px" }, KINDS[h.kind] || h.kind), el("p", { class: "soft" }, `PC ${h.pc}, ${when(h.at)}, version ${h.version}` + (r.sheet ? `, batch ${r.sheet.batch}, sheet ${r.sheet.pos}, order ${r.sheet.order_no || "not read"}` : "")),
+    el("ul", { class: "reasons" }, h.text.split("\n").filter(Boolean).map((t) => el("li", {}, t))), pictures[0], pictures[1],
+    sheet?.rows && [el("h3", {}, "What the program has"), el("p", { class: "soft", style: "margin-bottom: 8px" }, [sheet.order, sheet.style, sheet.colour, sheet.ship, sheet.box, `total ${sheet.total ?? "not read"}`].filter(Boolean).join(", ")),
+      el("table", {}, el("thead", {}, el("tr", {}, ["Cartons", "Size", "#Pcs", "#Gross", "#Net", "Not clear"].map((t) => el("th", { class: t[0] === "#" ? "number" : "" }, t.replace("#", ""))))),
+        el("tbody", {}, sheet.rows.map((x) => el("tr", {}, el("td", {}, x.first === x.last ? x.first : `${x.first} to ${x.last}`), el("td", {}, x.size), [x.pieces, kg(x.gross), kg(x.net)].map((n) => el("td", { class: "number" }, n)), el("td", {}, (x.doubts || []).join(", "))))))],
+    pictures[2], r.events?.length > 0 && [el("h3", {}, "What happened to the sheet"), el("pre", {}, r.events.join("\n"))],
+    r.recent?.length > 0 && [el("h3", {}, "The last sheets on this PC"), r.recent.map((s) => el("section", { class: "card" }, el("div", { class: "top" }, el("b", {}, `${s.batch}/${s.pos}, order ${s.order_no || "not read"}`), el("span", {}, when(s.updated))), el("p", {}, s.state), el("p", { class: "soft" }, [...(s.problems || []), ...(s.events || []).slice(-3)].join(" | "))))],
+    r.detail && [el("h3", {}, "Details"), el("pre", {}, r.detail)], log && [el("h3", {}, "Log of the program"), el("pre", {}, log)], files["page.html"] && el("p", { class: "soft", style: "margin-top: 20px" }, "The page as the person had it can be opened on the laptop."),
+    el("div", { style: "margin-top: 24px" }, button("Back", () => history.back())));
+  scrollTo(0, 0);
+  for (const pre of document.querySelectorAll("pre")) pre.scrollTop = pre.scrollHeight;
+}
+
+async function forget() {
+  if (!confirm("Delete all reports from this phone and unlink it?")) return;
+  await store(["reports", "photos", "notes"], "readwrite", (...all) => { for (const s of all) s.clear(); });
+  link = null; reports = []; seen = new Set(); checked = missed = 0;
+  unlinked("This phone is not linked");
+}
+
+let place = 0;
+addEventListener("popstate", (e) => { if (e.state?.id) return show(e.state.id); const y = place; open = null; main(); scrollTo(0, y); });
+addEventListener("scroll", () => { if (!open) place = scrollY; }, { passive: true });
+document.addEventListener("visibilitychange", () => { if (!document.hidden && link && Date.now() - checked > 6e4) refresh(); });      // opened again from the Home screen
+
+async function start() {
+  const code = location.hash.match(/^#([\w-]{43})$/)?.[1];
+  history.replaceState(null, "", location.pathname);                                            // the code does not stay in the history
+  let title = "This phone is not linked";
+  if (code) {
+    try { await pair(code); } catch (error) {
+      title = error.status === 410 || error.name === "OperationError" ? "This code is used up. Show a new one on the laptop" : `The phone could not be linked. ${error.message}`;
+    }
+    busy = "";
+  }
+  [link, reports, seen, checked] = [await noted("link"), await store("reports", "readonly", (s) => s.getAll()), new Set(await noted("seen") || []), await noted("checked") || 0];
+  if (!link) return unlinked(title);
+  if (code && title !== "This phone is not linked") fault = title + ".";
+  main();
+  if (!fault) refresh();
+}
+start().catch((error) => { busy = ""; draw(el("h2", {}, "This did not work"), el("p", { class: "bad" }, error.message)); });
+</script>
+</body>
+</html>

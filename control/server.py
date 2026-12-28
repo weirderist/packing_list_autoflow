@@ -9,7 +9,10 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
+
+from packflow.relay_client import qr_png
 
 from .box import ROOT, Box, folder
 
@@ -83,6 +86,7 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/state": self._json(box.state())
             elif url.path == "/api/report": self._json(box.one(ask.get("file", "")))
             elif url.path == "/api/picture": self._send(200, box.part(ask.get("file", ""), {"erp": "erp.jpg", "window": "window.jpg"}.get(ask.get("of"), "photo.jpg")), "image/jpeg")
+            elif url.path == "/api/qr" and box.link: self._send(200, qr_png(SimpleNamespace(link=box.link)), "image/png")
             elif url.path == "/api/page":          # a page from another PC: it may show itself and do nothing else
                 self._send(200, box.page(ask.get("file", "")), "text/html; charset=utf-8", {"X-Frame-Options": "SAMEORIGIN",
                            "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"})
@@ -100,6 +104,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/sync":
                 self.server.box.sync()
                 self._json(self.server.box.state())
+            elif self.path in ("/api/phone", "/api/phone-done", "/api/phone-off"):
+                fault = self.server.box.phone(self.path[5:])
+                self._json({"error": fault} if fault else self.server.box.state(), 409 if fault else 200)
             elif self.path == "/api/look":
                 self.server.box.look(None if body.get("all") else [str(n) for n in body.get("files") or []])
                 self._json({})

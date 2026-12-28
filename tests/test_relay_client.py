@@ -37,7 +37,7 @@ class FakeRelay(ThreadingHTTPServer):
 
     def __init__(self):
         super().__init__(("127.0.0.1", 0), Handler)
-        self.waiting, self.done, self.closed, self.log = {}, set(), set(), []
+        self.waiting, self.done, self.closed, self.log, self.viewers = {}, set(), set(), [], {}
         self.fail = []              # (method, what) for the next matching request: a status, "drop" before, "lost" after the work, "short"
         threading.Thread(target=self.serve_forever, args=(0.02,), daemon=True).start()
 
@@ -65,6 +65,8 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         if self.path == "/":
             return self.reply(200, (RELAY / "src/phone.html").read_bytes(), "text/html; charset=utf-8")
+        if self.path == "/control":
+            return self.reply(200, (RELAY / "src/control.html").read_bytes(), "text/html; charset=utf-8")
         if self.path == "/v1/training":
             return self.reply(404)      # like a relay that makes no training copies
         relay.log.append((self.command, self.path))
@@ -100,8 +102,18 @@ class Handler(BaseHTTPRequestHandler):
                 return 200, b""
             relay.waiting[channel, id] = (int(time.time() * 1000) + len(relay.log), body)
             return 201, b""
-        down = re.fullmatch(r"/v1/photos(?:/([0-9a-f]{32}))?", self.path)
+        if view := re.fullmatch(r"/v1/view/([\w-]{43})(?:/([0-9a-f]{32}))?(\?start)?", self.path):
+            channel, id, start = view.groups()
+            if self.command != "GET":
+                return 405, b""
+            if relay.viewers.get(channel, "") != rc._url64(hashlib.sha256(bytes.fromhex(self.headers.get("X-View-Secret", ""))).digest()):
+                return 403, b""
+            return self.waiting(channel, id) if not start else (200, self.waiting(channel, id)[1][:300])
         secret = self.headers.get("X-Pickup-Secret", "")
+        if self.path == "/v1/viewer" and secret:
+            relay.viewers[rc._url64(hashlib.sha256(bytes.fromhex(secret)).digest())] = body.decode()
+            return 204, b""
+        down = re.fullmatch(r"/v1/photos(?:/([0-9a-f]{32}))?", self.path)
         if not down or not re.fullmatch(r"[0-9a-f]{64}", secret):
             return (401 if down else 404), b""
         channel, id = rc._url64(hashlib.sha256(bytes.fromhex(secret)).digest()), down[1]
@@ -116,6 +128,10 @@ class Handler(BaseHTTPRequestHandler):
             if relay.waiting.pop((channel, id), None):
                 relay.done.add((channel, id))
             return 204, b""
+        return self.waiting(channel, id)
+
+    def waiting(self, channel, id):
+        relay = self.server
         if id:
             found = relay.waiting.get((channel, id))
             return (200, found[1]) if found else (404, b"")

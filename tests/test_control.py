@@ -174,7 +174,7 @@ def test_the_page(data, monkeypatch, tmp_path):
         expect(numbers.nth(1)).to_contain_text("3today7")
         expect(numbers.nth(2)).to_contain_text("1new1all")
         page.get_by_role("button", name="Sync").click()
-        expect(page.get_by_text("Cloudflare could not be reached. Check the internet, then press Sync again.")).to_be_visible()
+        expect(page.get_by_text("Cloudflare could not be reached. Check the internet, then try again.")).to_be_visible()
         row = page.locator("tr", has_text="TypeError")
         expect(row).to_contain_text("TypeError: <b>made up</b>")                           # text, never HTML
         row.get_by_role("button").click()

@@ -37,7 +37,24 @@ function syncPanel() {
         s.fault && el("p", { class: "bad" }, s.fault + (s.synced ? " What was collected before is shown below." : "")),
         came && (what ? el("p", {}, `New: ${what}.`) : !s.fault && el("p", {}, "Nothing new was waiting.")),
         el("p", { class: s.overdue ? "bad" : "" }, s.overdue ? "The last sync is almost a week ago. Cloudflare keeps things for 7 days only: press Sync now." : "Cloudflare keeps things for 7 days, so press Sync at least once a week. Nothing runs in between.")]),
-    el("div", { class: "buttons" }, button("Sync", sync, "main big", { disabled: busy })));
+    el("div", { class: "buttons" }, button("Phone", () => phone(), "", { disabled: busy }), button("Sync", sync, "main big", { disabled: busy })));
+}
+
+/** One phone may look at the same things from anywhere. It fetches them from Cloudflare itself, this PC may be off. */
+function phone(code = false, busy = "") {
+  const ask = (path, text, then) => async () => {
+    say("");
+    phone(code, text);
+    try { state = await api(path, {}); then(); } catch (error) { phone(); say(error.message); }
+  };
+  draw(el("section", { class: "panel" }, el("div", { class: "grow" }, el("h2", {}, busy || "Master control on your phone"),
+      el("p", {}, state.phone ? `A phone is linked since ${when(state.phone)}.` : "No phone is linked."),
+      el("p", {}, "The phone gets the reports from Cloudflare by itself, also when this PC is off. One phone at a time: a new code cuts off the phone before it.")),
+    !busy && el("div", { class: "buttons" }, code ? button("Done", ask("phone-done", "One moment", main), "main big")
+      : [button("Back", main), state.phone && button("Cut the phone off", ask("phone-off", "One moment", () => phone())), button("Show the code", ask("phone", "Preparing the code", () => phone(true)), "main big")])),
+    code && !busy && el("div", { class: "code" }, el("img", { src: "/api/qr?" + Date.now(), alt: "QR code for your phone" }),
+      el("ol", {}, ["Open the camera on your phone and point it at the code.", "Open the link in Chrome and wait until the numbers are there.", "In Chrome, open the menu at the top right and choose Add to Home screen. From then on the icon opens it.", "Press Done here."].map(t => el("li", {}, t)),
+        el("p", { class: "quiet" }, "The code is good for one phone and for 30 minutes. Do not send it to anybody: whoever has it can see every report."))));
 }
 
 async function sync() {
