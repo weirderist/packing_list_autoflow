@@ -505,9 +505,9 @@ def test_a_corner_of_the_printed_lines_is_no_number_beside_a_box_size():
     assert not forms._of_a_line((1600, 670, 24, 40, 100), room)         # thin, but it touches nothing
 
 
-def box_row(first="40x30x90", second="0TO020", counts=("111", "11111"), others=()):
+def box_row(first="40x30x90", second="0TO020", counts=("111", "11111"), others=(), old=False):
     """_boxes_in_print() for a drawn page. In the row above the names stand 1 stroke (the first printed size), 3 (its number), 4 (the second size) and 5 (its number)."""
-    page = straighten(drawn([("1", "", counts[0], "1111", counts[1], "")] + [("1", "11", "111", "1111", "11111", "111111")] + [("1", "36", "2x9", "18", "9.2", "8.2")] * 4, SIX))
+    page = straighten(drawn([("1", "", counts[0], *([""] * old), "1111", counts[1], *([""] * (not old)))] + [("1", "11", "111", "1111", "11111", "111111")] + [("1", "36", "2x9", "18", "9.2", "8.2")] * 4, SIX))
     edges, ink = forms.uprights(page), lines.clean_ink(page, lines.LOOKS[0], {})
     top = min(r for r, _ in forms.boxes(page, edges, ink)) + 2
     table = forms.Table(rows=[*range(top, top + 4)], cartons=0, size=1, count=2, total=3, gross=4, net=5)
@@ -524,6 +524,8 @@ def test_the_box_sizes_printed_on_our_own_table_are_known_by_their_place():
     both = [(40, 30, 40), (40, 30, 20)]
     assert box_row() == both and box_row("BOX:40x308401") == both
     assert box_row(counts=("111", "")) == both[:1] and box_row(counts=("", "11111")) == both[1:]             # only the sizes that have a number of cartons
+    assert box_row(old=True) == both and box_row(counts=("111", ""), old=True) == both[:1]                    # the first print has the second size one column further right
+    assert forms._box_size(["40x30x00", "40x30x00"]) == (None, False) and forms._box_size(["40x30x40"] * 2) == ((40, 30, 40), True)
     assert box_row("THE SAME") == []                                                                          # nothing like the print of our table
     assert box_row("60x30x40", others=("60x30x40", "")) == []                                                 # two readers see another size: another print
 

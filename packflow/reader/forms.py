@@ -533,10 +533,12 @@ def _boxes_in_print(page: Page, table: Table, edges: list[np.ndarray], ink: np.n
     rooms, inside, written, (stats, _, _) = _rooms(page, int(min(foot + 0.5 * PITCH, page.image.shape[0])), ink)
     at = [float(e[min(int(foot), len(e) - 1)]) for e in edges]
     row = [k for k in inside if 0.5 * PITCH < foot - rooms[k, 1] - rooms[k, 3] < 1.4 * PITCH and rooms[k, 3] < 1.2 * PITCH]
+    between = lambda k, left, right: at[left] - 0.25 * PITCH < rooms[k, 0] and rooms[k, 0] + rooms[k, 2] < at[right] + 0.25 * PITCH
+    cut = lambda ids: written(ids, 0, page.image.shape[0])
     out, near = [], False
-    for size, (a, b, c) in zip(IN_PRINT, ((0, 2, 3), (3, 4, 5))):
-        between = lambda k, left, right: at[left] - 0.25 * PITCH < rooms[k, 0] and rooms[k, 0] + rooms[k, 2] < at[right] + 0.25 * PITCH
-        cut = lambda ids: written(ids, 0, page.image.shape[0])
+    # The second size is printed above TOTAL, or above GROSS WT on the first print of the table (then nothing stands above TOTAL).
+    second = (3, 4, 5) if cut([i for k in row if between(k, 3, 4) for i in inside[k] if not _of_a_line(stats[i], rooms[k])]) is not None else (4, 5, 6)
+    for size, (a, b, c) in zip(IN_PRINT, ((0, 2, 3), second)):
         if (name := cut([i for k in row if between(k, a, b) for i in inside[k]])) is None:
             return []
         texts = look(name)
@@ -925,4 +927,6 @@ def _box_size(texts: Sequence[str]) -> tuple[tuple[int, int, int] | None, bool]:
     if not found:
         return None, False
     size, times = found.most_common(1)[0]
+    if min(size) < 10:                                                  # 40x30x00: no box, and nobody could get past it with Enter anyway
+        return None, False
     return size, times >= 2 and size in BOXES.values()

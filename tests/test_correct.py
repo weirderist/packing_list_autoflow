@@ -426,3 +426,6 @@ def test_enter_anyway_is_not_stopped_by_a_box_size_that_was_misread():
     fixed, answer = anyway(rec, form)
     assert fixed.box == "40x30x40, 40x30x20" and checks.FORCED + "box size 40x30x40, 40x30x20, as the weights say" in answer["confirmed"]
     assert anyway(rec, {**form, "box": "50x30x40"})[0] is None                               # what a person typed is never changed
+    sheet.box, sheet.doubts = "40x30x40", []                                                 # one of the two printed sizes was not seen at all, and the other was clear
+    rec, form = record(sheet), correct.as_form(record(sheet))
+    assert anyway(rec, form)[0].box == "40x30x40, 40x30x20"

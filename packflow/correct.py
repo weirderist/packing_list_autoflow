@@ -80,7 +80,7 @@ def judge(record: dict, form: dict, orders: Mapping[str, list[str]] = MappingPro
     if same and same[0].text in said:                                                       # yes: from here on it is the ERP's spelling
         sheet.colour, sheet.doubts = checks.SAME_COLOUR.fullmatch(same[0].text)[2], [d for d in sheet.doubts if d != "colour"]
     by_weight = ""
-    if not problems and anyway and record["sheet"] and "box size" in old.doubts and sheet.box == old.box and (by_weight := checks.box_by_weight(sheet)):
+    if not problems and anyway and record["sheet"] and sheet.box == old.box and ("box size" in old.doubts or {*(checks.box_sizes(sheet.box) or [])} <= {*checks.BOXES.values()}) and (by_weight := checks.box_by_weight(sheet)):
         sheet.box = by_weight
     if not problems:
         problems = same + checks.check(sheet)
