@@ -61,6 +61,7 @@ def test_one_total_for_two_lines_is_no_slip():
     found = solved({(2, "total"): 90 + 12, (3, "total"): 90 + 12})
     assert values(found) == PAGE and not any(s.slip for s in found)
     assert [s.slip for s in solved({(2, "total"): 190})] == ["", "", "total", ""]          # 5 x 18 = 190
+    assert not any(s.slip for s in solved({(2, "total"): [190, 190, 19, 197]}))             # spoilt
 
 
 def test_carton_numbers_that_contradict_their_count_are_asked():

@@ -48,6 +48,11 @@ class Cell:
         value, times = both.most_common(1)[0] if both else (None, 0)
         return value if 2 * times > sum(both.values()) else None
 
+    def alike(self, value) -> bool:
+        """Did nearly every look see this one?"""
+        both = self.votes[0] + self.votes[1]
+        return 4 * both[value] >= 3 * sum(both.values())
+
     def otherwise(self, value):
         """What stands there plainly in place of `value`: both kinds of reader saw it, and nobody saw `value` itself, or nearly every look saw the other. None: nothing."""
         both = self.votes[0] + self.votes[1]
@@ -153,10 +158,10 @@ def solve(lines: Sequence[Line], totals: Mapping[int, float], boxes: int = 0) ->
 
 def _slip(line: Line, way: Way, first: int, last: int) -> str:
     """Which value does the paper plainly have in another way? A number with a stroke behind it (254 for 25 and a bracket) is none, nor "8" for 4-8. A line total is
-    typed nowhere, but a slip is asked there too: 10 x 9 = 190 (the owner, 29 December 2026)."""
+    typed nowhere, but a slip is asked there too: 10 x 9 = 190 (the owner, 29 December 2026); 125, 12 and 127 for 1350 is a spoilt number."""
     for name, cell, value in (("pieces", line.pieces, way.pieces), ("cartons", line.cartons, way.cartons), ("total", line.total, way.total)):
         other = cell.otherwise(value)
-        if other is not None and not str(other).startswith(str(value)):
+        if other is not None and not str(other).startswith(str(value)) and (name != "total" or len(str(other)) == len(str(value)) or cell.alike(other)):
             return name
     other = line.numbers.otherwise((first, last))
     return "first" if other is not None and other != (last, last) and not (other[0] == other[1] and str(other[0]) == f"{first}{last}") else ""
