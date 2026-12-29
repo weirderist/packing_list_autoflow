@@ -676,6 +676,8 @@ def upside_down(page: Page) -> Page:
                    margin_x=0, turned=(page.turned + 180) % 360, at_edge=page.at_edge[::-1])
 
 
+RIM = 8                 # so many white columns has a crop on both sides (lines._crop)
+WITH_TOTAL = re.compile(r"\W*\d{0,3} ?[X×*] ?\d{1,3} ?[=\-.>]+ ?\d{1,5}\W*")       # "30 x 27 = 810" in one box
 PRODUCT = re.compile(r"\W*(\d{1,3}) ?[X×*] ?(\d{1,3})\W*")
 
 
@@ -731,6 +733,7 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
         ahead([(m, crop, "carton") for at in which for crop in crops[at] for m in some])
         return {at: [read(m, crop)[1].text for crop in crops[at] for m in some] for at in which}
 
+    cut_at: dict[int, tuple[int, int]] = {}
     own_pieces, both = len(edges) - 1, -1                               # the number of a column that is not on the paper, for forms with "4 x 16" in one box
     for some in (models[:2], models)[:1 + (len(models) > 2)]:
         texts = seen_by(some, crops)
@@ -738,11 +741,20 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
         if table := understand(texts if both < 0 else in_two(texts, both, own_pieces), len(edges) - (both < 0)):
             break
     else:
-        return None
+        column = _with_totals(texts)
+        if column < 0:
+            return None
+        some = models[:2]
+        cut_at = _between(cuts[LOOKS[0]], column, lambda crop: looks(crop, some))
+        cuts[LOOKS[0]] = _apart(cuts[LOOKS[0]], column, cut_at)
+        crops.update({at: [cuts[LOOKS[0]][at][1]] for r in cut_at for at in ((r, column), (r, column + 1))})
+        both, texts = column, seen_by(models, crops)
+        if not (table := understand(in_two(texts, both, own_pieces), len(edges))):
+            return None
     small = [models[0], models[min(1, len(models) - 1)], models[-1]]
     above, printed = clean_ink(page, LOOKS[0], shared), lambda crop: looks(crop, small, ("header",))
     own = own_readers() if _is_ours(page, table, both, edges, above, printed) else []
-    proven = bool(own) and not _not_the_tested_one(page, table, above, printed)
+    proven = bool(own) and not cut_at and not _not_the_tested_one(page, table, above, printed)
     readers = [*own, *models[2:4]] if own else models                   # who reads the values; the printed names stay with the readers that know them
     tidy = bool(own) and not proven                                     # the table with its own safety test is read exactly as it was tested
     if tidy:
@@ -799,7 +811,7 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
     def cell_of(look: int, r: int, c: int) -> tuple | None:
         cut = LOOKS[look].cut
         if cut not in cuts:
-            cuts[cut] = boxes(page, edges, clean_ink(page, cut, shared))
+            cuts[cut] = _apart(boxes(page, edges, clean_ink(page, cut, shared)), both, cut_at)
         return cuts[cut].get((r, c))
 
     def box(look: int, model, r: int, c: int) -> tuple[np.ndarray, Text] | None:
@@ -895,6 +907,48 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
         if NAMES["gross"] not in sheet.rows[i].doubts:
             sheet.rows[i].doubts.append(NAMES["gross"])
     return sheet, places
+
+
+def _with_totals(texts: dict[tuple[int, int], list[str]]) -> int:
+    """The column with "30 x 27 = 810" in one box, while the next one only has a total for two lines with a bracket (29 December 2026). -1: there is none."""
+    found = Counter(c for (_, c), seen in texts.items() if any(WITH_TOTAL.fullmatch(t.upper()) for t in seen))
+    return found.most_common(1)[0][0] if found and found.most_common(1)[0][1] >= ROWS else -1
+
+
+def _between(cells: dict, column: int, look: Callable) -> dict[int, tuple[int, int]]:
+    """Row -> where the = or the arrow of "30 x 27 = 810" begins and ends on the page. Only where both sides say the same: a line that does not multiply out is left whole."""
+    out = {}
+    for (r, c), ((left, *_), crop) in cells.items():
+        if c != column:
+            continue
+        dark = crop < 170
+        ink = np.flatnonzero(dark.any(0))
+        if not len(ink):
+            continue
+        groups = np.split(ink, np.flatnonzero(np.diff(ink) > 3) + 1)
+        high = [int(np.ptp(np.flatnonzero(dark[:, g[0]:g[-1] + 1].any(1)))) + 1 for g in groups]
+        for k in sorted(range(2, len(groups) - 1), key=lambda k: high[k]):              # the = is low as a rule, but a stroke of the line above may stand in it
+            a, b = int(groups[k][0]), int(groups[k][-1]) + 1
+            products = {int(m[1]) * int(m[2]) for t in look(crop[:, :a]) if (m := PRODUCT.fullmatch(t.upper()))}
+            if products and products & _numbers(look(crop[:, b:])):
+                out[r] = left + a - RIM, left + b - RIM
+                break
+    return out
+
+
+def _apart(cells: dict, column: int, cut_at: dict[int, tuple[int, int]]) -> dict:
+    """The boxes with what stands behind the = moved into the next column, in place of the total for two lines."""
+    out = dict(cells)
+    for r, (a, b) in cut_at.items():
+        out.pop((r, column + 1), None)
+        if cell := cells.get((r, column)):
+            (x, y, w, h), crop = cell
+            for c, one, start in (column, crop[:, :max(0, a - x + RIM)], x), (column + 1, crop[:, max(0, b - x + RIM):], b):
+                if one.shape[1] > 8 and (one < 170).any():
+                    out[r, c] = (start, y, one.shape[1], h), one
+                elif c == column:
+                    out.pop((r, c), None)
+    return out
 
 
 def _one_total_for_two(table: Table, number: dict[tuple[int, int], set[int]], pieces: int) -> dict[int, int]:

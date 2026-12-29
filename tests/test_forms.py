@@ -609,3 +609,22 @@ def test_wide_gaps_and_a_curly_bracket_are_taken_out_of_a_box():
     box[:, 340:] = 255
     assert strokes(forms._closer(box, brace=True)) == 4                                             # no bracket: every digit stays
     assert forms._closer(np.full((60, 90), 255, np.uint8)).shape == (60, 90)
+
+
+def test_cartons_pieces_and_their_product_in_one_box_are_taken_apart():
+    seen = {(5, 2): ["8X20-240", "x20=2407"], (6, 2): ["1x5-5"], (7, 2): ["30x27-810", "30X27=8.10"], (7, 3): ["827"], (5, 3): ["245"]}
+    assert forms._with_totals(seen) == 2
+    assert forms._with_totals({at: some for at, some in seen.items() if at != (6, 2)}) == -1           # two lines prove nothing
+    assert forms._with_totals({(r, 2): ["30x27"] for r in range(9)}) == -1                             # the agreed way, without the product
+
+    crop = np.full((50, 300), 255, np.uint8)                                                            # five signs: 4 x 5 = 20, a stroke of the line above stands in the =
+    for x, end in ((8, 30), (50, 70), (90, 110), (150, 180), (220, 292)):
+        crop[10:40, x:end] = 0
+    look = lambda some: [{150: "4 X 5", 90: "4X", 50: "4", 220: "4X5-"}.get(some.shape[1], {120: "20", 190: "5-20"}.get(some.shape[1], ""))]
+    cells = {(5, 2): ((400, 70, 284, 40), crop), (5, 3): ((800, 70, 60, 40), crop), (6, 2): ((400, 130, 284, 40), crop[:, :60])}
+    cut_at = forms._between(cells, 2, look)
+    assert cut_at == {5: (542, 572)}
+    apart = forms._apart(cells, 2, cut_at)
+    assert apart[5, 2][1].shape[1] == 150 and apart[5, 3][1].shape[1] == 120 and apart[5, 3][0][0] == 572
+    assert apart[6, 2] is cells[6, 2]                                                                   # no product behind it: the box stays whole
+    assert forms._between(cells, 2, lambda some: ["4 X 5"] if some.shape[1] == 150 else ["240"]) == {}  # a slip of the writer: 4 x 5 is not 240
