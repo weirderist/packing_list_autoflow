@@ -75,6 +75,12 @@ def test_a_wrong_total_whose_last_digit_looked_like_a_bracket_is_a_slip():
     assert not any(s.slip for s in solved({(2, "total"): [109, 109, 10, 17]}))
 
 
+def test_a_small_total_that_nobody_sees_is_a_slip():
+    assert [s.slip for s in solved({(1, "total"): [15, 415, 115, 415]})] == ["", "total", "", ""]             # 1 x 5
+    assert not any(s.slip for s in solved({(1, "total"): [51, 57, 5, 51]})) and not any(s.slip for s in solved({(1, "total"): [51, 8, 57, 8]}))
+    assert not any(s.slip for s in solved({(1, "total"): 5 + 90, (2, "total"): None}))                       # one total for two lines
+
+
 def test_carton_numbers_that_contradict_their_count_are_asked():
     """29 December 2026: "8-28" beside 20 cartons, "29" for the next one, "30-52" beside 24."""
     found = solved({(2, "numbers"): (8, 13), (3, "numbers"): (14, 14), (2, "pieces"): 17, (2, "total"): 85}, SUM - 5)

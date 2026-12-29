@@ -163,6 +163,9 @@ def _slip(line: Line, way: Way, first: int, last: int) -> str:
         other = cell.otherwise(value)
         if other is not None and not str(other).startswith(str(value)) and (name != "total" or len(str(other)) == len(str(value)) or cell.alike(other, cut=True)):
             return name
+    both = line.total.votes[0] + line.total.votes[1]
+    if way.total < 10 and sum(both.values()) > 2 and all(v >= 10 and not str(v).startswith(str(way.total)) for v in both):
+        return "total"                                                  # 1 x 5 = 15 was seen as 15, 115 and 415: nobody agrees on what it is, but nobody sees a 5 (a made-up page, 29 December 2026)
     other = line.numbers.otherwise((first, last))
     return "first" if other is not None and other != (last, last) and not (other[0] == other[1] and str(other[0]) == f"{first}{last}") else ""
 
