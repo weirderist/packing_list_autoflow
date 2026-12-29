@@ -533,12 +533,13 @@ def _by_its_place(rooms: np.ndarray, inside: dict[int, list[int]], written: Call
     def beside(row: int) -> tuple[np.ndarray | None, int]:
         """What stands behind the name in this row, counted from the first BOX SIZE, CARTONS; and the box where it ends."""
         middle = y + b / 2 + row * step
-        here = sorted((k for k in inside if abs(rooms[k, 1] + rooms[k, 3] / 2 - middle) < 0.35 * step and rooms[k, 3] < 1.3 * step), key=lambda k: rooms[k, 0])
+        # Writing that crosses the line between two rows makes one box of them; written() takes only what stands in this row.
+        here = sorted((k for k in inside if rooms[k, 1] < middle < rooms[k, 1] + rooms[k, 3] and rooms[k, 3] < 2.4 * step), key=lambda k: rooms[k, 0])
         start = next((k for k in here if abs(rooms[k, 0] - x - a) < 0.4 * PITCH), None)
         if start is None:
             return None, -1
         ids = _behind_a_stroke(rooms, {k: inside[k] for k in here}, start, columns) or inside[start]
-        return written(ids, middle - 0.6 * step, middle + 0.6 * step), max((k for k in here if set(inside[k]) & set(ids)), key=lambda k: rooms[k, 0])
+        return written(ids, middle - 0.5 * step, middle + 0.5 * step), max((k for k in here if set(inside[k]) & set(ids)), key=lambda k: rooms[k, 0])
 
     known = {name for name, _ in head}
     more = []
@@ -571,9 +572,26 @@ def _boxes_in_rows(cells: dict, end: int, column: int, look: Callable, head: lis
             packed.append(("BOX", cells[r, column][1]))
             if (r, column + 1) in cells:
                 packed.append(("CARTONS", cells[r, column + 1][1]))
-    if sum(name == "BOX" for name, _ in packed) <= sum(name == "BOX" for name, _ in head):
+    many = lambda some: (sum(name == "BOX" for name, _ in some), sum(name == "CARTONS" for name, _ in some))
+    if many(packed) <= many(head):
         return head
     return [(name, crop) for name, crop in head if name not in ("BOX", "CARTONS")] + packed
+
+
+def _total_below(page: Page, table: Table, edges: Sequence[np.ndarray]) -> np.ndarray | None:
+    """The page total, written under the table because every line was used (an office, 29 December 2026: `image` ends in the middle of it). The topmost writing under the column of the totals."""
+    from .lines import LOOKS, _crop, _strokes, clean_ink
+    if (strip := vars(page).get("below")) is None:
+        return None
+    ink = clean_ink(replace(page, image=strip, rules=[], red_y=-PITCH // 2, seen=np.full(strip.shape[:2], 255, np.uint8)), LOOKS[0]).copy()
+    parts, stats, middle, good = _strokes(ink)
+    left, right = float(edges[table.total][-1]) - 0.3 * PITCH, float(edges[table.total + 1][-1]) + 0.3 * PITCH
+    ids = [int(i) for i in np.flatnonzero(good) if left < stats[i, 0] + stats[i, 2] / 2 < right and 0.2 * PITCH < stats[i, 3] < 1.4 * PITCH]
+    if not ids:
+        return None
+    first = min(middle[i] for i in ids)
+    ids = [i for i in ids if middle[i] < first + 0.6 * PITCH]
+    return found[1] if len(ids) >= 2 and (found := _crop(ink, np.isin(parts, ids), 0, 0)) else None
 
 
 def _wrong_product(looks: Sequence, total: int) -> bool:
@@ -883,6 +901,12 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
                                                             if a * b in number.get((r, table.total), ())), (0, 0))])
     # Below the lines stand sums of one size, and the total of the page: the one that the lines add up to, or the largest.
     sums = [r for r in sums if whole in number[r, table.total]][:1] or sorted(sums, key=lambda r: -max(number[r, table.total]))[:1]
+    under: dict = {}
+    if tidy and not sums and (crop := _total_below(page, table, edges)) is not None:
+        seen, r = [read(m, crop)[1].text for m in readers], max(r for r, _ in texts) + 9
+        value, times = Counter(n for t in seen for n in _numbers([t])).most_common(1)[0] if any(_numbers([t]) for t in seen) else (0, 0)
+        if 4 * times >= 3 * len(seen) and value >= whole > 0.6 * value:          # a line that was not read may be missing in `whole`; anything else down there is a note
+            texts[r, table.total], number[r, table.total], under[r, table.total], sums = seen, _numbers(seen), ((0, 0, *crop.shape[::-1]), crop), [r]
     # Without the names of the columns. The rows of the heading may be lower than those of the table, and then the first line that is counted stands below these names.
     top = page.rules[table.rows[0] - 2] if table.rows[0] > 1 else max(0.0, page.rules[0] + (table.rows[0] - 2) * (page.rules[1] - page.rules[0]))
     head = _heading(page, top, clean_ink(page, LOOKS[0], shared), lambda crop: looks(crop, models), edges if proven else (), edges if tidy else ())
@@ -921,6 +945,8 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
                 above = "" if here == '"' else here
 
     def cell_of(look: int, r: int, c: int) -> tuple | None:
+        if (r, c) in under:
+            return under[r, c]
         cut = LOOKS[look].cut
         if cut not in cuts:
             cuts[cut] = _apart(boxes(page, edges, clean_ink(page, cut, shared)), both, cut_at)
@@ -1196,9 +1222,14 @@ def _so_many(texts: Sequence[str], alone: bool) -> int:
     """The number of cartons beside a box size, or behind it: "40x30x40 = 53". 0 when fewer than half of the looks agree."""
     form = r"\D{0,2}(\d{1,3})\D{0,2}" if alone else r".*X ?\w{1,4} ?= ?(\d{1,3})\W*|.*X.*X ?\w{1,4} ?[\-:.] ?(\d{1,3})\W*"
     word = r".*X.*X ?\d\d ?[=\-:.] ?(\d{1,3}?)\W*[0378B][0O]\W?X\W*"          # "= 37 BOX": 3700X, 3730X, 37.80X
-    found = Counter(int(m[m.lastindex]) for t in texts if (m := re.fullmatch(form, t.upper().replace("×", "X").strip()) or not alone and re.fullmatch(word, t.upper().replace("×", "X").strip())))
+    texts = [t.upper().replace("×", "X").strip() for t in texts]
+    found = Counter(int(m[m.lastindex]) for t in texts if (m := re.fullmatch(form, t)))
     n, times = found.most_common(1)[0] if found else (0, 0)
-    return n if 2 * times >= len(texts) else 0
+    if 2 * times >= len(texts):
+        return n
+    said = Counter(int(m[1]) for t in texts if (m := re.fullmatch(word, t))) if not alone else None        # "03 BOX" was 3330X for five looks of eight: with the word behind it nearly all have to agree
+    n, times = said.most_common(1)[0] if said else (0, 0)
+    return n if 4 * times >= 3 * len(texts) else 0
 
 
 def _box_size(texts: Sequence[str]) -> tuple[tuple[int, int, int] | None, bool]:

@@ -307,6 +307,8 @@ def straighten(img: np.ndarray, turn: bool = True) -> Page:
     top, bottom = max(0, int(rows[0] - 6 * pitch)), min(h, int(rows[-1] + pitch))
     scale = PITCH / float(np.median(np.diff(rows)))
     size = (int((right - left) * scale), int((bottom - top) * scale))
+    low, end = int(rows[-1] + 0.15 * pitch), min(h, int(rows[-1] + 3 * pitch))
+    below = tuple(cv2.resize(m[low:end, left:right], (size[0], int((end - low) * scale)), interpolation=cv2.INTER_LINEAR) for m in maps) if end - low > 0.5 * pitch else None
     maps = tuple(cv2.resize(m[top:bottom, left:right], size, interpolation=cv2.INTER_LINEAR) for m in maps)
     rules = [round((y - top) * scale) for y in rows]
     # Second, finer pass on the page alone: the first one also had to fit the table and the page next to it.
@@ -323,7 +325,10 @@ def straighten(img: np.ndarray, turn: bool = True) -> Page:
     # The first ruled line is always one line below the red one. When it was too faint to see, two lines of writing would be read as one.
     while (first := next((y for y in rules if y > red_y + 0.45 * PITCH), 0)) > red_y + 1.6 * PITCH:
         rules = sorted([*rules, first - PITCH])
-    return Page(image, rules, red_y, margin_x, seen, turned, pitch, brightness, (left <= 2, right >= w - 2))
+    page = Page(image, rules, red_y, margin_x, seen, turned, pitch, brightness, (left <= 2, right >= w - 2))
+    if below:                                                           # what stands under the last line, of which `image` shows only a part: see forms._total_below()
+        vars(page)["below"] = cv2.remap(flat, *below, cv2.INTER_CUBIC, borderValue=(245, 245, 245))
+    return page
 
 
 def sharpness(page: Page) -> float:

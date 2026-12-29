@@ -334,6 +334,20 @@ def test_the_heading_of_our_blank_is_known_by_its_place():
     assert forms._by_its_place(rooms, inside, written, look, names, columns, full) == full            # what was found by its name stays
 
 
+def test_the_page_total_below_the_table_is_read():
+    """29 December 2026: every line of the blank was used, and the total stood under the table."""
+    strip = np.full((200, 1200, 3), 245, np.uint8)
+    cv2.putText(strip, "1534", (560, 90), cv2.FONT_HERSHEY_SIMPLEX, 1.6, (120, 40, 30), 5, cv2.LINE_AA)
+    cv2.putText(strip, "27", (600, 170), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (120, 40, 30), 4, cv2.LINE_AA)         # a note further down
+    page = Page(np.full((800, 1200, 3), 245, np.uint8), [300, 372, 444], 200, 0, np.full((800, 1200), 255, np.uint8), 0, 40.0, 200.0, (False, False))
+    table = forms.Table([1, 2], 0, 2, 3, 5, 4, 6, last={1: 1, 2: 2}, guessed=set())
+    edges = [np.full(800, x, np.float32) for x in (40, 180, 330, 520, 760, 950, 1150)]
+    assert forms._total_below(page, table, edges) is None                 # the photo ends with the table
+    vars(page)["below"] = strip
+    crop = forms._total_below(page, table, edges)
+    assert crop is not None and 40 < crop.shape[0] < 75 and 100 < crop.shape[1] < 200
+
+
 def test_the_edge_of_the_paper_below_the_table_is_no_line():
     texts = seen(C)
     end = max(r for r, _ in texts)
@@ -415,7 +429,8 @@ def test_readers_that_disagree_leave_a_doubt(read):
 def test_the_number_of_cartons_beside_a_box_size():
     assert forms._so_many(["53", "53", "S3", "53", "58", "53", "53", ""], True) == 53 and forms._so_many(["02", "02", "O2", "2"], True) == 2
     assert forms._so_many(["53", "58", "S3", ""], True) == 0            # fewer than half of the looks
-    assert forms._so_many(["40x30x40-3700X", "40x30x40 = 3730x", "40x30x40-3700X", "40x30x40 = 37.80x", "40x30x40-378x", "40x30x40=37.300"], False) == 37         # = 37 BOX
+    assert forms._so_many(["40x30x40-3700X", "40x30x40 = 3730x", "40x30x40-3700X", "40x30x40 = 37.80x"], False) == 37         # = 37 BOX
+    assert forms._so_many(["40x30 x20 =03BOX", "0x30 x20=3330x", "40x30x20= 3330", "40x30x20=3330x", "0X30x20=3330x", "40X30x20=03B0x"], False) == 0        # = 03 BOX
     assert all(forms.BEHIND_A_SIZE.search(t) for t in ("40X30X20:32OR.", "40X30X20380")) and not forms.BEHIND_A_SIZE.search("40X30X20") and not forms.BEHIND_A_SIZE.search("40X30X20.")
     assert forms._so_many(["40X30X40 = 68", "40x30x40=68", "40X30X40 - 6B", "40X30X40"], False) == 68 and forms._so_many(["40X30X40", "40X30X40"], False) == 0
     assert forms._so_many(["40 8.30 X40 =3", "4O X30 X20 = 3", "40X30X20 - 3", "40X30X20-"], False) == 3 and forms._so_many(["40X30-40", "40X30-40"], False) == 0

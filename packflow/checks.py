@@ -7,8 +7,6 @@ from collections.abc import Iterable
 from dataclasses import replace
 from statistics import median
 
-import numpy as np
-
 from .sheet import BLANK, MISSED, PRINTED, Problem, Row, Sheet
 
 # Gross minus net tells which box was used (seen in the ERP recording and on the sample sheets).
@@ -338,6 +336,7 @@ def _far_off(rows: list[Row], odd: list[Problem]) -> list[Problem]:
 
 def _wanted(rows: list[Row]) -> list[float]:
     """What each line should weigh by all the others: pieces x the weight of one, which grows evenly from size to size, and a little for every carton. Lines that stand out count less."""
+    import numpy as np                      # not at the start of the program: it is slow on an old PC
     middle = [sum(n) / len(n) if (n := size_numbers(r.size)) else 0.0 for r in rows]
     mean, wide = sum(middle) / len(rows), (max(middle) - min(middle)) or 1.0
     each = np.array([[r.pieces, r.pieces * (m - mean) / wide, 1000.0] for r, m in zip(rows, middle)])
