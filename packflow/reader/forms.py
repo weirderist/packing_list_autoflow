@@ -1010,7 +1010,7 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
         solved = {r: s for r, s in zip(table.rows, certain(votes_of(table.rows), whole_page, by_box)) if s}
         for r, s in solved.items():
             said = texts.get((r, table.cartons), ())
-            s.unread = (s.unread or _another_range(said, s.first, s.last)) and not (_same_cartons(said, s.first, s.last) or _from_to(said, s.first, s.last)) or _both_say_another(said[:2], s.first, s.last)
+            s.unread = (s.unread or _another_range(said, s.first, s.last)) and not (_same_cartons(said, s.first, s.last) or _from_to(said, s.first, s.last)) or _both_say_another(said[:2], s.first, s.last) or _hardly_seen(said, s.first, s.last)
             s.slip = s.slip or ("total" if _wrong_product(apart.get(r, ()), s.way.total) else "")
             first[r], table.last[r], unsure[r] = s.first, s.last, []
         if table.size >= 0:
@@ -1324,6 +1324,12 @@ def _both_say_another(texts: Sequence[str], first: int, last: int) -> bool:
     """`texts`: the two readers that know our table. Both see the same digits, and those are other carton numbers: 47012 is 4 TO 12, not 4 to 11."""
     seen = {_digits(t) for t in texts}
     return len(texts) == 2 and len(seen) == 1 and (digits := seen.pop()) != "" and not _ends_there(first, last)(digits)
+
+
+def _hardly_seen(texts: Sequence[str], first: int, last: int) -> bool:
+    """Do most looks that see a number there see another one? 21, 28, nothing and 21 for carton 28: the paper said 29."""
+    seen = [d for t in texts if (d := _digits(t))]
+    return len(seen) > 2 and 2 * sum(map(_ends_there(first, last), seen)) < len(seen)
 
 
 def _another_range(texts: Sequence[str], first: int, last: int) -> bool:

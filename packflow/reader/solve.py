@@ -172,7 +172,7 @@ def _slip(line: Line, way: Way, first: int, last: int) -> str:
     typed nowhere, but a slip is asked there too: 10 x 9 = 190 (the owner, 29 December 2026); 125, 12 and 127 for 1350 is a spoilt number."""
     for name, cell, value in (("pieces", line.pieces, way.pieces), ("cartons", line.cartons, way.cartons), ("total", line.total, way.total)):
         other = cell.otherwise(value)
-        if other is not None and not str(other).startswith(str(value)) and (name != "total" or len(str(other)) == len(str(value)) or cell.alike(other, cut=True)):
+        if other is not None and not str(other).startswith(str(value)) and (name != "total" or len(str(other)) == len(str(value)) or cell.alike(other, cut=True) or len(str(other)) > len(str(value)) and cell.never(value)):
             return name
     for name, cell, value in (("pieces", line.pieces, way.pieces), ("cartons", line.cartons, way.cartons)):
         if cell.never(value):

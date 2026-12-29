@@ -61,7 +61,9 @@ def test_one_total_for_two_lines_is_no_slip():
     found = solved({(2, "total"): 90 + 12, (3, "total"): 90 + 12})
     assert values(found) == PAGE and not any(s.slip for s in found)
     assert [s.slip for s in solved({(2, "total"): 190})] == ["", "", "total", ""]          # 5 x 18 = 190
-    assert not any(s.slip for s in solved({(2, "total"): [190, 190, 19, 197]}))             # spoilt
+    assert not any(s.slip for s in solved({(2, "total"): [190, 125, 19, 127]}))             # spoilt: no two looks see the same
+    assert [s.slip for s in solved({(2, "total"): [190, 190, 11, 1115]})] == ["", "", "total", ""]           # both kinds see 190, and nobody a 90
+    assert not any(s.slip for s in solved({(0, "total"): [35, 35, 3, 37]}))                 # an office: 1350 was seen as 125, 125, 12 and 127. A digit is lost there
 
 
 def test_a_wrong_total_that_happens_to_be_the_sum_of_three_lines_is_a_slip():
@@ -72,7 +74,7 @@ def test_a_wrong_total_that_happens_to_be_the_sum_of_three_lines_is_a_slip():
 
 def test_a_wrong_total_whose_last_digit_looked_like_a_bracket_is_a_slip():
     assert [s.slip for s in solved({(2, "total"): [109, 109, 10, 10]})] == ["", "", "total", ""]
-    assert not any(s.slip for s in solved({(2, "total"): [109, 109, 10, 17]}))
+    assert not any(s.slip for s in solved({(2, "total"): [109, 107, 10, 17]}))
     assert [s.slip for s in solved({(3, "total"): [112, 112, None, 1121]})] == ["", "", "", "total"]           # 1 x 12 = 112 and a bracket
 
 
