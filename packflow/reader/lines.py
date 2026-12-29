@@ -663,9 +663,9 @@ def _header(ink: np.ndarray, labels: np.ndarray, stats: np.ndarray, use: np.ndar
             break
         if all(abs(y - q) > 0.5 * PITCH for q in peaks):
             peaks.append(int(y))
-    peaks.sort()
     if not peaks:
         return []
+    peaks = sorted(peaks + _small_words(own_y - slant * own_x + 200, stats[ids], peaks))
     near = np.abs((cy - slant * cx + 200)[:, None] - np.array(peaks)).argmin(1)
     second = _second_column(stats, use, near, len(peaks))
     out = []
@@ -682,6 +682,27 @@ def _header(ink: np.ndarray, labels: np.ndarray, stats: np.ndarray, use: np.ndar
             got = _crop(ink, of[labels[t:e, a:b]], a, t, grow=grow, room=(0, 0, ink.shape[1], ink.shape[0]))
             if got:
                 out.append(Line("header", *got))
+    return out
+
+
+def _small_words(level: np.ndarray, strokes: np.ndarray, peaks: Sequence[int]) -> list[int]:
+    """AIR alone on a line has so little ink beside a long colour that it was no line of its own, and became a part of the colour (29 December 2026). Where a few strokes stand together,
+    clearly between the lines that were found. `level`: how low each stroke stands."""
+    lone = [i for i in np.argsort(strokes[:, 0]).tolist() if strokes[i, 3] > 0.3 * PITCH and min(abs(level[i] - p) for p in peaks) > 0.6 * PITCH]
+    words: list[list[int]] = []
+    for i in lone:
+        for word in words:
+            if abs(level[i] - level[word[-1]]) < 0.3 * PITCH and strokes[i, 0] - max(strokes[j, 0] + strokes[j, 2] for j in word) < 0.6 * PITCH:
+                word.append(i)
+                break
+        else:
+            words.append([i])
+    out: list[int] = []
+    for word in words:
+        width = max(strokes[j, 0] + strokes[j, 2] for j in word) - min(strokes[j, 0] for j in word)
+        y = int(np.median(level[word]))
+        if width > 0.7 * PITCH and (len(word) > 1 or width > PITCH) and all(abs(y - q) > 0.5 * PITCH for q in out):
+            out.append(y)
     return out
 
 
@@ -792,13 +813,19 @@ def _totals(ink: np.ndarray, labels: np.ndarray, stats: np.ndarray, ids: np.ndar
         parts = members.get(k, [])
         w, h = stats[parts, 2], stats[parts, 3]
         digits = np.count_nonzero((h > 0.2 * PITCH) & (w < 1.5 * h)) + 2 * np.count_nonzero((w > 0.9 * PITCH) & (h > 0.35 * PITCH))
-        if digits < 2 or all(_is_straight(labels, stats, i) for i in parts):
+        word = False
+        if digits < 2 or box[k, 0] + box[k, 2] >= ink.shape[1] - 2:             # letters that touch, or a word with a crumb of a ruled line between it and the edge: AIR was lost so (29 December 2026)
+            letters = [i for i in parts if stats[i, 3] > 0.35 * PITCH and not _is_straight(labels, stats, i)]
+            tall = [i for i in parts if stats[i, 3] > 0.35 * PITCH]
+            word = len(tall) > 1 and bool(letters) and max(stats[i, 0] + stats[i, 2] for i in tall) + 0.6 * PITCH < ink.shape[1] and np.ptp(stats[tall, 1]) < 0.4 * PITCH
+            parts = tall if word else parts
+        if not word and (digits < 2 or all(_is_straight(labels, stats, i) for i in parts)):
             continue                        # a speck or a tick
-        if box[k, 0] + box[k, 2] >= ink.shape[1] - 2:
+        if not word and box[k, 0] + box[k, 2] >= ink.shape[1] - 2:
             continue                        # the fold of the notebook, or writing of the next page: a total that is cut off could not be read either
         angle = _slope(stats[parts], angles) if look.level else float(np.median(angles)) if angles else 0.0
-        kind = "note" if box[k, 0] + box[k, 2] / 2 < 0.3 * ink.shape[1] else "total"
-        here = mask & (group == k)
+        kind = "note" if word or box[k, 0] + box[k, 2] / 2 < 0.3 * ink.shape[1] else "total"
+        here = np.isin(here_, parts) if word else mask & (group == k)
         if look.level and abs(angle) < 7:
             angle = _slope_of_ink(here) or angle
         if kind == "total" and (tick := _tick_beside(parts, labels, stats)):

@@ -343,3 +343,18 @@ def test_the_number_that_the_lines_make_is_the_page_total_whatever_stands_behind
     assert _missed_line(place, row, both("306 R4", "306 8409"), 296) and _missed_line(place, row, both("306 R4", "806 8409"), 306)
     assert _missed_line(place, row, both("3061 R4", "3061 8409"), 306)
     assert not _missed_line(place, row, both("306 CA", "306209"), 306) and _missed_line(place, row, both("306209", "306209"), 306)
+
+
+def test_a_word_near_the_edge_is_not_lost_because_of_a_crumb_beside_it():
+    """AIR below the table, and a rest of a ruled line between it and the edge: both together looked like writing of the next page (29 December 2026)."""
+    y = 414 + 70 * len(ROWS) + 200
+    for crumb in (False, True):
+        img = page()
+        cv2.putText(img, "AIR", (1004, y), cv2.FONT_HERSHEY_SIMPLEX, 1.35, PEN, 4, cv2.LINE_AA)
+        if crumb:
+            cv2.line(img, (1130, y + 2), (1199, y + 2), PEN, 9)
+        found = find_all(straighten(img))
+        assert [line.kind for line in found].count("total") + [line.kind for line in found].count("note") == 2, crumb
+    img = page()
+    cv2.putText(img, "558", (1150, y), cv2.FONT_HERSHEY_SIMPLEX, 1.35, PEN, 4, cv2.LINE_AA)                 # cut off by the edge: that is the next page
+    assert kinds(img) == kinds(page())

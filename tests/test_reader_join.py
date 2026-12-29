@@ -3,6 +3,7 @@ import importlib
 from dataclasses import replace
 
 import cv2
+import numpy as np
 import pytest
 
 from packflow import reader
@@ -765,3 +766,17 @@ def test_what_is_no_trace_of_air():
     assert not said("AR NO : 100200", "STYLE NO : T10S54-ABC-ROSE-551", "ORDER NO : 414114117", "COLOUR : BLUE", "BOX : 40x30x40 = 41", "SHIP : SEA", "TOTAL 411")
     assert not said("STYLE NO : ABC-AIF-551") and not perhaps_air([Written("total", "A1"), Written("total", "41 1")])          # a part of a style, and a total
     assert said("COLOUR : BLUE", "AIR") and said("FA1R") and not perhaps_air([Written("carton", "AIR")])
+
+
+def test_a_small_word_between_two_lines_of_the_heading_is_a_line_of_its_own():
+    """AIR alone below a long colour had too little ink for a line, and nobody read it (29 December 2026)."""
+    from packflow.reader.lines import _small_words
+    from packflow.reader.prepare import PITCH
+    def words(*strokes, peaks=(100, 100 + 2 * PITCH)):
+        """(x, width, height, level) of each stroke, in PITCH; the level from the first line."""
+        s = [(x * PITCH, 0, w * PITCH, h * PITCH, 0) for x, w, h, _ in strokes]
+        return _small_words(np.array([100 + y * PITCH for *_, y in strokes]), np.array(s), list(peaks))
+    air = [(1.0, 0.4, 0.5, 1.0), (1.5, 0.1, 0.5, 1.0), (1.8, 0.4, 0.5, 1.05)]
+    assert len(words(*air)) == 1 and abs(words(*air)[0] - 100 - PITCH) < 0.1 * PITCH
+    assert words((1.0, 0.4, 0.5, 1.0)) == [] == words((1.0, 0.4, 0.1, 1.0), (1.5, 0.4, 0.1, 1.0))       # one letter; dust
+    assert words(*[(x, w, h, 0.4) for x, w, h, _ in air]) == []                                        # a part of the line above
