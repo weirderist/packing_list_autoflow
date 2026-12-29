@@ -100,5 +100,11 @@ def test_a_size_that_proves_itself(looks, above, size):
     assert V.size_in(looks, above) == size
 
 
+def test_a_size_that_breaks_the_row_is_asked():
+    assert V.out_of_order(["38/40", "42/44", "42/44", "54/56", "", "42/44", "70/72"]) == [3, 5]         # one of the two is wrong
+    assert V.out_of_order(["38/40", "42/44", "54/56", "58/60", "42/44", "70/72"]) == [4]
+    assert V.out_of_order(["36/38", "36/38", "40/42", "", "44/46"]) == V.out_of_order([]) == V.out_of_order(["XL", "S"]) == []
+
+
 def test_carton_numbers_as_readers_see_them():
     assert [V.numbers_in(t) for t in ("8-28", "08 - 28", "7", "07-07", "29.", "2829", "28-8", "", "8 TO 15")] == [(8, 28), (8, 28), (7, 7), (7, 7), (29, 29), None, None, None, (8, 15)]

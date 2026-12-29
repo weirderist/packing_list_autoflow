@@ -240,6 +240,21 @@ def size_in(looks: Sequence[str], above: str) -> str:
     return ""
 
 
+def out_of_order(sizes: Sequence[str]) -> list[int]:
+    """The lines whose size breaks the row. Sizes go up from line to line: a 62/64 that both readers took for 42/44 stood between 58/60 and 66/68 (a made-up page, 29 December 2026). The most sizes that go
+    up together are right; a line that is not among them, or could be left out for another, is asked."""
+    first = [int(m[0]) if (m := re.match(r"\d+", size)) else 0 for size in sizes]
+    def longest(some: Sequence[int]) -> int:
+        best: list[int] = []
+        for k, value in enumerate(some):
+            best.append(1 + max((b for b, v in zip(best, some[:k]) if v <= value), default=0))
+        return max(best, default=0)
+    known = [k for k, value in enumerate(first) if value]
+    if (most := longest([first[k] for k in known])) == len(known):
+        return []
+    return [k for k in known if longest([first[i] for i in known if i != k]) == most]
+
+
 # --- what the two ways of reading give
 
 def from_looks(first: Sequence, second: Sequence) -> list[Line]:

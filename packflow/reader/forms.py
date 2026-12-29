@@ -747,7 +747,7 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
     from . import look_at_all
     from .lines import LOOKS, clean_ink, shown
     from .parse import HEAD, LINE, NAMES, TWO_X
-    from .solve import apply, certain, costs_of, from_boxes, numbers_in, settle, size_in
+    from .solve import apply, certain, costs_of, from_boxes, numbers_in, out_of_order, settle, size_in
     from .stages import in_stages
 
     edges = uprights(page)
@@ -985,6 +985,9 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
         for (r, row), above in zip(list(zip(rows_at, sheet.rows))[1:], sheet.rows):
             if plain_size.get(r) == '"' and NAMES["size"] not in above.doubts and LINE not in above.doubts and above.size:
                 row.size, row.doubts = above.size, [d for d in row.doubts if d != NAMES["size"]]
+        for k in out_of_order([row.size for row in sheet.rows]):
+            if NAMES["size"] not in sheet.rows[k].doubts:
+                sheet.rows[k].doubts.append(NAMES["size"])
     else:
         settle(sheet, votes_of(rows_at), whole_page, lambda k, s: _same_cartons(texts.get((rows_at[k], table.cartons), ()), s.first, s.last))
     for i in _of_another_box(sheet.rows, sheet.box) if own else ():
