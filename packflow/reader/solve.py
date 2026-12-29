@@ -162,6 +162,11 @@ def _slip(line: Line, way: Way, first: int, last: int) -> str:
     return "first" if other is not None and other != (last, last) and not (other[0] == other[1] and str(other[0]) == f"{first}{last}") else ""
 
 
+def _of_more_lines(other: int | None, totals: Sequence[int], k: int) -> bool:
+    """Is it the total of this line and the ones beside it together? Then a bracket holds them: 25 + 11 = 36 stands beside both lines."""
+    return any(sum(totals[a:b]) == other for a in range(max(0, k - 3), k + 1) for b in range(max(k + 1, a + 2), min(len(totals), a + 4) + 1))
+
+
 def certain(lines: Sequence[Line], totals: Mapping[int, float], by_box: Mapping[str, int]) -> list[Solved | None]:
     """What the whole sheet proves, line by line; None for a line that it does not prove. Empty when the sheet does not go together."""
     if len(lines) < 3:
@@ -170,6 +175,10 @@ def certain(lines: Sequence[Line], totals: Mapping[int, float], by_box: Mapping[
     found = solve(lines, totals, boxes)
     if not found or boxes and found[0][-1].last != boxes or totals.get(found[1], LOST) > NOBODY:
         return []
+    totals_of = [s.way.total for s in found[0]]
+    for k, (line, s) in enumerate(zip(lines, found[0])):
+        if s.slip == "total" and _of_more_lines(line.total.otherwise(s.way.total), totals_of, k):
+            s.slip = ""
     slips = [s for s in found[0] if s.slip]
     if len(slips) > max(2, len(lines) // 4) or any(s.gap < GAP for s in slips):             # too much is wrong, or there are two ways to mend it: a person looks at the whole
         return []

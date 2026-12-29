@@ -57,6 +57,12 @@ def test_a_slip_of_the_writer_is_mended_and_still_asked():
     assert values(found) == PAGE and [s.slip for s in found] == ["", "", "total", ""]
 
 
+def test_one_total_for_two_lines_is_no_slip():
+    found = solved({(2, "total"): 90 + 12, (3, "total"): 90 + 12})
+    assert values(found) == PAGE and not any(s.slip for s in found)
+    assert [s.slip for s in solved({(2, "total"): 190})] == ["", "", "total", ""]          # 5 x 18 = 190
+
+
 def test_carton_numbers_that_contradict_their_count_are_asked():
     """29 December 2026: "8-28" beside 20 cartons, "29" for the next one, "30-52" beside 24."""
     found = solved({(2, "numbers"): (8, 13), (3, "numbers"): (14, 14), (2, "pieces"): 17, (2, "total"): 85}, SUM - 5)
