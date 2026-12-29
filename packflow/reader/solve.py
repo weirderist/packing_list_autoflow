@@ -58,6 +58,12 @@ class Cell:
         near = lambda v: str(v).startswith(str(value)) or len(str(v)) < len(str(value)) and (str(value).startswith(str(v)) or str(value).endswith(str(v)))
         return all(self.votes) and not any(near(v) for v in self.values())
 
+    def plainly_not(self, value: int) -> bool:
+        """Does one kind of reader see the same other number in every look, while nobody at all sees this one, not even with a stroke behind it?"""
+        near = lambda v: str(v).startswith(str(value)) or str(value).startswith(str(v)) or str(value).endswith(str(v))
+        return all(self.votes) and not any(str(v).startswith(str(value)) for v in self.values()) and any(
+            len(seen) == 1 and sum(seen.values()) > 1 and not near(next(iter(seen))) for seen in self.votes)
+
     def otherwise(self, value):
         """What stands there plainly in place of `value`: both kinds of reader saw it, and nobody saw `value` itself, or nearly every look saw the other. None: nothing."""
         both = self.votes[0] + self.votes[1]
@@ -174,6 +180,8 @@ def _slip(line: Line, way: Way, first: int, last: int) -> str:
     both = line.total.votes[0] + line.total.votes[1]
     if way.total < 10 and sum(both.values()) > 2 and all(v >= 10 and not str(v).startswith(str(way.total)) for v in both):
         return "total"                                                  # 1 x 5 = 15 was seen as 15, 115 and 415: nobody agrees on what it is, but nobody sees a 5 (a made-up page, 29 December 2026)
+    if line.total.plainly_not(way.total):
+        return "total"                                                  # one kind of reader always sees 180, the other always 1801, the same with its bracket: that is no 80
     other = line.numbers.otherwise((first, last))
     return "first" if other is not None and other != (last, last) and not (other[0] == other[1] and str(other[0]) == f"{first}{last}") else ""
 
@@ -183,6 +191,16 @@ def _of_more_lines(other: int | None, totals: Sequence[int], k: int, lines: Sequ
     118 for 18 between 80 and 20 is a slip (a made-up page, 29 December 2026)."""
     own = [any(seen[total] for seen in line.total.votes) for line, total in zip(lines, totals)]
     return any(sum(totals[a:b]) == other and not any(own[j] for j in range(a, b) if j != k) for a in range(max(0, k - 3), k + 1) for b in range(max(k + 1, a + 2), min(len(totals), a + 4) + 1))
+
+
+def contradicted(lines: Sequence[Line], rows: Sequence[Row]) -> list[str]:
+    """For each line the name of the value that the paper plainly has in another way than the row, "" for none: also on a sheet that does not go together as a whole, where certain() says nothing
+    (4 x 7 = 128 became 28 without a word, on a made-up page of 29 December 2026)."""
+    out = []
+    for k, (line, row) in enumerate(zip(lines, rows)):
+        name = _slip(line, Way(row.cartons, row.pieces, row.total, 0.0), row.first, row.last) if row.cartons * row.pieces == row.total > 0 else ""
+        out.append("" if name == "total" and _of_more_lines(line.total.otherwise(row.total), [r.total for r in rows], k, lines) else name)
+    return out
 
 
 def certain(lines: Sequence[Line], totals: Mapping[int, float], by_box: Mapping[str, int]) -> list[Solved | None]:

@@ -12,7 +12,7 @@ from packflow import correct
 from packflow.checks import check, ship_of
 from packflow.reader import forms, lines
 from packflow.reader.prepare import PITCH, Page, straighten
-from packflow.sheet import PRINTED
+from packflow.sheet import PRINTED, Row, Sheet
 
 PEN = (140, 60, 40)
 WIDE = [60, 230, 380, 560, 780, 960, 1140]
@@ -389,6 +389,19 @@ def test_a_high_sign_is_no_ditto_mark():
     assert tall == {1: 40, 2: 12, 3: 40} and usual == 40
     assert forms._heights({2: crop(12)}, {2: ["11"] * 4})[1] == 0
     assert forms._is_digit(["4"] * 4) and not any(forms._is_digit(t) for t in (["11", "11", "", "11"], ["4", "4", "", "4"], ["1", "41", "", "1"], ["4"], []))      # real ditto marks may be high too
+
+
+def test_a_size_that_is_no_pair_like_the_others_is_asked():
+    assert forms._of_another_step(["58/60", "58/60", "62/64", "66/67"]) == [3] and forms._of_another_step(["98/104", "104/110", "110/116"]) == []
+    assert forms._of_another_step(["36", "38"]) == [] and forms._of_another_step(["18/19", "36/38"]) == [] and forms._of_another_step(["36/38", "", "40", "44/46"]) == []
+
+
+@pytest.mark.parametrize("box, bare, asked", [("40x30x40", [700, 700], True), ("40x30x20", [1000, 1000], True), ("40x30x40", [1000, 1000], False), ("40x30x40", [1000, 700], False),
+                                              ("40x30x40, 40x30x20", [700, 700], False), ("60x30x40", [700, 700], False), ("", [700, 700], False), ("40x30x40", [1200, 1200], False)])
+def test_a_box_that_does_not_go_with_the_weights_is_asked_at_once(box, bare, asked):
+    """29 December 2026: every carton weighs 700 g, and the heading was read as 40x30x40."""
+    rows = [Row(k + 1, k + 1, "36", 1, 10, 10, 4000 + weight, 4000) for k, weight in enumerate(bare)]
+    assert forms._box_of_another_weight(Sheet(rows=rows, box=box)) == asked
 
 
 def test_a_range_that_only_one_look_can_read_is_no_silence():

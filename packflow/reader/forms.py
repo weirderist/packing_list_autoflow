@@ -857,7 +857,7 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
     from . import look_at_all
     from .lines import LOOKS, clean_ink, shown
     from .parse import HEAD, LINE, NAMES, TWO_X
-    from .solve import apply, certain, costs_of, from_boxes, out_of_order, settle, size_in
+    from .solve import apply, certain, contradicted, costs_of, from_boxes, out_of_order, settle, size_in
     from .stages import in_stages
 
     edges = uprights(page)
@@ -998,7 +998,8 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
         if any(inside):
             return inside if cut_at or not any(beside_it) else beside_it
         made = lambda k: {a * b for a in number.get((k, table.count), ()) for b in number.get((k, held[k]), ())} if k in held else set()
-        of_two = {a + b for a in made(r) for k in (r - 1, r + 1) for b in made(k)}
+        in_bracket = [k for k in (r - 1, r + 1) if k in cut_at or (k, table.total) not in texts]        # a line with a total of its own beside it is in no bracket
+        of_two = {a + b for a in made(r) for k in in_bracket for b in (number.get((k, table.total), ()) if k in cut_at else made(k))}       # what stands behind its =, where there is one
         return [] if cut_at and any(of_two & seen for seen in beside_it) else beside_it
     votes_of = lambda some: from_boxes([{"cartons": alone(r, 0), "pieces": alone(r, 1), "total": total_of(r)} for r in some], [[numbers_in(t) for t in texts.get((r, table.cartons), ())] if not beside else [] for r in some])
     whole_page = costs_of([_numbers([t]) for t in texts.get((sums[0], table.total), ())]) if sums else {}
@@ -1139,9 +1140,14 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
                 row.size, row.doubts = above.size, [d for d in row.doubts if d != NAMES["size"]]
         # Who writes ditto marks does not write the same size out again: 40 was a 42 (made-up pages, 29 December 2026). Some do both on one sheet, so only a single line that is out of step is asked.
         again = [k for k, (r, row) in enumerate(zip(rows_at, sheet.rows)) if k and r not in marks and row.size and row.size == sheet.rows[k - 1].size]
-        for k in {*out_of_order([row.size for row in sheet.rows]), *(again if len(again) == 1 and len(marks) > 1 else ())}:
+        for k in {*out_of_order([row.size for row in sheet.rows]), *_of_another_step([row.size for row in sheet.rows]), *(again if len(again) == 1 and len(marks) > 1 else ())}:
             if NAMES["size"] not in sheet.rows[k].doubts:
                 sheet.rows[k].doubts.append(NAMES["size"])
+        for row, name in zip(sheet.rows, contradicted(votes_of(rows_at), sheet.rows)):
+            if name and NAMES[name] not in row.doubts and LINE not in row.doubts:
+                row.doubts.append(NAMES[name])
+        if _box_of_another_weight(sheet) and HEAD["box"] not in sheet.doubts:
+            sheet.doubts.append(HEAD["box"])
     else:
         settle(sheet, votes_of(rows_at), whole_page, lambda k, s: _same_cartons(texts.get((rows_at[k], table.cartons), ()), s.first, s.last))
     for i in _of_another_box(sheet.rows, sheet.box) if own else ():
@@ -1230,6 +1236,19 @@ def _one_total_for_two(table: Table, number: dict[tuple[int, int], set[int]], pi
         if len(ways) == 1:
             out[r], out[s] = ways.pop()
     return out
+
+
+def _of_another_step(sizes: Sequence[str]) -> list[int]:
+    """The lines whose size is no pair like the others: 66/67 among 62/64 and 58/60 was 66/68 (a made-up page, 29 December 2026)."""
+    steps = {k: int(m[2]) - int(m[1]) for k, size in enumerate(sizes) if (m := re.fullmatch(r"(\d+)/(\d+)", size))}
+    usual, times = Counter(steps.values()).most_common(1)[0] if steps else (0, 0)
+    return [k for k, step in steps.items() if step != usual] if 2 * times > len(steps) else []
+
+
+def _box_of_another_weight(sheet) -> bool:
+    """The heading names one usual box, and every carton weighs like the other one: 40x30x40 over cartons of 700 g was 40x30x20. checks.py sees it too, but only after the first questions are answered."""
+    named, bare = box_sizes(sheet.box) or [], {row.gross - row.net for row in sheet.rows} & {*BOXES}
+    return len(named) == 1 and named[0] in BOXES.values() and bool(bare) and all(BOXES[weight] != named[0] for weight in bare)
 
 
 def _of_another_box(rows: Sequence, box: str) -> list[int]:

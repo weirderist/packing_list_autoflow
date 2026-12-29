@@ -84,6 +84,23 @@ def test_pieces_or_cartons_that_nobody_read_are_asked():
         assert not any(s.slip for s in solved({(2, "pieces"): change})), change
 
 
+def test_a_wrong_total_with_a_bracket_for_one_kind_of_reader_is_a_slip():
+    """29 December 2026: 4 x 20 = 180 with a bracket behind it, 180 for one kind of reader and 1801 for the other."""
+    assert [s.slip for s in solved({(2, "total"): [180, 1801, 180, 1801]})] == ["", "", "total", ""]
+    assert not any(s.slip for s in solved({(2, "total"): [90, 901, 90, 901]})) and not any(s.slip for s in solved({(2, "total"): [180, 1801, 120, 1201]}))      # right; and spoilt
+    assert [s.slip for s in solved({(2, "total"): [127, 1801, 9, 1801]})] == ["", "", "total", ""]           # one of them is sure
+    assert not any(s.slip for s in solved({(2, "total"): [127, 1801, 90, 1801]}))                            # but somebody saw the 90
+
+
+def test_a_slip_is_seen_on_a_sheet_that_does_not_go_together_too():
+    rows = [Row(a, b, "36", n, p, n * p, 5000, 4000) for a, b, n, p in PAGE]
+    lines = seen({(0, "pieces"): None, (0, "cartons"): None, (2, "total"): 190, (3, "numbers"): (14, 14)})
+    assert V.contradicted(lines, rows) == ["", "", "total", "first"]
+    assert V.contradicted(seen(), rows) == [""] * 4 and V.contradicted(seen({(2, "total"): 90 + 12, (3, "total"): 90 + 12}), rows) == [""] * 4
+    rows[2].total = 0
+    assert V.contradicted(lines, rows)[2] == ""                          # it is asked as it is
+
+
 def test_a_small_total_that_nobody_sees_is_a_slip():
     assert [s.slip for s in solved({(1, "total"): [15, 415, 115, 415]})] == ["", "total", "", ""]             # 1 x 5
     assert not any(s.slip for s in solved({(1, "total"): [51, 57, 5, 51]})) and not any(s.slip for s in solved({(1, "total"): [51, 8, 57, 8]}))
