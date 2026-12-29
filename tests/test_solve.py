@@ -15,7 +15,7 @@ def seen(change=None, looks=4):
     """What four looks saw, the two kinds of reader in turn. `change`: (line, name) -> what stands there for them instead."""
     boxes, numbers = [], []
     for k, (a, b, n, p) in enumerate(PAGE):
-        there = {"cartons": n, "pieces": p, "total": n * p, "numbers": (a, b)} | {name: v for (i, name), v in (change or {}).items() if i == k}
+        there = {"cartons": n, "pieces": p, "total": n * p, "numbers": (a, b), **{name: v for (i, name), v in (change or {}).items() if i == k}}
         many = lambda v: list(v) if isinstance(v, list) else [v] * looks
         boxes.append({name: [set() if v is None else {v} for v in many(there[name])] for name in ("cartons", "pieces", "total")})
         numbers.append(many(there["numbers"]))

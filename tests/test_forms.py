@@ -353,11 +353,11 @@ def test_the_edge_of_the_paper_below_the_table_is_no_line():
     end = max(r for r, _ in texts)
     lines = forms.understand(forms.in_two(texts, 2, 6), 7, 6).rows
     edge = {0: ['O"5', "0"], 3: ['""', "A N"], 4: ['"5', "AN 54"], 5: ['"-5.', " MO0 7"]}
-    far = texts | {(end + 12, c): t for c, t in edge.items()}
+    far = {**texts, **{(end + 12, c): t for c, t in edge.items()}}
     assert forms.understand(forms.in_two(far, 2, 6), 7, 6).rows == lines
-    near = texts | {(end + 1, c): t for c, t in edge.items()}
+    near = {**texts, **{(end + 1, c): t for c, t in edge.items()}}
     assert forms.understand(forms.in_two(near, 2, 6), 7, 6).rows == [*lines, end + 1]              # so close it may be a line that is hard to read: a person sees it
-    written = far | {(end + 12, 4): ["6.200", "6.200"], (end + 12, 5): ["5.200", "5200"]}
+    written = {**far, (end + 12, 4): ["6.200", "6.200"], (end + 12, 5): ["5.200", "5200"]}
     assert end + 12 in forms.understand(forms.in_two(written, 2, 6), 7, 6).rows
 
 
@@ -421,7 +421,9 @@ def test_our_blank_is_known_by_its_names_when_the_numbers_prove_too_little():
     """29 December 2026: two brackets and a slip on five lines left two products, and the page was read like a notebook page: lines got lost."""
     name = [["CARTOONNO"], ["SIZE", "512E"], ["CARTOONXPCS"], ["TOTAL"], ["NETWT", "NETINT"], ["GROSSWT", "6ROSSWT"]]
     lines = [("1-4", "36", "4X13", "52", "6.600", "7.600"), ("5-6", "38", "2X12", "", "6.000", "7.000"), ("7", '"', "1X7", "31", "3.600", "4.600"), ("8-16", "42", "9X22", "108", "6.400", "7.400")]
-    texts = {(9, c): some for c, some in enumerate(name)} | {(10 + r, c): [t, t] for r, line in enumerate(lines) for c, t in enumerate(line) if t} | {(3, 1): ["ORDERNO:"], (16, 3): ["191", "191"]}
+    texts = {(9, c): some for c, some in enumerate(name)}
+    texts.update({(10 + r, c): [t, t] for r, line in enumerate(lines) for c, t in enumerate(line) if t})
+    texts.update({(3, 1): ["ORDERNO:"], (16, 3): ["191", "191"]})
     apart = forms.in_two(texts, 2, 6)
     assert forms.understand(apart, 7, 6) is None and forms._row_of_names(texts, 7) == 9
     t = forms._by_its_names(apart, 9, 4, 6)
