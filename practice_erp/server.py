@@ -32,7 +32,6 @@ def demo_orders() -> dict[str, dict]:
         order(5, "123457000-DEMO-T40S15-ABC-NERO2-51", "T40S15-ABC-NERO2-51(155)(XY)", ["BLUE"], [("36", 75)]),
         order(7, "123457200-DEMO-T60S15-ABC-FERN-51", "T60S15-ABC-FERN-51", ["BLUE"], [("36", 0)]),      # nothing left to pack: LIST shows an empty table
         order(8, "123457300-DEMO-T70S15-ABC-REED-51", "T70S15-ABC-REED-51", ["BLUE"], [("40", 190), ("38", 145), ("36", 75)], kind="P"),      # made in-house: only under "Internal"
-        order(9, "123457400-DEMO-T80S15-ABC-SOLE-51", "T80S15-ABC-SOLE-51", ["BLUE"], [("0-3M", 36), ("3-6M", 87), ("6-9M", 50)]),       # the paper says 18/19, 20/21 and 22/23
     ]
     return {o["job"]: o for o in items}
 

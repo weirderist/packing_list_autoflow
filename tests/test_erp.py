@@ -268,6 +268,8 @@ def test_sizes_that_have_other_names_in_the_erp_are_asked_once_and_then_typed(er
     rows = [Row(1, 1, "18/19", 1, 25, 25, 7800, 6800), Row(2, 2, "18/19", 1, 11, 11, 3900, 3200), Row(3, 5, "20/21", 3, 25, 75, 8200, 7200), Row(6, 6, "20/21", 1, 12, 12, 4400, 3700),
             Row(7, 8, "22/23", 2, 25, 50, 8500, 7500)]
     socks = Sheet("T80S15-ABC-SOLE-51", "123457400", "100200", "BLUE", "SEA", 173, rows)
+    erp.orders["DEMO-JOB-00009"] = {"job": "DEMO-JOB-00009", "order": "DEMO-ION-00009", "ref": "123457400-DEMO-T80S15-ABC-SOLE-51", "style": "T80S15-ABC-SOLE-51", "supplier": "DEMO GARMENTS",
+                                    "kind": "S", "lines": [{"colour": "BLUE", "size": s, "qty": q} for s, q in (("0-3M", 36), ("3-6M", 87), ("6-9M", 50))]}
     first = run(settings, socks, confirmed=[NO_QUESTIONS])
     assert first.state == "skipped" and erp.save_requests == 0
     assert first.questions == ("The ERP has other names for the sizes of order 123457400: 18/19 = 0-3M, 20/21 = 3-6M, 22/23 = 6-9M. Is that right?",)
