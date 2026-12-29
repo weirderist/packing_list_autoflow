@@ -57,7 +57,7 @@ def only_near(first: Sequence[Parsed], second: Sequence[Parsed], orders: Orders,
 def join(readings: Sequence[Parsed], limit: float = LIMIT, development: bool = False, orders: Orders | None = None, table: bool = False, last: bool = False) -> Sheet:
     """`readings`: the first reader's and the second reader's page of the first look, then of the next one, and so on. A single reading is good for nothing but development: every value becomes a doubt.
     `orders`: with them an order number that is not clear by itself may still be settled. `table`: our own printed table, whose first two readers know it: see _of_the_table().
-    `last`: there will be no other look, so a weight that is still open may be settled by all clues together: see _weighed()."""
+    `last`: there will be no other look: only then the page total may prove pieces that are still open."""
     if not readings:
         raise ValueError("no reading")
     if len(readings) == 1:
@@ -102,8 +102,6 @@ def join(readings: Sequence[Parsed], limit: float = LIMIT, development: bool = F
                     proven = _summed(out.rows, alone.total, looks[::2], looks[1::2], weak)
                     weak = [k for k in weak if k not in proven]
                 _counted(out.rows, alone.total, looks[::2], looks[1::2], limits_of=D.LIMITS)
-            if last:
-                _weighed(out.rows, looks[::2], looks[1::2])
         clear, lines = not any(r.doubts for r in out.rows), sum(r.total for r in out.rows)
         _join_total(out, readings[::2], readings[1::2], limit, lines if clear else None, table)
         if not clear or TOTAL in out.doubts or out.total != lines or not _proves(readings[::2], readings[1::2], lines):
@@ -320,97 +318,6 @@ def _by_the_numbers_around(rows: list[Row], looks: Sequence[Parsed], between: bo
                 row.cartons == 1 and str(row.first) == f"1{first}")              # 118 for 18: a stroke in front of it
         if proved:
             row.first, row.last, row.doubts = first, last, [d for d in row.doubts if d not in (asked, count)]
-
-
-CLOSE = 300                     # grams: so far may gross and net both be off when the box is right (the owner, 28 December 2026)
-RARE, MOST = 0.02, 6.0          # how often a weight is strange for no reason, and the most nats that the other lines may add
-SETTLED = 5.25                  # so much the clues must make together. On 12,000 pages, learned on two thirds and tried on the rest: 439 more go in, 2 more of them wrong; at 4.5 it was 15
-STRANGE, UNUSUAL = 1.5, 2.0     # standard deviations from what the other lines foretell, and nats for the box: beyond these a person looks, whatever the ink says
-ENOUGH, TO_COMPARE = 6, 3       # looks of each kind of reader, and clear lines on the page to compare with
-PLAINLY = 12.0                  # every look of all four readers sees the same weight, that far before any other: then the clues need not make SETTLED
-APART_BY_INK = 8.0              # nats by the ink alone before every other kilo and box: where the ink cannot tell them the other lines do not decide by themselves
-                                # The safety test of 29 December 2026: with 2.5, one clear line and 4.0, and one kind of reader allowed to see another weight, 18 lines went in wrong, four of them on sheets
-                                # that nobody was asked about (5.5 read as 5.8 is another box). None of the 18 passes these limits; two thirds of the lines that were settled still do
-CLUES = (1.656, -0.437, 0.477, -0.853, 1.383, 1.510, -0.485, -0.006, -1.747, 1.668, 0.274, 0.496, 0.298, 0.841, -0.104, -0.493)          # learned on 21,800 made-up lines, data/work/near/fit.py
-
-
-def _all_of(costs: Iterable[float]) -> float:
-    """What several possibilities cost together, in nats: two that are equally likely are 0.7 cheaper than one."""
-    costs = [*costs]
-    if not costs:
-        return 99.0
-    least = min(costs)
-    return least - math.log(sum(math.exp(least - c) for c in costs))
-
-
-def _weighed(rows: list[Row], first: Sequence[Parsed], second: Sequence[Parsed]) -> None:
-    """A weight that is not clear, settled as a person would do it (the owner, 27 December 2026: look at the other lines). What counts is the box and the kilo: 300 g more or less in both weights
-    do no harm. So all pairs of weights that are near each other count together, against all others: by the ink of both readers, the pieces, the size and the box, weighed with CLUES. Notebook
-    sheets only. Both readers must have read a weight near the one that goes in, no other value of the line that the sum needs may be open, and it is always a pair that the ink allows."""
-    weights = {NAMES["gross"], NAMES["net"]}
-    clear = [k for k, r in enumerate(rows) if not r.doubts]
-    if len(clear) < TO_COMPARE or min(len(first), len(second)) < ENOUGH:              # the clues were learned on lines that had all their looks
-        return
-    boxes = _pair([rows[k] for k in clear])
-    near = lambda a, b: a[0] - a[1] == b[0] - b[1] and abs(a[0] - b[0]) <= CLOSE
-    strange = lambda t: -math.log((1 - RARE) * math.exp(-t * t / 2) + RARE * 0.02)
-    for k, row in enumerate(rows):
-        if not weights & {*row.doubts} or {*row.doubts} - weights - {NAMES["size"], NAMES["first"]}:
-            continue
-        looks: dict[tuple[int, int], list] = {}
-        for reader, family in enumerate((first, second)):
-            for p in family:
-                if p.ink[k].pairs:
-                    looks.setdefault((reader, p.pair), []).append(p.ink[k])
-        if len(looks) < 4:                                              # not all four readers
-            continue
-        costs = {pair: [statistics.mean([statistics.median(ink.pairs.get(pair, max(ink.end, *ink.pairs.values())) for ink in some) for (who, _), some in looks.items() if who == reader] or [9.0])
-                        for reader in (0, 1)] for pair in {pair for some in looks.values() for ink in some for pair in ink.pairs}}
-        was, fit = (row.gross, row.net), {}
-        for pair in costs:
-            row.gross, row.net = pair
-            fit[pair] = D.against_the_others(rows, clear)[k], D.against_its_box(rows)[k]
-        row.gross, row.net = was
-        end = 2 * statistics.median(ink.end for some in looks.values() for ink in some)
-        others = {pair: strange(t) + box for pair, (t, box) in fit.items()}
-        least = min(others.values())
-        together = {pair: sum(c) + min(MOST, others[pair] - least) for pair, c in costs.items()}
-        best = min(together, key=lambda pair: (_all_of(v for q, v in together.items() if near(pair, q)) + 1e-3 * together[pair], pair))
-        best = min((q for q in together if near(best, q)), key=lambda q: (together[q], q))
-        read = [Counter((p.sheet.rows[k].gross, p.sheet.rows[k].net) for p in family).most_common(4) for family in (first, second)]
-        if best[0] - best[1] not in boxes or fit[best][0] > STRANGE or fit[best][1] > UNUSUAL or not all(any(near(pair, best) for pair, _ in some) for some in read):
-            continue
-        if any(g - n in boxes and not near((g, n), best) for g, n in ((p.sheet.rows[k].gross, p.sheet.rows[k].net) for p in (*first, *second))):
-            continue                                                    # a single look saw another kilo, or the other box of the page: that may be what is written
-        middle = [{pair: statistics.median(i.pairs.get(pair, max(i.end, *i.pairs.values())) for i in some) for ink in some for pair in ink.pairs} for some in looks.values()]
-        if any(not near(pair, best) for seen in middle for pair, cost in seen.items() if cost <= min(seen.values()) + 1e-6):
-            continue                                                    # one of the four readers takes it for another kilo or another box
-        ink = {pair: sum(c) for pair, c in costs.items()}
-        here = _all_of(v for q, v in ink.items() if near(best, q))
-        kinds: dict[str, list] = {"kilo": [end], "grams": [end], "box": [end]}
-        lines: dict[str, list] = {"kilo": [3.0], "box": [3.0]}
-        capped = {pair: min(6.0, cost) for pair, cost in others.items()}
-        for q, v in ink.items():
-            if near(best, q):
-                continue
-            kind = "box" if q[0] - q[1] != best[0] - best[1] else "kilo" if abs(q[0] - best[0]) >= 700 else "grams"
-            kinds[kind].append(v - here)
-            if kind != "grams":
-                lines[kind].append(capped[q] - capped[best])
-        cut = lambda x, most: max(-most, min(most, x))
-        kilo, grams, box = (min(kinds[n]) for n in ("kilo", "grams", "box"))
-        if min(kilo, grams, box) < APART_BY_INK:
-            continue
-        seen = sum(near(pair, best) * n for some in read for pair, n in some) / (len(first) + len(second))
-        plain = min(kilo, grams, box) >= PLAINLY and seen >= 0.95
-        t, in_box = min(fit[best][0], 5.0), min(fit[best][1], 4.0)
-        share = min(sum(n for pair, n in some if near(pair, best)) / max(1, sum(n for pair, n in some if pair != (0, 0))) for some in read)
-        behind = max(min(c[i] for q, c in costs.items() if near(q, best)) - min(c[i] for c in costs.values()) for i in (0, 1))
-        clues = (1, cut(kilo, 18) / 6, cut(grams, 18) / 6, cut(box, 18) / 6, cut(min(lines["kilo"]), 6) / 3, cut(min(lines["box"]), 6) / 3, t, t * t / 4, in_box, share, 1, min(len(clear), 8) / 4, min(behind, 6) / 2,
-                 min(cut(kilo, 18), cut(grams, 18), cut(box, 18)) / 6, max(0, 3 - min(kilo, grams, box)), best[0] // 100 % 10 in (1, 4, 7, 9))
-        if plain or sum(a * b for a, b in zip(CLUES, clues)) >= SETTLED:
-            row.gross, row.net = best
-            row.doubts = [d for d in row.doubts if d not in weights]
 
 
 def _read_there(p: Parsed, k: int, row: Row) -> bool:

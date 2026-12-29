@@ -409,7 +409,7 @@ def test_our_own_table_is_known_by_its_six_names():
 @pytest.mark.parametrize("cartons, shown, readers, asked", [
     ("7", "17", 4, True), ("3-6", "13-16", 4, True), ("7", "17", 2, True), ("7", "27", 4, True),
     ("7", "17", 1, False),                                                                                              # a stroke beside it, for one of four
-    ("7", "7.", 4, False), ("3-6", "3 6", 4, False), ("3-6", "36", 4, False), ("8-15", "8 TO 15", 4, False), ("16", "6", 1, False), ("8-15", "3-15", 4, False),
+    ("7", "7.", 4, False), ("3-6", "3 6", 4, False), ("3-6", "36", 4, False), ("8-15", "8 TO 15", 4, False), ("16", "6", 1, False), ("8-15", "3-15", 4, True), ("8-15", "3-15", 2, False),
     ("17-18", "7718", 1, False), ("3-6", "1316", 4, True)])                                                             # 17-18 without its dash, and 13-16 without it
 def test_a_carton_number_that_somebody_wrote_wrongly_is_asked(read, cartons, shown, readers, asked):
     """The paper said carton 15 where 5 comes. 15 ends with a 5, and so it went in as 5 without a word."""
@@ -628,3 +628,11 @@ def test_cartons_pieces_and_their_product_in_one_box_are_taken_apart():
     assert apart[5, 2][1].shape[1] == 150 and apart[5, 3][1].shape[1] == 120 and apart[5, 3][0][0] == 572
     assert apart[6, 2] is cells[6, 2]                                                                   # no product behind it: the box stays whole
     assert forms._between(cells, 2, lambda some: ["4 X 5"] if some.shape[1] == 150 else ["240"]) == {}  # a slip of the writer: 4 x 5 is not 240
+
+
+def test_a_range_that_contradicts_its_count_is_always_asked():
+    """29 December 2026: "8-28" beside 20 cartons, then "29" for carton 28 and "30-52" beside 24. The small carton went in as 28."""
+    says = forms._contradicts
+    assert says(["8-28", "8-28", "8 - 28", "828"], 8, 27) and says(["30-52"] * 3 + ["3052"], 29, 52)
+    assert not says(["8-27"] * 4, 8, 27) and not says(["8-28", "8-27", "827", "8-27"], 8, 27)
+    assert not says(["28", "28", "28"], 28, 28) and not says(["01-01"] * 4, 1, 1) and not says([], 1, 1)

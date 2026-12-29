@@ -783,7 +783,7 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
             size[r], unsure[r] = _beside(seen, first[r], table.last[r], before)
             before = int(size[r] or before)
         else:
-            unsure[r] = [] if _same_cartons(seen, first[r], table.last[r]) or tidy and _from_to(seen, first[r], table.last[r]) else ["first"]
+            unsure[r] = ["first"] if _contradicts(seen, first[r], table.last[r]) or not (_same_cartons(seen, first[r], table.last[r]) or tidy and _from_to(seen, first[r], table.last[r])) else []
         if r in table.guessed:
             unsure[r].append("cartons")
     sums = [r for r in sorted({r for r, c in texts if c == table.total}) if r > table.rows[-1] and number[r, table.total]]
@@ -1019,6 +1019,14 @@ def _same_cartons(texts: Sequence[str], first: int, last: int) -> bool:
         return end == str(last) or "".join(parts) == f"{first}{last}", len(end) > len(str(last)) and end.endswith(str(last)) and not together
     seen = [way(text) for text in texts]
     return sum(same for same, _ in seen) > sum(longer for _, longer in seen)
+
+
+def _contradicts(texts: Sequence[str], first: int, last: int) -> bool:
+    """The number of cartons says 29 to 52, and the paper plainly says 30-52, or 8-28 for 8 to 27: most looks see the same other two numbers. The writer meant one of them, so a person is asked, always
+    (entry 00276 of 29 December 2026: the small carton went in as 28, and the paper calls it 29)."""
+    pairs = Counter(tuple(int(n) for n in found) for t in texts if len(found := re.findall(r"\d+", t.upper().replace("O", "0"))) == 2)
+    seen, times = pairs.most_common(1)[0] if pairs else ((first, last), 0)
+    return seen != (first, last) and seen[0] < seen[1] and 2 * times > len(texts)
 
 
 def _beside(texts: Sequence[str], first: int, last: int, before: int) -> tuple[str, list[str]]:

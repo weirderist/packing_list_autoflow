@@ -364,11 +364,23 @@ def test_an_entered_order_is_set_aside_even_when_the_sheet_is_not_clear(run):
     r.world.known = lists(f"{A} {B} {C}", x100000001=89, x100000002=20)
     r.go(A + " unclear", B + " unclear", C + " unclear")
     r.wait()
-    assert r.states() == ["already", "skipped", "skipped"] and r.world.looked_up == [A, B] and r.world.saved == [] and r.world.copied == 1
+    assert r.states() == ["already", "skipped", "skipped"] and r.world.looked_up == [A, B, C] and r.world.saved == [] and r.world.copied == 1
     texts = [s["problems"][0]["text"] for s in r.store.sheets(1)]
     assert texts[0] == f"Order {A} is already in the ERP: PK-77, 89 pieces. This sheet has 90"
     assert "another delivery" in texts[1] and "could not be read clearly" in texts[2]
     assert len(r.store.sheets(1)[1]["problems"]) == 2                    # what was not clear is still told
+
+
+def test_an_order_that_the_erp_takes_nothing_for_is_said_before_any_question(run):
+    """29 December 2026: the office compared a whole sheet, and only then the ERP had nothing left to pack for its order."""
+    r = run()
+    r.world.known, r.world.nothing_left = lists(f"{A} {B}"), {A}
+    r.go(A + " unclear", B + " unclear")
+    r.wait()
+    assert r.states() == ["skipped", "skipped"] and r.world.looked_up == [A, B] and r.world.saved == []
+    blocked, other = r.store.sheets(1)
+    assert [p["text"] for p in blocked["problems"]] == ["The ERP has nothing left to pack"]
+    assert "could not be read clearly" in other["problems"][0]["text"]
 
 
 def test_an_order_with_several_colours_is_left_to_the_person(run):

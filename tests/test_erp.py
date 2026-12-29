@@ -373,6 +373,8 @@ def test_what_is_entered_already_is_looked_up_without_typing(erp, settings):
         assert s.look_up(of_colour("GREEN")) is None                                        # two colours: only a person knows which one it is
         assert s.look_up(of_colour("GREEN"), {"DEMO-IPL-00032": "Green"}).state == "already"   # entered by this program
         assert s.look_up(replace(sheet(), order="123456800")) is None
+        nothing = s.look_up(replace(sheet(), order="123457200", style="T60S15-ABC-FERN-51"))                     # said before anybody answers questions about this sheet
+        assert nothing.state == "blocked" and "nothing left to pack for order 123457200" in nothing.reason
         erp.saved[0]["quantity"] = 200
         assert s.look_up(sheet()).state == "skipped"
         assert s.enter(replace(sheet(), order="999999999")).state == "no_order"

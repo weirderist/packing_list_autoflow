@@ -739,7 +739,7 @@ class Session:
         # Any other of them has its style written a little differently, or the number has several styles: _open_order() sees which.
 
     def look_up(self, sheet: Sheet, known: Mapping[str, str] | None = None) -> Outcome | None:
-        """Is this packing list in the ERP already? For a sheet that is not clear enough to be typed. None: not sure. Only looks, nothing can be saved."""
+        """Is this packing list in the ERP already? For a sheet that is not clear enough to be typed. None: not sure. "blocked": the ERP takes nothing for this order. Only looks, nothing can be saved."""
         self._confirmed = set()
         self.messages.clear()
         self.picture = b""
@@ -752,9 +752,15 @@ class Session:
                 self._wait(self._grid, "the carton lines")
                 if len({r["color"] for r in self._grid()}) == 1:
                     raise _already(sheet, self._own, self._exact) if self._own else SkipSheet("")
+            elif not self._before:                                       # does the ERP take anything for this order at all?
+                self._find_order(sheet)
         try:
             self._again(look)
         except SkipSheet as e:
+            if not e.known and "nothing left to pack" in str(e):
+                if self._broke():                                       # its answer was lost: that says nothing about the order
+                    raise StopBatch(BROKE, passing=True, broke=True, seen=str(e)) from e
+                return Outcome("blocked", str(e))
             return Outcome(e.state, str(e)) if e.known else None
         except BrowserError as e:
             if self.page.is_closed():
@@ -796,6 +802,22 @@ class Session:
         self._wait(lambda: self._js("scope", "Add PackingList", "LIST"), 'the window "Add PackingList"')
 
     def _open_order(self, sheet: Sheet) -> None:
+        table = self._find_order(sheet)
+        rows = [dict(zip(table["head"], r)) for r in table["rows"]]
+        if len(rows) != 1 or not re.match(rf"{sheet.order}(?!\d)", rows[0]["refno"]):
+            raise SkipSheet(f"The ERP shows {len(rows)} lines for order {sheet.order}, one was expected")
+        if not same_style(sheet.style, rows[0]["style"], exact=self._exact):
+            raise SkipSheet(f"The style on the sheet ({sheet.style}) is not the style of this order in the ERP ({rows[0]['style']})"
+                            + (". Compare the order number and the style with the paper" if self._exact else ""))
+        self._sheet, self._job = sheet, rows[0]["jobno"]
+        self._may_save = self._sent = False
+        self._stopped, self._reply = "", None
+        self.page.route(CHANGES, self._gate)
+        self._wait(lambda: self._click(self._find("cell", FOUND, 0, "Action", "button, a, input, img, i")), "the + button of the order")
+        self._to_entry()
+
+    def _find_order(self, sheet: Sheet) -> dict:
+        """What the ERP lists for this order. Only looks."""
         self._open_add()
         try:
             self._choose("RefNo", sheet.order, lambda t: bool(re.match(rf"{sheet.order}(?!\d)", t)), SkipSheet(not_found(sheet, {}), state="no_order"),
@@ -816,18 +838,7 @@ class Session:
         self._mark("order chosen")
         table = self._listed(sheet)
         self._mark("LIST")
-        rows = [dict(zip(table["head"], r)) for r in table["rows"]]
-        if len(rows) != 1 or not re.match(rf"{sheet.order}(?!\d)", rows[0]["refno"]):
-            raise SkipSheet(f"The ERP shows {len(rows)} lines for order {sheet.order}, one was expected")
-        if not same_style(sheet.style, rows[0]["style"], exact=self._exact):
-            raise SkipSheet(f"The style on the sheet ({sheet.style}) is not the style of this order in the ERP ({rows[0]['style']})"
-                            + (". Compare the order number and the style with the paper" if self._exact else ""))
-        self._sheet, self._job = sheet, rows[0]["jobno"]
-        self._may_save = self._sent = False
-        self._stopped, self._reply = "", None
-        self.page.route(CHANGES, self._gate)
-        self._wait(lambda: self._click(self._find("cell", FOUND, 0, "Action", "button, a, input, img, i")), "the + button of the order")
-        self._to_entry()
+        return table
 
     def _listed(self, sheet: Sheet) -> dict:
         """The order after LIST. The ERP sends the company along from a drop-down that is still loading when the window is new: pressed too early, the table stays empty, on two of

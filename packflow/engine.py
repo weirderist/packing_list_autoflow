@@ -772,8 +772,10 @@ class Engine:
                 good, state = False, "waiting"
             elif self.known.orders and mine.order not in self.known.orders:
                 state, text = "no_order", not_found(mine, self.known.orders)
-            elif left and mine.order in self.known.entries and not any(t.startswith(checks.NEW_LIST) for t in record["confirmed"]) and (found := session.look_up(mine, self.store.entries(mine.order))):
+            elif left and not any(t.startswith(checks.NEW_LIST) for t in record["confirmed"]) and (found := session.look_up(mine, self.store.entries(mine.order))):
                 state, text = found.state, found.reason
+                if state == "blocked":                                  # the ERP takes nothing for this order: no other question helps before that is settled
+                    left, state = [], "skipped"
         except self._parts.stop_batch as stop:
             good = False
             if not self._too_often(stop, sheet):
@@ -1031,7 +1033,7 @@ class Engine:
         if not checks.ship_of(sheet):                                   # one question, with a button for each answer
             problems = [p for p in problems if p["text"] != checks.SHIP_OPEN]
             problems.append({"code": "ship", "text": NO_SHIP, "row": None})
-        if len(sheet.rows) >= 3 and len({p["row"] for p in problems} - {None}) == len(sheet.rows):
+        if len(sheet.rows) >= 3 and len({p["row"] for p in problems} - {None}) == len(sheet.rows) and not checks.adds_up(sheet):
             problems.insert(0, reason(OTHER_FORM))
         if chosen.look_first and not problems:
             problems.append(reason(LOOK_FIRST))
@@ -1046,7 +1048,8 @@ class Engine:
             for twin in self.store.same_orders(mine, practice):
                 if _same_list(mine, twin, by_style(sheet.order, self.known.orders)):
                     return "already", {"problems": [reason(f"Order {sheet.order} {_where(twin)}")]}
-        if self.known.orders and sure_number(sheet) and (sheet.order not in self.known.orders or problems and sheet.order in self.known.entries):
+        if self.known.orders and sure_number(sheet) and (
+                sheet.order not in self.known.orders or problems and (sheet.order in self.known.entries or not self._to_erp(sheet, problems, by_erp, record["confirmed"]))):
             return "looking", {"problems": problems}
         return ("ready" if self._to_erp(sheet, problems, by_erp, record["confirmed"]) else "skipped"), {"problems": problems}
 

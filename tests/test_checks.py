@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from dataclasses import replace
 
-from packflow.checks import answer_to, box_for, box_sizes, boxes_as_text, boxes_of, check, impossible, unanswered
+from packflow.checks import adds_up, answer_to, box_for, box_sizes, boxes_as_text, boxes_of, check, impossible, unanswered
 from packflow.sheet import MISSED, Problem, Row, Sheet
 
 
@@ -207,3 +207,12 @@ def test_what_nobody_can_enter():
     assert [(p.code, p.row) for p in impossible(sheet)] == [("box", 1)] and "gross must be more than net" in impossible(sheet)[0].text
     sheet = good(); sheet.rows[1].first = sheet.rows[1].last = 3
     assert [(p.code, p.row) for p in impossible(sheet)] == [("twice", 1)] and impossible(good()) == []
+
+
+def test_a_table_adds_up_when_every_line_and_the_page_total_do():
+    assert adds_up(good())
+    for change in ({"total": None}, {"total": 1}, {"rows": []}):
+        assert not adds_up(replace(good(), **change))
+    broken = good()
+    broken.rows[0].pieces += 1
+    assert not adds_up(broken)

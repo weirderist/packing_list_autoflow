@@ -53,6 +53,7 @@ class World:
         self.colours = 1                # of every order
         self.supplier = ""              # under whose name the ERP lists what was saved
         self.looked_up = []
+        self.nothing_left = set()       # orders for which the ERP takes no packing list any more
         self.moves = []                 # what became of the ERP's windows: put aside, taken back, closed
         self.signed_in = 0              # how often before a sheet was there
         self.window_gone = False        # somebody closed it while it was aside
@@ -145,7 +146,9 @@ class World:
 
             def look_up(self, sheet, known=None):
                 world.looked_up.append(sheet.order)
-                if world.colours > 1:
+                if sheet.order in world.nothing_left:
+                    return SimpleNamespace(state="blocked", reason="The ERP has nothing left to pack")
+                if world.colours > 1 or sheet.order not in world.known.entries:
                     return None
                 own, text = compare(sheet, world.known.entries[sheet.order])
                 return SimpleNamespace(state="already" if own else "skipped", reason=text)

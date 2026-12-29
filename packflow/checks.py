@@ -277,6 +277,11 @@ def check(sheet: Sheet) -> list[Problem]:
     return out + _boxes(sheet) + _by_box(sheet)
 
 
+def adds_up(sheet: Sheet) -> bool:
+    """Every line multiplies out, and all lines together make the page total: then the table was found and read, whatever single values are still asked."""
+    return bool(sheet.rows and sheet.total) and all(r.pieces > 0 and r.cartons * r.pieces == r.total for r in sheet.rows) and sum(r.total for r in sheet.rows) == sheet.total
+
+
 def too_heavy(sheet: Sheet) -> list[Problem]:
     return [Problem("heavy", f"{cartons_of(r)}: gross {kg(r.gross)}. The ERP accepts at most {kg(HEAVIEST)}", i)
             for i, r in enumerate(sheet.rows) if r.gross > HEAVIEST]
