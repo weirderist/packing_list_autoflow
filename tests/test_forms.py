@@ -386,6 +386,8 @@ def test_readers_that_disagree_leave_a_doubt(read):
 def test_the_number_of_cartons_beside_a_box_size():
     assert forms._so_many(["53", "53", "S3", "53", "58", "53", "53", ""], True) == 53 and forms._so_many(["02", "02", "O2", "2"], True) == 2
     assert forms._so_many(["53", "58", "S3", ""], True) == 0            # fewer than half of the looks
+    assert forms._so_many(["40x30x40-3700X", "40x30x40 = 3730x", "40x30x40-3700X", "40x30x40 = 37.80x", "40x30x40-378x", "40x30x40=37.300"], False) == 37         # = 37 BOX
+    assert all(forms.BEHIND_A_SIZE.search(t) for t in ("40X30X20:32OR.", "40X30X20380")) and not forms.BEHIND_A_SIZE.search("40X30X20") and not forms.BEHIND_A_SIZE.search("40X30X20.")
     assert forms._so_many(["40X30X40 = 68", "40x30x40=68", "40X30X40 - 6B", "40X30X40"], False) == 68 and forms._so_many(["40X30X40", "40X30X40"], False) == 0
     assert forms._so_many(["40 8.30 X40 =3", "4O X30 X20 = 3", "40X30X20 - 3", "40X30X20-"], False) == 3 and forms._so_many(["40X30-40", "40X30-40"], False) == 0
 

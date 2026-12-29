@@ -484,7 +484,7 @@ def _heading(page: Page, bottom: float, ink: np.ndarray, look: Callable, edges: 
         if any(TWO_X.search(t.upper()) for t in texts):                 # "40x30x40 = 68", or printed, with the number beside it
             if value is not None:                                       # an empty box is often left with a corner of its printed lines, which looks like a 7
                 value = written([i for i in inside[beside] if not _of_a_line(stats[i], rooms[beside])], y - 0.1 * PITCH, y + b + 0.1 * PITCH)
-            if value is not None or any(re.search(r"[=\-] ?\d", t) for t in texts):
+            if value is not None or any(re.search(r"[=\-] ?\d", t) for t in texts) or 2 * sum(bool(BEHIND_A_SIZE.search(t.upper())) for t in texts) >= len(texts):
                 sizes.append((x, y))
                 out.append(("BOX", own))
                 if value is not None:
@@ -1141,10 +1141,14 @@ def _from_boxes(row, first: int, last: int, size: str, count, pieces, total, net
         row.net, row.gross = pairs.most_common(1)[0][0]
 
 
+BEHIND_A_SIZE = re.compile(r"\d ?[X×*] ?\d+ ?[X×*] ?\d\d\W{0,3}\d")      # "40x30x20 = 3 BOX" whose "=" was read as ":" or not at all (an office, 29 December 2026)
+
+
 def _so_many(texts: Sequence[str], alone: bool) -> int:
     """The number of cartons beside a box size, or behind it: "40x30x40 = 53". 0 when fewer than half of the looks agree."""
     form = r"\D{0,2}(\d{1,3})\D{0,2}" if alone else r".*X ?\w{1,4} ?= ?(\d{1,3})\W*|.*X.*X ?\w{1,4} ?[\-:.] ?(\d{1,3})\W*"
-    found = Counter(int(m[m.lastindex]) for t in texts if (m := re.fullmatch(form, t.upper().replace("×", "X").strip())))
+    word = r".*X.*X ?\d\d ?[=\-:.] ?(\d{1,3}?)\W*[0378B][0O]\W?X\W*"          # "= 37 BOX": 3700X, 3730X, 37.80X
+    found = Counter(int(m[m.lastindex]) for t in texts if (m := re.fullmatch(form, t.upper().replace("×", "X").strip()) or not alone and re.fullmatch(word, t.upper().replace("×", "X").strip())))
     n, times = found.most_common(1)[0] if found else (0, 0)
     return n if 2 * times >= len(texts) else 0
 
