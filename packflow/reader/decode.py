@@ -1073,7 +1073,7 @@ def _decoded(lines: list[Written], tables: Sequence[np.ndarray], limits: Limits,
 
 
 def _allowed(choice: tuple[list[Choice], float] | None) -> tuple[dict[tuple[int, int], float], float]:
-    """Every gross and net that the ink of a line allows, with what it costs more than the cheapest, and what any other pair costs at least: for solve.py ()."""
+    """Every gross and net that the ink of a line allows, with what it costs more than the cheapest, and what any other pair costs at least: for join._plain()."""
     pairs: dict[tuple[int, int], float] = {}
     for way in choice[0] if choice else ():
         at = way.values[6], way.values[7]
