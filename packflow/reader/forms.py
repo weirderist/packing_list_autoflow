@@ -461,8 +461,9 @@ def _rooms(page: Page, h: int, ink: np.ndarray) -> tuple:
     return rooms, inside, written, (stats, good, middle)
 
 
-def _heading(page: Page, bottom: float, ink: np.ndarray, look: Callable, edges: Sequence[np.ndarray] = ()) -> list[tuple[str, np.ndarray]]:
-    """What stands behind the printed names above the table: ("STYLE NO", crop of the value). `edges`: the upright lines, when all those of the heading are among them."""
+def _heading(page: Page, bottom: float, ink: np.ndarray, look: Callable, edges: Sequence[np.ndarray] = (), columns: Sequence[np.ndarray] = ()) -> list[tuple[str, np.ndarray]]:
+    """What stands behind the printed names above the table: ("STYLE NO", crop of the value). `edges`: the upright lines, when all those of the heading are among them.
+    `columns`: those of the table below, for our own blank."""
     from .parse import TWO_X
     h, w = int(min(bottom, page.image.shape[0])), page.image.shape[1]
     if h < PITCH:
@@ -470,7 +471,7 @@ def _heading(page: Page, bottom: float, ink: np.ndarray, look: Callable, edges: 
     rooms, inside, written, (stats, good, middle) = _rooms(page, h, ink)
 
     names = {"style": "STYLE NO", "order": "ORDER NO", "article": "AR NO", "colour": "COLOUR", "ship": "SHIP"}
-    out, cartons, sizes = [], [], []
+    out, cartons, sizes, by_hand = [], [], [], []
     for k in sorted(inside, key=lambda k: (rooms[k, 1], rooms[k, 0])):
         x, y, a, b = (int(v) for v in rooms[k, :4])
         if b > 2.2 * PITCH or (own := written(inside[k], y - 6, y + b + 6)) is None:
@@ -481,6 +482,8 @@ def _heading(page: Page, bottom: float, ink: np.ndarray, look: Callable, edges: 
         if value is not None and (more := _behind_a_stroke(rooms, inside, beside, edges)):
             value = written(more, y - 0.1 * PITCH, y + b + 0.1 * PITCH)
         texts = look(own)
+        if any(_like(t, "BOXSIZECARTONS") for t in texts):
+            by_hand.append((x, y, a, b))
         if any(TWO_X.search(t.upper()) for t in texts):                 # "40x30x40 = 68", or printed, with the number beside it
             if value is not None:                                       # an empty box is often left with a corner of its printed lines, which looks like a 7
                 value = written([i for i in inside[beside] if not _of_a_line(stats[i], rooms[beside])], y - 0.1 * PITCH, y + b + 0.1 * PITCH)
@@ -513,7 +516,48 @@ def _heading(page: Page, bottom: float, ink: np.ndarray, look: Callable, edges: 
         entry = np.where(cv2.dilate(line, np.ones((7, 3), np.uint8)) > 0, 255, entry).astype(np.uint8)
         if sum(bool(TWO_X.search(t.upper().replace("O", "0"))) for t in look(entry)) >= 2:
             out.append(("BOX", entry))
-    return out
+    return _by_its_place(rooms, inside, written, look, by_hand, columns, out) if len(by_hand) == 2 and len(columns) else out
+
+
+def _by_its_place(rooms: np.ndarray, inside: dict[int, list[int]], written: Callable, look: Callable, by_hand: list, columns: Sequence[np.ndarray], head: list) -> list[tuple[str, np.ndarray]]:
+    """Our own blank has seven rows above the names of its columns, always the same. Where the left border was too pale in a photo, STYLE, ORDER NO and COLOR stood outside of the table for the program,
+    and a well written order number was thrown away; and a box size without a number of cartons behind it was no box size (an office, 29 December 2026). `by_hand`: the places of the two names
+    BOX SIZE, CARTONS. What _heading() has found by its name stays."""
+    from .parse import TWO_X
+    (x, y, a, b), (_, low, _, _) = sorted(by_hand, key=lambda place: place[1])
+    step = low - y
+    if not 0.4 * PITCH < step < 1.3 * PITCH:
+        return head
+
+    def beside(row: int) -> tuple[np.ndarray | None, int]:
+        """What stands behind the name in this row, counted from the first BOX SIZE, CARTONS; and the box where it ends."""
+        middle = y + b / 2 + row * step
+        here = sorted((k for k in inside if abs(rooms[k, 1] + rooms[k, 3] / 2 - middle) < 0.35 * step and rooms[k, 3] < 1.3 * step), key=lambda k: rooms[k, 0])
+        start = next((k for k in here if abs(rooms[k, 0] - x - a) < 0.4 * PITCH), None)
+        if start is None:
+            return None, -1
+        ids = _behind_a_stroke(rooms, {k: inside[k] for k in here}, start, columns) or inside[start]
+        return written(ids, middle - 0.6 * step, middle + 0.6 * step), max((k for k in here if set(inside[k]) & set(ids)), key=lambda k: rooms[k, 0])
+
+    known = {name for name, _ in head}
+    more = []
+    for row, name in enumerate(("STYLE NO", "ORDER NO", "COLOUR", "AR NO", "SHIP"), -5):
+        if name not in known and not (name == "SHIP" and NO_MODE in known) and (value := beside(row)[0]) is not None:
+            more.append((name, value))
+    boxes = []
+    for row in (0, 1):
+        value, end = beside(row)
+        seen = look(value) if value is not None else []
+        if not seen or 2 * sum(bool(TWO_X.search(t.upper().replace("O", "0"))) for t in seen) < len(seen):
+            continue
+        boxes.append(("BOX", value))
+        right = rooms[end, 0] + rooms[end, 2]
+        after = next((k for k in inside if 0 <= rooms[k, 0] - right < 12 and abs(rooms[k, 1] + rooms[k, 3] / 2 - y - b / 2 - row * step) < 0.35 * step and rooms[k, 3] < 1.3 * step), None)
+        if after is not None and (count := written(inside[after], rooms[after, 1] - 6, rooms[after, 1] + rooms[after, 3] + 6)) is not None:
+            boxes.append(("CARTONS", count))
+    if sum(name == "BOX" for name, _ in boxes) > sum(name == "BOX" for name, _ in head):
+        head = [(name, crop) for name, crop in head if name not in ("BOX", "CARTONS")] + boxes
+    return more + head
 
 
 def _boxes_in_rows(cells: dict, end: int, column: int, look: Callable, head: list[tuple[str, np.ndarray]]) -> list[tuple[str, np.ndarray]]:
@@ -840,7 +884,7 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
     sums = [r for r in sums if whole in number[r, table.total]][:1] or sorted(sums, key=lambda r: -max(number[r, table.total]))[:1]
     # Without the names of the columns. The rows of the heading may be lower than those of the table, and then the first line that is counted stands below these names.
     top = page.rules[table.rows[0] - 2] if table.rows[0] > 1 else max(0.0, page.rules[0] + (table.rows[0] - 2) * (page.rules[1] - page.rules[0]))
-    head = _heading(page, top, clean_ink(page, LOOKS[0], shared), lambda crop: looks(crop, models), edges if proven else ())
+    head = _heading(page, top, clean_ink(page, LOOKS[0], shared), lambda crop: looks(crop, models), edges if proven else (), edges if tidy else ())
     if tidy and both > 0:
         head = _boxes_in_rows(cuts[LOOKS[0]], table.rows[0] - 1, both, lambda crop: looks(crop, small, ("header",)), head)
     packed, by_box = [], {}

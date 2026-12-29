@@ -318,6 +318,22 @@ C = [("1-2", "36", "2x37", "74", "9.200", "8.200"), ("3-6", "38", "4x35", "140",
      ("8-15", "40", "8x35", "280", "9.200", "8.200"), ("16", "40", "1x11", "11", "3.300", "2.600"), ("17-18", "42", "2x30", "60", "8.600", "7.600")]
 
 
+def test_the_heading_of_our_blank_is_known_by_its_place():
+    """29 December 2026: the left border was too pale, so STYLE, ORDER NO and COLOR were no boxes, and the order number behind them was thrown away. A long 4 looked like a wall, and there was no number of cartons."""
+    texts = {1: "ABC-123", 2: "123456700", 3: "BLUE", 4: "737526", 5: "AIR", 6: "4", 7: "0x30x40", 8: "40x30x20", 9: "40x30x40", 10: "3"}
+    top = lambda row: 30 + 42 * row
+    rooms = np.array([[0] * 5] + [[440, top(k), 690, 39, 1] for k in range(5)] + [[440, top(5), 50, 39, 1], [492, top(5), 638, 39, 1], [440, top(6), 690, 39, 1], [440, top(6), 690, 39, 1], [1133, top(6), 200, 39, 1]])
+    inside = {k: [k] for k in (1, 2, 3, 4, 5, 6, 7, 8, 10)}
+    written = lambda ids, above, below: tuple(ids) if any(above < rooms[i, 1] + 20 < below for i in ids) else None
+    look = lambda ids: [{(6, 7): "40x30x40", (7, 6): "40x30x40"}.get(ids, texts[ids[0]])] * 4
+    columns = [np.full(400, x, np.float32) for x in (60, 270, 437, 1132, 1340)]
+    names = [(57, top(5), 380, 39), (56, top(6), 381, 39)]
+    head = forms._by_its_place(rooms, inside, written, look, names, columns, [("AR NO", (4,)), ("SHIP", (5,))])
+    assert head == [("STYLE NO", (1,)), ("ORDER NO", (2,)), ("COLOUR", (3,)), ("AR NO", (4,)), ("SHIP", (5,)), ("BOX", (6, 7)), ("BOX", (8,)), ("CARTONS", (10,))]
+    full = [("ORDER NO", "x"), ("BOX", "a"), ("BOX", "b"), ("SHIP", "s"), ("AR NO", "n"), ("STYLE NO", "t"), ("COLOUR", "c")]
+    assert forms._by_its_place(rooms, inside, written, look, names, columns, full) == full            # what was found by its name stays
+
+
 def test_a_wrong_product_beside_the_multiplication_is_seen():
     looks = lambda *products: [("8", "10", p) if p is not None else None for p in products]
     assert forms._wrong_product(looks("70", "701", None, "701"), 80) and forms._wrong_product(looks("70", "70", "70", "70"), 80)

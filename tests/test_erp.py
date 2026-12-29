@@ -379,6 +379,7 @@ def test_what_is_entered_already_is_looked_up_without_typing(erp, settings):
         assert s.look_up(replace(sheet(), order="123456800")) is None
         nothing = s.look_up(replace(sheet(), order="123457200", style="T60S15-ABC-FERN-51"))                     # said before anybody answers questions about this sheet
         assert nothing.state == "blocked" and "nothing left to pack for order 123457200" in nothing.reason
+        assert ('signed in to the ERP as "' in nothing.reason and "another supplier" in nothing.reason) == (settings.login == "supplier")
         erp.saved[0]["quantity"] = 200
         assert s.look_up(sheet()).state == "skipped"
         assert s.enter(replace(sheet(), order="999999999")).state == "no_order"

@@ -858,8 +858,10 @@ class Session:
                         return table
                     log.info("LIST showed nothing%s", f" under {kind}" if kind else "")
         self._photograph()
-        raise SkipSheet(f"The ERP has nothing left to pack for order {sheet.order}{', neither under External nor under Internal' if len(kinds) > 1 else ''}. Perhaps it is entered completely already, "
-                        "or it belongs to another supplier")
+        raise SkipSheet(f"The ERP has nothing left to pack for order {sheet.order}{', neither under External nor under Internal' if len(kinds) > 1 else ''}. " + (
+                        # the choice RefNo has the orders of all suppliers, LIST only one's own (29 December 2026: an order of one supplier, tried with the login of another)
+                        f'You are signed in to the ERP as "{self.s.user}", and it shows only the orders of this supplier. If the order belongs to another supplier, enter the sheet with that login. '
+                        "Otherwise it is entered completely already" if self.s.login == "supplier" else "Perhaps it is entered completely already"))
 
     def _list(self, sheet: Sheet, seconds: float) -> dict | None:
         """Presses LIST. None: the table is there and stays empty for so many seconds."""
