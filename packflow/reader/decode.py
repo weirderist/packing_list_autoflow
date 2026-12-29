@@ -1336,7 +1336,7 @@ def _leaning(prob: np.ndarray) -> float:
 
 def _header(plain: Parsed, lines: Sequence[Written], tables: Sequence[np.ndarray], limits: Limits, known: dict | None = None, raw: Sequence[np.ndarray] = ()) -> Parsed:
     """The header as parse() has it, with the order and article number looked up in the tables."""
-    out = Parsed(replace(plain.sheet, rows=[], doubts=[*plain.sheet.doubts]), [], [], dict(plain.head), modes=plain.modes, boxes=plain.boxes)
+    out = Parsed(replace(plain.sheet, rows=[], doubts=[*plain.sheet.doubts]), [], [], dict(plain.head), modes=plain.modes, boxes=plain.boxes, air=plain.air)
     for i, line in enumerate(lines):
         if line.kind == "header" and len(line.text) <= 26 and len(tables[i]):
             whole = raw[i] if len(raw) else tables[i]

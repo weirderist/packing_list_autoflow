@@ -492,7 +492,9 @@ def _heading(page: Page, bottom: float, ink: np.ndarray, look: Callable, edges: 
         name, readers = Counter(n for seen in read for n in seen if n).most_common(1)[0] if any(n for seen in read for n in seen) else ("", 0)
         if sum(any(_is_carton(t) for t in texts[i::half]) for i in range(half)) >= 2:
             cartons.append((x, x + a, y, b))
-        if value is not None and readers >= 2 and name in names:
+        if name == "ship" and readers >= 2 and _nothing_beside(rooms, ink, (x, y, a, b)):              # also when a corner of its printed lines looks like a value
+            out.append((NO_MODE, own))
+        elif value is not None and readers >= 2 and name in names:
             out.append((names[name], value))
     # "CARTON | 40 x 30 x 40 = 68" in a low row: the strokes of the pen reach from line to line and look like walls. What stands between two names is one entry.
     every = [i for some in inside.values() for i in some]
@@ -509,6 +511,23 @@ def _heading(page: Page, bottom: float, ink: np.ndarray, look: Callable, edges: 
         if sum(bool(TWO_X.search(t.upper().replace("O", "0"))) for t in look(entry)) >= 2:
             out.append(("BOX", entry))
     return out
+
+
+NO_MODE = "NO SHIP MODE"                # an entry of the heading: its box is there, and nobody wrote anything into it
+
+
+def _nothing_beside(rooms: np.ndarray, ink: np.ndarray, name: tuple[int, int, int, int]) -> bool:
+    """Is the box to the right of this printed name there, and empty? Not only without a word: a word that touches a printed line, or is too faint to count as strokes, is still something."""
+    x, y, a, b = name
+    beside = [k for k in range(1, len(rooms)) if abs(rooms[k, 0] - x - a) < 0.4 * PITCH and rooms[k, 1] < y + b / 2 < rooms[k, 1] + rooms[k, 3] and rooms[k, 2] > PITCH and rooms[k, 3] < 2.2 * PITCH]
+    if len(beside) != 1:
+        return False
+    x, y, a, b = (int(v) for v in rooms[beside[0], :4])
+    edge = 5                                                            # rests of the printed lines
+    return int((ink[y + edge:y + b - edge, x + edge:x + a - edge] > INKED).sum()) < SPECKS
+
+
+INKED, SPECKS = 40, 25                  # `ink` is 0 where there is none; so many pixels in an empty box are dust
 
 
 def _behind_a_stroke(rooms: np.ndarray, inside: dict[int, list[int]], first: int, edges: Sequence[np.ndarray]) -> list[int]:
@@ -759,7 +778,8 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
                 by_box[box_text([packed[-1][0]])] = n
     if proven and not ({size for size, clear in packed if clear} >= {*IN_PRINT}) and (there := _boxes_in_print(page, table, edges, above, lambda crop: looks(crop, models))):
         packed, by_box = [(size, True) for size, _ in there], {box_text([size]): n for size, crop in there if (n := _so_many(looks(crop, models), True))}
-    head = [(name, crop) for name, crop in head if name not in ("BOX", "CARTONS")]
+    no_mode = {name for name, _ in head} & {NO_MODE, "SHIP"} == {NO_MODE}
+    head = [(name, crop) for name, crop in head if name not in ("BOX", "CARTONS", NO_MODE)]
     kinds = ["header"] * len(head) + ["carton"] * len(table.rows) + ["total"] * len(sums)
 
     def cell_of(look: int, r: int, c: int) -> tuple | None:
@@ -835,6 +855,8 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
             sheet.doubts.append(HEAD["order"])
     if HEAD["order"] not in sheet.doubts:
         sheet.doubts = [d for d in sheet.doubts if d != ONE_ORDER]
+    if not sheet.ship and not no_mode and HEAD["ship"] not in sheet.doubts:             # the box for it was not found, or something in it that nobody could read
+        sheet.doubts.append(HEAD["ship"])
     sheet.box = box_text(sorted(dict.fromkeys(size for size, _ in packed if size), key=lambda b: -b[0] * b[1] * b[2])[:2])
     sheet.by_box = {size: n for size, n in by_box.items() if size in sheet.box}
     if packed and not all(clear for _, clear in packed) and HEAD["box"] not in sheet.doubts:

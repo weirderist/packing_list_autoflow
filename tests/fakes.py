@@ -103,7 +103,10 @@ class World:
             sheet.doubts = ["page total", f"{MISSED}{sheet.rows[-1].last}"]
         if what == "short":                         # an order number with 6 digits: the reader never takes it as clear
             sheet.doubts = ["order number"]
-        if what == "noship":
+        if what == "saysnothing":                                           # neither SEA nor AIR stands on the paper
+            sheet.ship = ""
+        if what == "noship":                                                # something stands there that nobody can read
+            sheet.doubts = [*sheet.doubts, "ship mode"]
             sheet.ship = ""
         return SimpleNamespace(sheet=sheet, retake=None, page=path, row_boxes=[(10, 20, 300, 40), (10, 70, 300, 40)])
 

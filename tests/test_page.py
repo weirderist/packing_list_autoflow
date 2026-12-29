@@ -311,7 +311,7 @@ def test_a_skipped_sheet_is_corrected_in_its_table(page):
     page.get_by_role("button", name="Add a line").click()
     for label, value in {"size": "44/46", "pieces": "20", "net": "5", "gross": "6"}.items():
         page.get_by_label(f"Line 1 {label}").fill(value)
-    expect(problems).to_contain_text("does not say Sea or Air")
+    expect(problems).to_contain_text("Choose Sea or Air")
     page.get_by_label("Air", exact=True).check()
     send.click()
     expect(page.get_by_text("Entered", exact=True)).to_have_count(2)
@@ -361,11 +361,11 @@ def test_batches_wait_in_a_queue_and_can_be_paused_and_cancelled(page):
     until(lambda: page.world.saved == [A, B, C, D])
 
 
-def test_a_sheet_that_does_not_say_sea_or_air_asks_with_two_buttons(page):
+def test_a_sheet_on_which_sea_or_air_is_not_clear_asks_with_two_buttons(page):
     login(page, practice=False)
     page.set_input_files("#files", [photo(page, "a.jpg", A + " noship"), photo(page, "b.jpg", B + " wrong")])
     page.get_by_role("button", name="Start", exact=True).click()
-    expect(page.get_by_text("The sheet does not say Sea or Air")).to_be_visible()
+    expect(page.get_by_text("Sea or Air is not clear on the sheet")).to_be_visible()
     expect(page.get_by_role("cell", name="To correct", exact=True)).to_have_count(2)
     until(lambda: page.evaluate("fetch('/api/state').then(r => r.json())")["mode"] == "idle")
     expect(page.get_by_role("button", name="Sea, sheet 2")).to_have_count(0)          # it has another problem

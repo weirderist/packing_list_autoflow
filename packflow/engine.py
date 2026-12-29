@@ -26,7 +26,7 @@ from .store import OPEN, Store, reason, to_sheet
 
 log = logging.getLogger("packflow")
 STARTING = "The program is starting again"
-NO_SHIP = "The sheet does not say Sea or Air"
+NO_SHIP = "Sea or Air is not clear on the sheet"
 OTHER_FORM = "No line could be read for certain. The sheet may not be written in the agreed way. Type the values into the table, or ask for a sheet in the agreed way"
 LOOK_FIRST = "Everything was read clearly. Compare the sheet with the photo once, then send it"
 FRESH = 6 * 3600             # seconds for which the ERP's lists of orders and entries are good
@@ -1028,7 +1028,8 @@ class Engine:
         except Exception:
             log.exception("reading a photo")
             return "skipped", {"problems": [reason("The photo could not be read. Try again or take a new photo.")]}
-        if not sheet.ship:
+        if not checks.ship_of(sheet):                                   # one question, with a button for each answer
+            problems = [p for p in problems if p["text"] != checks.SHIP_OPEN]
             problems.append({"code": "ship", "text": NO_SHIP, "row": None})
         if len(sheet.rows) >= 3 and len({p["row"] for p in problems} - {None}) == len(sheet.rows):
             problems.insert(0, reason(OTHER_FORM))

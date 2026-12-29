@@ -18,8 +18,10 @@ SEEN = {(1100, (60, 30, 40)), (900, (60, 30, 20))}      # other boxes that the o
 # the order has more than one, and the article number is typed nowhere.
 FROM_LIST = "style from the ERP's list"          # the order number was clear and the style was not: the ERP step takes it only when the sizes prove the order, see driver._fill
 ORDER_DOUBT = "order number"
+SHIP_DOUBT = "ship mode"
 ONE_ORDER = "the only order of the ERP that is near"      # beside that doubt: both readers have this order among the numbers that the ink allows, and no other order of the ERP. Its pieces may prove it
 ORDER_OPEN = f"The {ORDER_DOUBT} could not be read clearly"
+SHIP_OPEN = f"The {SHIP_DOUBT} could not be read clearly"
 ERP_DECIDES = ("style", "colour", "article number", FROM_LIST, ONE_ORDER)
 WHOLE = {BLANK: "The paper has no ruled lines. Compare every line with the photo", PRINTED: "This is a printed form. Compare the whole sheet with the photo once"}
 HEAVIEST = 12000       # grams per carton; the ERP refuses more and sets the weight to 0
@@ -204,6 +206,11 @@ def only_order(sheet: Sheet, problems: Iterable, confirmed: Iterable[str] = ()) 
         return False
     clear = replace(sheet, doubts=[d for d in sheet.doubts if d not in (ORDER_DOUBT, ONE_ORDER)])
     return not unanswered(check(clear), confirmed, clear)
+
+
+def ship_of(sheet: Sheet) -> str:
+    """How the goods go. When the page does not say it, by sea (the owner, 29 December 2026); "" when something is there that nobody could read: a person says it."""
+    return sheet.ship or ("" if SHIP_DOUBT in sheet.doubts else "SEA")
 
 
 def size_numbers(size: str) -> list[int]:

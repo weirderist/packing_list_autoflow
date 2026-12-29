@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from packflow import correct
-from packflow.checks import check
+from packflow.checks import check, ship_of
 from packflow.reader import forms, lines
 from packflow.reader.prepare import PITCH, Page, straighten
 from packflow.sheet import PRINTED
@@ -538,3 +538,35 @@ def test_a_long_stroke_in_a_heading_does_not_cut_the_value_in_two():
     assert forms._behind_a_stroke(rooms, inside, 1, edges) == [1, 2, 3]
     assert forms._behind_a_stroke(rooms, inside, 2, edges) == [] == forms._behind_a_stroke(rooms, inside, 4, edges)       # it ends at a printed line, or nothing follows
     assert forms._behind_a_stroke(rooms, {1: [1]}, 1, edges) == []
+
+
+def mode_box(*, word=None, box=True, dust=0):
+    """A heading with the printed name MODE, and beside it a box with this word. What _heading() finds there."""
+    img = np.full((420, 1600, 3), 240, np.uint8)
+    for y in (60, 112, 164, 216):
+        cv2.line(img, (40, y), (1560 if box else 320, y), (60, 60, 60), 2)
+    for x in (40, 320, 700, 1560) if box else (40, 320):
+        cv2.line(img, (x, 60), (x, 216), (60, 60, 60), 2)
+    cv2.putText(img, "MODE", (60, 150), cv2.FONT_HERSHEY_DUPLEX, 0.9, (40, 40, 40), 2, cv2.LINE_AA)
+    if word:
+        cv2.putText(img, word[0], (360, word[1]), cv2.FONT_HERSHEY_SIMPLEX, 1.1, PEN, 3, cv2.LINE_AA)
+    for k in range(dust):
+        cv2.circle(img, (400 + 40 * k, 138), 1, PEN, -1)
+    page = Page(img, [60, 112, 164, 216], 0, 0, np.full(img.shape[:2], 255, np.uint8), 0, 52.0, 240.0, (False, False))
+    return [name for name, _ in forms._heading(page, 216, lines.clean_ink(page), lambda crop: ["MODE" if crop.shape[1] > 90 else "AIR"] * 4)]
+
+
+def test_an_empty_box_for_the_ship_mode_is_known_from_one_that_nobody_can_read():
+    assert mode_box() == mode_box(dust=1) == [forms.NO_MODE]
+    assert forms.NO_MODE not in mode_box(word=("AIR", 152)) and forms.NO_MODE not in mode_box(word=("A", 150))
+    assert forms.NO_MODE not in mode_box(word=("AIR", 172))                                 # written over the printed line
+    assert mode_box(box=False) == []                                                        # there is no box, so nobody knows
+
+
+def test_a_form_goes_by_sea_only_when_its_box_for_the_ship_mode_is_empty(read):
+    """60 of 43,900 made-up tables had AIR in that box, and no reader saw a word (29 December 2026)."""
+    others = [entry for entry in HEAD if entry[0] != "SHIP"]
+    empty, _ = read(A, head=[*others, (forms.NO_MODE, "MODE")])
+    assert (empty.ship, empty.doubts) == ("", [PRINTED]) and ship_of(empty) == "SEA"
+    unknown, _ = read(A, head=others)
+    assert unknown.ship == ship_of(unknown) == "" and "ship mode" in unknown.doubts

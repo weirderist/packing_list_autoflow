@@ -153,7 +153,8 @@ def test_a_sheet_that_was_not_read_is_typed_from_nothing():
     sheet, answer = correct.judge(rec, form)
     assert answer["ok"], answer
     assert sheet.order == A and sheet.ship == "SEA" and sheet.rows == [Row(1, 2, "44/46", 2, 20, 40, 6000, 5000), Row(3, 3, "44/46", 1, 10, 10, 3200, 2500)]
-    assert texts(correct.judge(rec, {**form, "ship": ""})[1]) == ["The sheet does not say Sea or Air. Choose one"]
+    assert texts(correct.judge(rec, {**form, "ship": ""})[1]) == ["Choose Sea or Air"]
+    assert form["ship"] == "SEA" or correct.as_form(rec)["ship"] == ""      # nothing was read, so nothing is filled in
     heavy = copy.deepcopy(form)
     heavy["rows"][0].update({"net": "11.5", "gross": "12.5"})
     assert "The ERP accepts at most 12.000" in " ".join(texts(correct.judge(rec, heavy)[1]))

@@ -215,7 +215,7 @@ def test_bad_sheets_never_stop_the_batch(run):
     assert r.world.saved == [A, D]
     problem = r.store.sheets(1)[1]["problems"][0]
     assert problem["row"] == 1 and problem["text"].startswith("Carton 4: gross 9.000 and net 7.400")
-    assert r.store.sheets(1)[6]["problems"][0]["text"] == "The sheet does not say Sea or Air"
+    assert r.store.sheets(1)[6]["problems"][0]["text"] == engine.NO_SHIP
 
 
 def test_reader_stays_one_sheet_ahead(run):
@@ -610,7 +610,16 @@ def test_removed_sheet_keeps_its_file(run):
     assert r.states() == [] and len(list(paths.batch(1).iterdir())) == 1
 
 
-def test_a_sheet_without_sea_or_air_always_asks(run):
+def test_a_sheet_that_says_neither_sea_nor_air_goes_by_sea(run):
+    """The owner, 29 December 2026: half of the sheets of the offices say nothing, and each of them was asked."""
+    r = run()
+    r.go(A + " saysnothing", B + " wrong", C)
+    r.wait()
+    assert r.states() == ["entered", "skipped", "entered"] and r.world.saved == [A, C]
+    assert not any(p["code"] == "ship" for s in r.store.sheets(1) for p in s["problems"])
+
+
+def test_a_sheet_on_which_sea_or_air_is_not_clear_always_asks(run):
     r = run()
     r.go(A + " noship")
     r.wait()
@@ -1026,7 +1035,7 @@ def test_nobody_looks_at_a_clear_sheet_so_every_doubt_stops_it(run, what, words)
         elif what == "one box":
             sheet.box, sheet.rows[1].net = "60x30x40", 8300
         elif what == "ship":
-            sheet.ship = ""
+            sheet.ship, sheet.doubts = "", ["ship mode"]
         elif what == "odd":
             sheet.rows[1].size, sheet.rows[1].pieces, sheet.rows[1].total, sheet.total = "44/46", 6, 6, 66
         return got

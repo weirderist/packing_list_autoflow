@@ -6,9 +6,9 @@ import cv2
 import pytest
 
 from packflow import reader
-from packflow.checks import check
+from packflow.checks import check, ship_of
 from packflow.reader.join import STEADY, _all_four, _by_the_numbers_around, _of_the_table, join
-from packflow.reader.parse import FIELDS, Ink, Written, parse
+from packflow.reader.parse import FIELDS, Ink, Written, parse, perhaps_air
 from packflow.reader.recognise import decode
 from packflow.sheet import Row
 from tests.test_reader_decode import table
@@ -726,3 +726,42 @@ def test_a_carton_number_stays_a_question_when_the_lines_around_do_not_prove_it(
     assert between((1, 2, 2), (3, 3, 1), (4, 4, 1), asked=unclear(k1=asked, k2=asked))[1] == [[], asked, asked]                 # the line below is not clear
     assert between((8, 8, 1), (2, 2, 1), (3, 3, 1)) == ([(8, 8), (2, 2), (3, 3)], [[], [], []])                                 # the first line has nothing above it
     assert between((1, 1, 1), (2, 2, 1), (8, 8, 1)) == ([(1, 1), (2, 2), (8, 8)], [[], [], []])                                 # the last one nothing below
+
+
+# --- a page that says neither SEA nor AIR (the owner, 29 December 2026: it goes by sea)
+
+def saying(*looks, below=()):
+    """The joined sheet when each of these looks has this line in place of the ship mode ("" is no line at all), and `below` stands under the table."""
+    out = []
+    for text in looks:
+        page = [Written(kind, t, (0.95,) * len(t)) for kind, t in TEXTS]
+        page[4:5] = [Written("header", text, (0.95,) * len(text))] if text else []
+        out.append(parse(page + [Written("note", t, (0.95,) * len(t)) for t in below]))
+    return join(out)
+
+
+def test_a_page_that_says_nothing_about_the_ship_mode_is_no_question():
+    sheet = saying("", "")
+    assert sheet.ship == "" and "ship mode" not in sheet.doubts and ship_of(sheet) == "SEA"
+    assert ship_of(saying("SHIPMENT : AIR", "SHIPMENT : AIR")) == "AIR" and ship_of(saying("SHIPMENT : SEA", "SHIPMENT : SEA")) == "SEA"
+
+
+@pytest.mark.parametrize("seen", ["AIR", "A1R", "BY AIR", "BYAIR", "AIK", "4IR", "HAIR", "SHIP", "SHIP : AI", "SHIPMENT : NOR", "SHIPMENT : ALP"])
+def test_whoever_wrote_air_is_asked_when_only_one_look_shows_a_trace_of_it(seen):
+    for looks in ((seen, ""), ("", seen), ("", "", "", seen)):
+        sheet = saying(*looks)
+        assert "ship mode" in sheet.doubts and ship_of(sheet) in ("", "AIR"), looks
+
+
+def test_a_word_below_the_table_that_could_be_air_is_asked():
+    assert ship_of(saying("", "", below=["CORR BY SK"])) == "SEA"
+    for word in ("A1K", "ALR", "BY AIR."):
+        sheet = saying("", "", below=[word])
+        assert ship_of(sheet) == "AIR" or "ship mode" in sheet.doubts, word
+
+
+def test_what_is_no_trace_of_air():
+    said = lambda *texts: perhaps_air([Written("header", t) for t in texts])
+    assert not said("AR NO : 100200", "STYLE NO : T10S54-ABC-ROSE-551", "ORDER NO : 414114117", "COLOUR : BLUE", "BOX : 40x30x40 = 41", "SHIP : SEA", "TOTAL 411")
+    assert not said("STYLE NO : ABC-AIF-551") and not perhaps_air([Written("total", "A1"), Written("total", "41 1")])          # a part of a style, and a total
+    assert said("COLOUR : BLUE", "AIR") and said("FA1R") and not perhaps_air([Written("carton", "AIR")])

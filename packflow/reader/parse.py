@@ -48,6 +48,7 @@ class Parsed:
     totals: dict[int, float] = field(default_factory=dict)          # every page total that the ink allows -> its cost in nats
     boxes: list[tuple[str, int]] = field(default_factory=list)      # the usual box sizes that a line of the heading shows by its digits, and how many of these are wrong
     modes: list["Mode"] = field(default_factory=list)               # what stands behind "SHIP :", and every other SEA or AIR
+    air: bool = False                                               # something on the page could be the word AIR, read with one slip
     leaning: dict[int, float] = field(default_factory=dict)         # for each short line of the heading: how many nats its end looks more like SEA than like AIR
     pair: int = 0                                                   # which pair of readers it comes from
 
@@ -543,7 +544,17 @@ def modes(lines: Iterable[Written]) -> list[Mode]:
     return out
 
 
-@lru_cache(1 << 14)
+def perhaps_air(lines: Iterable[Written]) -> bool:
+    """Could AIR stand anywhere outside the carton lines, with one sign misread? A page that says nothing goes by sea (the owner, 29 December 2026), so whoever wrote AIR must not be overlooked."""
+    for line in (entry for whole in lines if whole.kind not in ("carton", "correction") for entry in (entries(whole) if whole.kind == "header" else [whole])):
+        words = re.findall(r"[A-Z0-9]+", line.text.upper()) if line.kind != "header" or _label(line.text)[0] != "style" else []        # ABC-AIF-551 is a part of a style
+        for word in words:
+            like = word.translate(MODE_LIKE)
+            if like.endswith("AIR") or re.search("[A-Z]", word) and word != "AR" and (len(word) in (3, 4) or len(word) == 2 == len("".join(words)) and word.isalpha()) and distance(like, "AIR") <= 1:
+                return True
+    return False
+
+
 @lru_cache(1 << 14)
 def distance(a: str, b: str) -> int:
     row = [*range(len(b) + 1)]
@@ -848,6 +859,7 @@ def parse(lines: list[Written]) -> Parsed:
     lines = settle(lines)
     _header([(i, w) for i, w in enumerate(lines) if w.kind == "header"], sheet, out.head)
     out.modes = modes(lines)
+    out.air = perhaps_air(lines)
     out.boxes = usual_boxes(lines)
     gross_first: list[bool | None] = []
     alone: list[bool] = []                              # single cartons: without their total?

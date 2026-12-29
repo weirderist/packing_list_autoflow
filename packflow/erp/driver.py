@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import sync_playwright
 
-from ..checks import FROM_LIST, IN_ERP, NEW_LIST, NO_QUESTIONS, ORDER_DOUBT, cartons_of, check, impossible, only_order, only_sizes, same_colour, too_heavy, unanswered
+from ..checks import FROM_LIST, IN_ERP, NEW_LIST, NO_QUESTIONS, ORDER_DOUBT, cartons_of, check, impossible, only_order, only_sizes, same_colour, ship_of, too_heavy, unanswered
 from ..known import Entry, Known, by_style, compare, neighbour, not_found, style_of, twins
 from ..older import no_login_try, no_old_windows_bar, own_browser, together
 from ..sheet import Sheet, colour_key
@@ -888,7 +888,7 @@ class Session:
         return self.frame.is_detached() or ADD_PATH.lower() not in self.frame.url.lower()
 
     def _order_info(self, sheet: Sheet) -> None:
-        ship = sheet.ship
+        ship = ship_of(sheet)
         if ship not in ("SEA", "AIR"):
             raise SkipSheet("The sheet does not say if it goes by sea or by air")
         self._choose("Ship Mode", ship, lambda t: t.upper() == ship, f"The ERP does not offer the ship mode {ship}")

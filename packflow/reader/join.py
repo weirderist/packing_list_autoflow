@@ -123,7 +123,8 @@ def _join_heading(out: Sheet, first: Sequence[Parsed], second: Sequence[Parsed],
     """Each entry of the heading as both readers saw it clearly, in whatever look, and never two different things. When no look shows it clearly to both,
     it stays as the first look has it, with a doubt."""
     a, b = first[0], second[0]
-    if any(all(HEADER in p.sheet.doubts for p in family) for family in (first, second)):
+    lost = any(all(HEADER in p.sheet.doubts for p in family) for family in (first, second))
+    if lost:
         _doubt(out.doubts, HEADER)                                      # a line of the heading that one of them never understood
     sure = lambda p, name: p.head.get(name, 0.0)
     clear = lambda family, name: [p for p in family if getattr(p.sheet, name) and HEAD[name] not in p.sheet.doubts]
@@ -182,8 +183,13 @@ def _join_heading(out: Sheet, first: Sequence[Parsed], second: Sequence[Parsed],
         elif len(listed) == 1 and {HEAD["style"], HEADER} & {*out.doubts}:
             out.style = style_of(listed[0])
             _doubt(out.doubts, FROM_LIST)
-        if HEADER in out.doubts and out.box:                            # order and box are known. The only thing left that such a line could say is the ship mode, and that is asked when it is not clear
+        if HEADER in out.doubts and out.box:                            # order and box are known. The only thing left that such a line could say is the ship mode, see below
             out.doubts.remove(HEADER)
+    # A page that says nothing goes by sea (checks.ship_of). It says nothing when nobody saw a word in any look that could be another one.
+    seen = [*first, *second]
+    other = lost or any(p.air or p.sheet.ship == "AIR" for p in seen) or any(distance(m.word, "SEA") > 1 for p in seen for m in p.modes)
+    if not out.ship and other:
+        _doubt(out.doubts, HEAD["ship"])
 
 
 WORDS = ("BLACK WHITE BLUE NAVY RED GREEN GREY GRAY YELLOW ORANGE PINK PURPLE BROWN BEIGE CREAM IVORY OLIVE KHAKI MAROON WINE LAVENDER LILAC MINT AQUA TURQUOISE TEAL ROYAL SKY LIGHT DARK MELANGE "

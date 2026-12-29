@@ -23,6 +23,7 @@ def _to_ask(record: dict, sheet: Sheet) -> list[str]:
     """The unclear entries of the heading that only a person can settle. The order number leads to the style in the ERP, and to the colour when there is one:
     checks.check() does not ask about them either. Without 9 digits in the number the style must match exactly, so it is asked."""
     needed = {"style": not sheet.style or len(sheet.order) != 9, "colour": any(UNREAD_COLOUR in p["text"] for p in record.get("problems") or ()), "article number": False}
+    needed[checks.SHIP_DOUBT] = bool(sheet.ship)                        # without a value the person has to choose one, and that says enough
     return [d for d in sheet.doubts if d not in ABOUT_LINES and d != checks.ONE_ORDER and needed.get(d, True)]
 
 
@@ -56,7 +57,7 @@ def as_form(record: dict) -> dict:
     later = sizes_for_erp(record)
     rows = [{"first": str(r.first), "last": str(r.last), "size": r.size, "pieces": str(r.pieces or ""), "net": kg(r.net), "gross": kg(r.gross),
              "doubts": [] if i in later else r.doubts, "unclear": bool(every or r.doubts) and i not in later, "seen": False, "line": i} for i, r in enumerate(sheet.rows)]
-    return {**({k: getattr(sheet, k) for k in TOP}), "total": "" if sheet.total is None else str(sheet.total), "rows": rows,
+    return {**({k: getattr(sheet, k) for k in TOP}), "ship": checks.ship_of(sheet), "total": "" if sheet.total is None else str(sheet.total), "rows": rows,
                                                   "unclear": [d for d in _to_ask(record, sheet) if d != checks.ORDER_DOUBT or not order_for_erp(record)], "seen": False, "every": every,
                                                   "confirmed": record["confirmed"]}
 
@@ -85,7 +86,7 @@ def judge(record: dict, form: dict, orders: Mapping[str, list[str]] = MappingPro
     if not problems:
         problems = same + checks.check(sheet)
         if not sheet.ship:
-            problems.insert(0, Problem("ship", "The sheet does not say Sea or Air. Choose one"))
+            problems.insert(0, Problem("ship", "Choose Sea or Air"))
         problems += checks.too_heavy(sheet) + _twins(record, sheet, orders) + _against_paper(record, form, sheet) + _asked_by_erp(record, sheet)
     if form.get("unclear") and not form.get("seen"):
         problems.insert(0, Problem("look", "Compare the top of the page with the paper, then tick it"))
