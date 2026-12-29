@@ -920,6 +920,13 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
     proven = bool(own) and not cut_at and not by_name and not _not_the_tested_one(page, table, above, printed)
     readers = [*own, *models[2:4]] if own else models                   # who reads the values; the printed names stay with the readers that know them
     tidy = bool(own) and not proven                                     # the table with its own safety test is read exactly as it was tested
+    if tidy and not cut_at and table.total == both + 1:                 # the columns were clear without it, but "1x14=4" in one box has to be looked at in two parts all the same
+        product = {(r, c): cell for (r, c), cell in cuts[LOOKS[0]].items() if c == both and r in table.rows and any(WITH_TOTAL.fullmatch(t.upper()) for t in texts.get((r, c), ()))}
+        whole_box = {r: _taken_apart(texts[r, both]) for r, _ in product}
+        if cut_at := _between(product, both, lambda crop: looks(crop, models[:2]), whole_box.get):
+            cuts[LOOKS[0]] = _apart(cuts[LOOKS[0]], both, cut_at)
+            crops.update({at: [cuts[LOOKS[0]][at][1]] for r in cut_at for at in ((r, both), (r, both + 1)) if at in cuts[LOOKS[0]]})
+            crops = {at: seen for at, seen in crops.items() if at in cuts[LOOKS[0]]}
     if tidy:
         for (r, c), some in crops.items():
             if c in (table.net, table.gross, both):
@@ -1149,9 +1156,24 @@ def _with_totals(texts: dict[tuple[int, int], list[str]]) -> int:
     return found.most_common(1)[0][0] if found and found.most_common(1)[0][1] >= ROWS else -1
 
 
+def _equals_in(dark: np.ndarray, start: int, end: int) -> tuple[int, int, bool] | None:
+    """Where in these columns the short flat strokes of an = or a dash stand, from left to right, and whether there are two, one above the other. A digit may touch it: "=1" in 1x5=15 (made-up pages,
+    29 December 2026)."""
+    n, _, stats, _ = cv2.connectedComponentsWithStats(dark[:, start:end].astype(np.uint8))
+    parts = [tuple(int(v) for v in part[:4]) for part in stats[1:]]
+    flat = [(x, y, w, h) for x, y, w, h in parts if 0.12 * PITCH <= w <= 0.9 * PITCH and w >= 1.2 * h and h <= 0.3 * PITCH]
+    both = lambda one, two: min(one[0] + one[2], two[0] + two[2]) - max(one[0], two[0])
+    flat = [one for one in flat if not any(both(one, two) > 0.5 * one[2] for two in parts if two[3] > 0.3 * PITCH)]        # the bar of a 5 or a 7
+    if not flat:
+        return None
+    pair = any(both(one, two) > 0.6 * max(one[2], two[2]) and 0 < two[1] - one[1] - one[3] < 0.4 * PITCH for one in flat for two in flat)
+    return start + min(x for x, *_ in flat), start + max(x + w for x, _, w, _ in flat), pair
+
+
 def _between(cells: dict, column: int, look: Callable, whole: Callable = lambda r: ()) -> dict[int, tuple[int, int]]:
-    """Row -> where the = or the arrow of "30 x 27 = 810" begins and ends on the page. Only where both sides say the same: a line that does not multiply out is left whole.
-    `whole`: (cartons, pieces, product) as each look saw them in the whole box. In 1x12=112 the first 1 behind the = was taken for the =, and then the rest was right."""
+    """Row -> where the = or the arrow of "30 x 27 = 810" begins and ends on the page. A real =, two strokes one above the other, always parts the box: what stands behind it is what the writer made of
+    the line, also when it is wrong. Anything else does so only where both sides say the same. `whole`: (cartons, pieces, product) as each look saw them in the whole box. In 1x12=112 the first 1
+    behind the = was taken for the =, and then the rest was right."""
     out = {}
     for (r, c), ((left, *_), crop) in cells.items():
         if c != column:
@@ -1162,10 +1184,16 @@ def _between(cells: dict, column: int, look: Callable, whole: Callable = lambda 
             continue
         groups = np.split(ink, np.flatnonzero(np.diff(ink) > 3) + 1)
         high = [int(np.ptp(np.flatnonzero(dark[:, g[0]:g[-1] + 1].any(1)))) + 1 for g in groups]
-        for k in sorted(range(2, len(groups) - 1), key=lambda k: high[k]):              # the = is low as a rule, but a stroke of the line above may stand in it
-            a, b = int(groups[k][0]), int(groups[k][-1]) + 1
+        places = [at for g in groups[2:] if (at := _equals_in(dark, int(g[0]), int(g[-1]) + 1)) and at[1] < ink[-1]]
+        if not places:                                                  # it is low as a rule, but a stroke of the line above may stand in it. A high and narrow one is a 1, never an =
+            places = [(int(groups[k][0]), int(groups[k][-1]) + 1, False) for k in sorted(range(2, len(groups) - 1), key=lambda k: high[k]) if len(groups[k]) >= 0.6 * high[k]]
+        for a, b, real in places:
             products = {int(m[1]) * int(m[2]) for t in look(crop[:, :a]) if (m := PRODUCT.fullmatch(t.upper()))}
-            if same := products and products & _numbers(look(crop[:, b:])):
+            behind = _numbers(look(crop[:, b:])) if products else set()
+            if real and behind:
+                out[r] = left + a - RIM, left + b - RIM
+                break
+            if same := products & behind:
                 if not all(_wrong_product(whole(r), product) for product in same):
                     out[r] = left + a - RIM, left + b - RIM
                 break
@@ -1266,10 +1294,17 @@ def _contradicts(texts: Sequence[str], first: int, last: int) -> bool:
 
 
 def _another_range(texts: Sequence[str], first: int, last: int) -> bool:
-    """Does one look at least see two other numbers there, and none these? 2-10 for the cartons 2 to 9 was seen by one look, and the boxes counted in the heading had proven 9. 76 191 is 76-91,
-    with its dash read as a 1."""
+    """Does the paper say other carton numbers, though the numbers of cartons and the boxes in the heading prove these? Either one look at least sees two other numbers, and none sees these: 2-10 for the
+    cartons 2 to 9. Or nearly every look sees the same digits, and in no look they end with the last carton: 5117 is 5/17, not 5-16. 76 191 is 76-91, with its dash read as a 1."""
     pairs = {pair for t in texts if (pair := numbers_in(t))}
-    return (first, last) not in pairs and any(a < b and not str(b).endswith(str(last)) for a, b in pairs)
+    if (first, last) in pairs:
+        return False
+    if any(a < b and not str(b).endswith(str(last)) for a, b in pairs):
+        return True
+    seen = [_digits(t) for t in texts]
+    times = Counter(d for d in seen if d).most_common(1)
+    form = re.compile(rf"0*{last}\d?" if first == last else rf"0*{first}\d{{0,2}}0*{last}\d?")
+    return bool(times) and 4 * times[0][1] >= 3 * len(seen) > 6 and not any(form.fullmatch(d) or d.endswith(str(last)) for d in seen)
 
 
 def _beside(texts: Sequence[str], first: int, last: int, before: int) -> tuple[str, list[str]]:

@@ -395,6 +395,8 @@ def test_a_range_that_only_one_look_can_read_is_no_silence():
     says = forms._another_range
     assert says(["2-10", "210", "2.0", ""], 2, 9)
     assert not says(["2-9", "2-10", "29", ""], 2, 9) and not says(["29", "219", "29", ""], 2, 9) and not says([], 2, 9)
+    assert says(["5117", "5117", "5117", "5117"], 5, 16) and says(["01106"] * 3 + ["O1106"], 1, 5) and says(["15"] * 4, 14, 14)             # 5/17, 01/06, and 15 for carton 14
+    assert not says(["5116"] * 4, 5, 16) and not says(["516"] * 4, 5, 16) and not says(["5117", "517", "5711", "5117"], 5, 16) and not says(["141"] * 4, 14, 14)
     assert not says(["76191", "76191", "76 191", "76191"], 76, 91) and not says(["06-26", "06-6", "06-:6", "0606"], 6, 6)      # an office, 29 December 2026: a dash read as a 1, and a stroke
 
 
@@ -741,6 +743,31 @@ def test_cartons_pieces_and_their_product_in_one_box_are_taken_apart():
     whole = lambda text: lambda r: forms._taken_apart([text] * 4)
     assert forms._between(cells, 2, look, whole("4X5=201")) == cut_at                                   # 20 and the bracket
     assert forms._between(cells, 2, look, whole("4X5=120")) == {}                                       # 120 lost its 1, which was taken for the =: the slip was hidden (29 December 2026)
+
+
+def test_an_equals_sign_is_known_by_its_two_strokes():
+    """29 December 2026: in 1x5=15 the 1 behind the = was taken for the =, so that 5 was left and the slip was hidden."""
+    dark = np.zeros((60, 200), bool)
+    dark[25:29, 100:120] = dark[36:40, 100:120] = True                  # =
+    assert forms._equals_in(dark, 100, 120) == (100, 120, True)
+    dark[10:50, 118:123] = True                                         # a 1 that touches it
+    assert forms._equals_in(dark, 100, 123) is None or forms._equals_in(dark, 100, 123)[1] <= 120
+    dark[:] = False
+    dark[10:50, 122:127] = dark[25:29, 100:120] = dark[36:40, 100:120] = True
+    assert forms._equals_in(dark, 100, 127) == (100, 120, True)         # close to it: only the = is taken out
+    dark[36:40, 100:120] = False
+    assert forms._equals_in(dark, 100, 127) == (100, 120, False)        # a dash
+    assert forms._equals_in(dark, 122, 127) is None                     # a 1
+    dark[25:55, 100:120] = np.eye(30, 20, dtype=bool)[:, :] | dark[25:55, 100:120]
+    dark[20:56, 104:110] = True
+    assert forms._equals_in(dark, 100, 120) is None                     # the bar of a 5 or a 7
+
+    crop = np.full((60, 260), 255, np.uint8)                            # 1 x 5 = 15
+    for x, end, y, low in ((8, 14, 10, 50), (30, 52, 20, 45), (70, 90, 10, 50), (110, 130, 25, 29), (110, 130, 36, 40), (150, 156, 10, 50), (170, 190, 10, 50)):
+        crop[y:low, x:end] = 0
+    cells = {(5, 2): ((400, 70, 244, 40), crop)}
+    look = lambda some: {110: ["1x5", "1x5"], 130: ["15", "151"], 150: ["1x5", "1x5"], 104: ["5", "5"]}.get(some.shape[1], [""])
+    assert forms._between(cells, 2, look) == {5: (502, 522)}
 
 
 def test_a_range_that_contradicts_its_count_is_always_asked():

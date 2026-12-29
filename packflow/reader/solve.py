@@ -49,9 +49,14 @@ class Cell:
         return value if 2 * times > sum(both.values()) else None
 
     def alike(self, value, cut: bool = False) -> bool:
-        """Did nearly every look see this one? `cut`: 10 is a 109 too, whose last digit was taken for a bracket, when nobody saw anything else."""
-        both = self.votes[0] + self.votes[1]
-        return 4 * both[value] >= 3 * sum(both.values()) or cut and 2 * both[value] >= sum(both.values()) and all(str(value).startswith(str(v)) for v in both)
+        """Did nearly every look see this one? `cut`: 10 is a 109 too, whose last digit was taken for a bracket, and 1121 is 112 and a bracket, when nobody saw anything else."""
+        both, text = self.votes[0] + self.votes[1], str(value)
+        return 4 * both[value] >= 3 * sum(both.values()) or cut and 2 * both[value] >= sum(both.values()) and all(text.startswith(str(v)) or str(v) in (text + "1", text + "7") for v in both)
+
+    def never(self, value: int) -> bool:
+        """Did both kinds of reader see numbers there, and none of them this one, not even with a stroke behind it (204 for 20) or without one of its digits (8 for 18)?"""
+        near = lambda v: str(v).startswith(str(value)) or len(str(v)) < len(str(value)) and (str(value).startswith(str(v)) or str(value).endswith(str(v)))
+        return all(self.votes) and not any(near(v) for v in self.values())
 
     def otherwise(self, value):
         """What stands there plainly in place of `value`: both kinds of reader saw it, and nobody saw `value` itself, or nearly every look saw the other. None: nothing."""
@@ -163,6 +168,9 @@ def _slip(line: Line, way: Way, first: int, last: int) -> str:
         other = cell.otherwise(value)
         if other is not None and not str(other).startswith(str(value)) and (name != "total" or len(str(other)) == len(str(value)) or cell.alike(other, cut=True)):
             return name
+    for name, cell, value in (("pieces", line.pieces, way.pieces), ("cartons", line.cartons, way.cartons)):
+        if cell.never(value):
+            return name                                                 # 9 x 16 = 153 is 17 pieces by the sums, but no look saw a 17: 16 and 6 (a made-up page, 29 December 2026)
     both = line.total.votes[0] + line.total.votes[1]
     if way.total < 10 and sum(both.values()) > 2 and all(v >= 10 and not str(v).startswith(str(way.total)) for v in both):
         return "total"                                                  # 1 x 5 = 15 was seen as 15, 115 and 415: nobody agrees on what it is, but nobody sees a 5 (a made-up page, 29 December 2026)

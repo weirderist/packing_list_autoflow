@@ -73,6 +73,15 @@ def test_a_wrong_total_that_happens_to_be_the_sum_of_three_lines_is_a_slip():
 def test_a_wrong_total_whose_last_digit_looked_like_a_bracket_is_a_slip():
     assert [s.slip for s in solved({(2, "total"): [109, 109, 10, 10]})] == ["", "", "total", ""]
     assert not any(s.slip for s in solved({(2, "total"): [109, 109, 10, 17]}))
+    assert [s.slip for s in solved({(3, "total"): [112, 112, None, 1121]})] == ["", "", "", "total"]           # 1 x 12 = 112 and a bracket
+
+
+def test_pieces_or_cartons_that_nobody_read_are_asked():
+    """29 December 2026: 9 x 16 = 153. The sums say 17, half of the looks saw a 16 and the other half a 6. Nobody saw a 17, and it went in."""
+    assert [s.slip for s in solved({(2, "pieces"): [6, 16, 6, 16]})] == ["", "", "pieces", ""]
+    assert [s.slip for s in solved({(2, "cartons"): [3, 6, 3, 6]})] == ["", "", "cartons", ""]
+    for change in ([18, 13, 16, 13], [181, 13, 16, 187], [8, 16, 1, 13], [None, 16, None, 13]):               # one look saw it, or it with a bracket, or one of its digits; or one kind of reader saw nothing
+        assert not any(s.slip for s in solved({(2, "pieces"): change})), change
 
 
 def test_a_small_total_that_nobody_sees_is_a_slip():
