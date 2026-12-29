@@ -102,6 +102,8 @@ def join(readings: Sequence[Parsed], limit: float = LIMIT, development: bool = F
                     proven = _summed(out.rows, alone.total, looks[::2], looks[1::2], weak)
                     weak = [k for k in weak if k not in proven]
                 _counted(out.rows, alone.total, looks[::2], looks[1::2], limits_of=D.LIMITS)
+        for k, row in enumerate(out.rows):
+            row.firm = _plain(row, [p.ink[k] for p in looks])
         clear, lines = not any(r.doubts for r in out.rows), sum(r.total for r in out.rows)
         _join_total(out, readings[::2], readings[1::2], limit, lines if clear else None, table)
         if not clear or TOTAL in out.doubts or out.total != lines or not _proves(readings[::2], readings[1::2], lines):
@@ -318,6 +320,20 @@ def _by_the_numbers_around(rows: list[Row], looks: Sequence[Parsed], between: bo
                 row.cartons == 1 and str(row.first) == f"1{first}")              # 118 for 18: a stroke in front of it
         if proved:
             row.first, row.last, row.doubts = first, last, [d for d in row.doubts if d not in (asked, count)]
+
+
+PLAIN = 5.0                     # nats: so much dearer every other pair of weights has to be, in every single look
+
+
+def _plain(row: Row, inks: Sequence[Ink]) -> bool:
+    """Are both weights plainly what the paper says? Every look of every reader has them as the cheapest, and no other pair comes near, not even 100 g away."""
+    pair = row.gross, row.net
+    def one(ink: Ink) -> bool:
+        if not ink.pairs or ink.pairs.get(pair, 1.0) > 0.0 or {"gross", "net"} & ink.mended:
+            return False
+        other = min((c for other, c in ink.pairs.items() if other != pair), default=ink.end)
+        return min(other, ink.end) >= PLAIN
+    return len(inks) >= 4 and all(one(ink) for ink in inks) and not {NAMES["gross"], NAMES["net"]} & {*row.doubts}
 
 
 def _read_there(p: Parsed, k: int, row: Row) -> bool:

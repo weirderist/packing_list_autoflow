@@ -47,7 +47,7 @@ OTHER_NAMES = re.compile(r"The ERP has other names for the sizes of order (\d+):
 
 
 def other_names(sheet: Sheet, names: Sequence[str]) -> tuple[dict[tuple[int, ...], str], str]:
-    """The paper says 18/19 and the ERP calls that size something else: which one is which, and the question for a person; ({}, "") when that is not plain. Only when none of the
+    """The paper says 18/19 and the ERP calls that size something else: which one is which, and the question for a person; ({}, "") when that is not plain, and no question when each name is the first number of the size on the paper. Only when none of the
     sizes on the paper is in the order and it has just as many sizes: each name holds the size of the paper ("EU 18/19 (3-6M)"), or else in the order in which the ERP lists them. `names`: as the
     ERP lists them (29 December 2026: a sheet that was right in every value could not be entered, not even with Enter anyway)."""
     mine = list(dict.fromkeys(size_key(r.size) for r in sheet.rows))
@@ -55,7 +55,7 @@ def other_names(sheet: Sheet, names: Sequence[str]) -> tuple[dict[tuple[int, ...
     if () in mine or () in keys or len(set(keys)) != len(keys) or len(mine) != len(keys) or {*mine} & {*keys}:
         return {}, ""
     digits = lambda key: "".join(map(str, key))
-    holds = lambda key, one: any(key[i:i + len(one)] == one for i in range(len(key))) or digits(key) == digits(one)
+    holds = lambda key, one: any(key[i:i + len(one)] == one for i in range(len(key))) or digits(key) == digits(one) or len(one) == 2 and key == one[:1]
     fits = [[name for name, key in zip(names, keys) if holds(key, one)] for one in mine]
     if any(fits):
         if not all(len(some) == 1 for some in fits) or len({some[0] for some in fits}) != len(mine):
@@ -65,6 +65,8 @@ def other_names(sheet: Sheet, names: Sequence[str]) -> tuple[dict[tuple[int, ...
         found = dict(zip(mine, names))
     else:
         return {}, ""
+    if all(key == one[:1] and len(one) == 2 for one, key in zip(mine, (size_key(found[m]) for m in mine))):       # 18 for 18/19, in every size: nothing to ask (29 December 2026)
+        return found, ""
     return found, f"The ERP has other names for the sizes of order {sheet.order}: {', '.join(f'{chr(47).join(map(str, one))} = {name}' for one, name in found.items())}. Is that right?"
 
 

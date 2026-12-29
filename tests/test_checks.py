@@ -216,3 +216,21 @@ def test_a_table_adds_up_when_every_line_and_the_page_total_do():
     broken = good()
     broken.rows[0].pieces += 1
     assert not adds_up(broken)
+
+
+def test_a_plainly_written_weight_is_asked_only_when_it_is_far_from_all_other_lines():
+    """A carton with few pieces weighs more than its share (29 December 2026: genuine packing lists of the ERP)."""
+    full = [Row(2 * k - 1, 2 * k, size, 2, 24, 48, 9300 + 200 * k, 8300 + 200 * k) for k, size in enumerate(("38", "40", "42", "44"), 1)]
+    rest = Row(9, 9, "44", 1, 8, 8, 4600, 3900)                                                         # by its share 3.0
+    sheet = replace(good(), rows=[*full, rest], total=200, by_box={})
+    asked = lambda: [p.row for p in check(sheet) if p.code == "piece_weight"]
+    assert asked() == [4]
+    rest.firm = True
+    assert asked() == []
+    rest.gross, rest.net = 7700, 7000                                                                    # misread by 3 kg: no carton of 8 weighs that
+    assert asked() == [4]
+
+
+def test_the_large_carton_of_60x30x40_is_known():
+    rows = [Row(1, 1, "38", 1, 24, 24, 10200, 9000), Row(2, 2, "38", 1, 5, 5, 2800, 1900)]
+    assert "new_box" not in codes(replace(good(), rows=rows, total=29, box="60x30x40, 60x30x20", by_box={}))

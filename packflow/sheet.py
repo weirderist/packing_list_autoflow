@@ -17,6 +17,7 @@ class Row:
     gross: int            # grams, one carton
     net: int              # grams, one carton
     doubts: list[str] = field(default_factory=list)   # names of values the reader is unsure about
+    firm: bool = False    # every look saw exactly these two weights: what the paper says, also when it is unusual for the pieces
 
 
 @dataclass

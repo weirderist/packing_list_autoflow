@@ -80,6 +80,9 @@ def judge(record: dict, form: dict, orders: Mapping[str, list[str]] = MappingPro
         said |= {p.text for p in same}
     if same and same[0].text in said:                                                       # yes: from here on it is the ERP's spelling
         sheet.colour, sheet.doubts = checks.SAME_COLOUR.fullmatch(same[0].text)[2], [d for d in sheet.doubts if d != "colour"]
+    before = {(r.first, r.last, r.gross, r.net): r.firm for r in old.rows} if record["sheet"] else {}
+    for r in sheet.rows:                                                                    # a weight that a person typed is asked when it is unusual: it may be a slip of the keys
+        r.firm = before.get((r.first, r.last, r.gross, r.net), False)
     by_weight = ""
     if not problems and anyway and record["sheet"] and sheet.box == old.box and ("box size" in old.doubts or {*(checks.box_sizes(sheet.box) or [])} <= {*checks.BOXES.values()}) and (by_weight := checks.box_by_weight(sheet)):
         sheet.box = by_weight

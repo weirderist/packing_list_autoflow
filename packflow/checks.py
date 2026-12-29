@@ -7,13 +7,15 @@ from collections.abc import Iterable
 from dataclasses import replace
 from statistics import median
 
+import numpy as np
+
 from .sheet import BLANK, MISSED, PRINTED, Problem, Row, Sheet
 
 # Gross minus net tells which box was used (seen in the ERP recording and on the sample sheets).
 BOXES = {1000: (40, 30, 40), 700: (40, 30, 20)}
 # Full carton and small carton. One kind of garment uses one pair, so a sheet never mixes them. The sizes of the second pair are only known from the sheet.
 PAIRS = ((1000, 700), (1200, 900), (1100, 900))
-SEEN = {(1100, (60, 30, 40)), (900, (60, 30, 20))}      # other boxes that the owner has seen on real sheets: they are no question any more
+SEEN = {(1200, (60, 30, 40)), (1100, (60, 30, 40)), (900, (60, 30, 20))}      # other boxes that the owner has seen on real sheets: they are no question any more
 # Unclear letters here do not stop a sheet: the ERP step compares the style with the order's own style, asks for the colour when
 # the order has more than one, and the article number is typed nowhere.
 FROM_LIST = "style from the ERP's list"          # the order number was clear and the style was not: the ERP step takes it only when the sizes prove the order, see driver._fill
@@ -273,7 +275,7 @@ def check(sheet: Sheet) -> list[Problem]:
         add("total", f"The page total is missing (the lines add up to {pieces})")
     elif sheet.total != pieces:
         add("total", f"The lines add up to {pieces}, the page total says {sheet.total}")
-    out += _piece_weights(sheet.rows)
+    out += _far_off(sheet.rows, _piece_weights(sheet.rows))
     return out + _boxes(sheet) + _by_box(sheet)
 
 
@@ -316,6 +318,42 @@ def _piece_weights(rows: list[Row]) -> list[Problem]:
         name = cartons_of(other)
         out.append(_unusual(r, i, want, name[0].lower() + name[1:]))
     return out + [_unusual(rows[i], i, want, "the other sizes") for i, want in _out_of_line(rows).items() if i not in odd] + _swapped_boxes(rows)
+
+
+OFF, HEAVIER, SPARE = 0.12, 0.20, 500       # how far a weight may be below or above what the other lines say, and grams on top
+
+
+def _far_off(rows: list[Row], odd: list[Problem]) -> list[Problem]:
+    """A carton with few pieces weighs more than its share: on 156 of the 276 packing lists that people had typed into the ERP until 29 December 2026 the rule above asked about a weight
+    that was right. So where the weights are plainly written (`firm`), only one that is far from all other lines together is asked: 50 of the 276. A misread 2 or 3 kilos
+    is found at least as often as before; a single kilo less often, therefore every other line keeps the strict rule."""
+    if not any(p.row is not None and rows[p.row].firm for p in odd):
+        return odd
+    wants = _wanted(rows)
+    def far(i: int) -> bool:
+        net, want = rows[i].net, wants[i]
+        return not -OFF * want - SPARE <= net - want <= HEAVIER * want + SPARE
+    return [p for p in odd if p.row is None or not rows[p.row].firm or "of size" not in p.text or far(p.row)]
+
+
+def _wanted(rows: list[Row]) -> list[float]:
+    """What each line should weigh by all the others: pieces x the weight of one, which grows evenly from size to size, and a little for every carton. Lines that stand out count less."""
+    middle = [sum(n) / len(n) if (n := size_numbers(r.size)) else 0.0 for r in rows]
+    mean, wide = sum(middle) / len(rows), (max(middle) - min(middle)) or 1.0
+    each = np.array([[r.pieces, r.pieces * (m - mean) / wide, 1000.0] for r, m in zip(rows, middle)])
+    net, hold = np.array([float(r.net) for r in rows]), np.diag([1e-3, 1e3, 6e5])
+    out = []
+    for i in range(len(rows)):
+        others = np.arange(len(rows)) != i
+        weight = others.astype(float)
+        for _ in range(6):
+            part = each * weight[:, None]
+            fit = np.linalg.solve(part.T @ each + hold, part.T @ net)
+            miss = np.abs(net - each @ fit)
+            near = max(150.0, 1.5 * float(np.median(miss[others]))) if others.any() else 150.0
+            weight = others * np.minimum(1.0, near / np.maximum(miss, 1.0))
+        out.append(float(each[i] @ fit))
+    return out
 
 
 def _swapped_boxes(rows: list[Row]) -> list[Problem]:

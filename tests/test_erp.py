@@ -286,6 +286,10 @@ def test_which_size_is_which_is_only_said_when_it_is_plain():
     for sheet, erp in ((lines("36", "38"), ("36", "38")), (lines("36", "38"), ("36", "40")), (lines("36", "38"), ("S", "M")), (lines("36", "38"), ("0-3M", "3-6M", "6-9M")),
                        (lines("38", "36"), ("0-3M", "3-6M")), (lines("36", "38"), ("36/38", "38/40"))):
         assert other_names(sheet, erp) == ({}, ""), erp
+    found, question = other_names(lines("18/19", "20/21", "22/23"), ["18", "20", "22"])                       # each name is the first number of its size: nothing to ask
+    assert found == {(18, 19): "18", (20, 21): "20", (22, 23): "22"} and not question
+    assert other_names(lines("18/19", "20/21"), ["0-3M", "3-6M"])[1]
+    assert not other_names(lines("18/19", "20/21"), ["20", "18"])[1] and other_names(lines("18/19", "20/21"), ["20", "18"])[0][18, 19] != "20"
 
 
 def test_a_sheet_that_says_neither_sea_nor_air_is_typed_as_sea(erp, settings):

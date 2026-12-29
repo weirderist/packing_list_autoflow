@@ -65,6 +65,16 @@ def test_a_person_can_confirm_an_unusual_weight_but_not_a_sum():
     assert not correct.judge(rec, {**form, "confirmed": said + wrong})[1]["ok"]
 
 
+def test_a_plainly_read_weight_stays_plain_and_a_typed_one_does_not():
+    sheet = good(A)
+    for r in sheet.rows:
+        r.firm = True
+    rec, form = record(sheet), correct.as_form(record(sheet))
+    assert all(r.firm for r in correct.judge(rec, form)[0].rows)
+    form["rows"][1]["net"], form["rows"][1]["gross"] = "3.600", "4.300"
+    assert [r.firm for r in correct.judge(rec, form)[0].rows] == [k != 1 for k in range(len(sheet.rows))]
+
+
 def test_a_net_weight_that_was_left_empty_has_to_be_typed():
     """Neither "This is right" nor Enter anyway gets past it."""
     sheet = good(A)

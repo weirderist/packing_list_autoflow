@@ -938,9 +938,9 @@ class Session:
                 raise SkipSheet(f"The ERP lists size {r['size']} twice. Enter it by hand")
             ordered[size_key(r["size"])] = int(_number(r["qty"]) or 0)
         renamed, question = other_names(sheet, [r["size"] for r in grid])
-        if question:
-            log.info("the sizes on the paper and in the ERP: %s", question)
-            if question not in self._confirmed:                                 # also after Enter anyway: nobody has seen it yet
+        if renamed:
+            log.info("the sizes on the paper and in the ERP: %s", question or renamed)
+            if question and question not in self._confirmed:                                 # also after Enter anyway: nobody has seen it yet
                 raise SkipSheet(question, (question,))
             self._sheet = sheet = replace(sheet, rows=[replace(r, size="/".join(map(str, size_key(renamed[size_key(r.size)])))) for r in sheet.rows])
         if FROM_LIST in sheet.doubts and (len(sheet.rows) < 3 or quantity_problems(sheet, ordered, self.s.difference_percent)):
