@@ -441,6 +441,7 @@ def test_only_our_own_table_with_its_own_readers_needs_no_look_at_the_whole_shee
             return self.reader.look(crop, kind)
 
     monkeypatch.setattr(forms, "_is_ours", lambda *a: ours)
+    monkeypatch.setattr(forms, "_not_the_tested_one", lambda *a: False)
     monkeypatch.setattr(forms, "own_readers", lambda: [Own(), Own()] if there else [])
     sheet, _ = read(A, head=HEAD, own=Own)
     assert sheet.doubts == asked and not any(r.doubts for r in sheet.rows) and bool(used) == (ours and there)
@@ -476,6 +477,7 @@ def test_the_order_number_of_our_own_table_needs_a_reader_that_does_not_know_the
             table, text = self.reader.look(crop, kind)
             return forms._printed("990000001") if text.text == seen_by_the_small_readers or not text.text and kind == "header" else (table, text)
 
+    monkeypatch.setattr(forms, "_not_the_tested_one", lambda *a: False)
     monkeypatch.setattr(forms, "_is_ours", lambda *a: True)
     monkeypatch.setattr(forms, "own_readers", lambda: [Own(), Own()])
     sheet, _ = read(A, head=[(name, seen_by_the_small_readers if name == "ORDER NO" else value) for name, value in HEAD], own=Own)
@@ -570,3 +572,40 @@ def test_a_form_goes_by_sea_only_when_its_box_for_the_ship_mode_is_empty(read):
     assert (empty.ship, empty.doubts) == ("", [PRINTED]) and ship_of(empty) == "SEA"
     unknown, _ = read(A, head=others)
     assert unknown.ship == ship_of(unknown) == "" and "ship mode" in unknown.doubts
+
+
+# --- another blank of the offices: net weight first, "3 to 5", brackets (29 December 2026)
+
+def test_the_blank_with_the_net_weight_first_is_ours_and_a_person_compares_it():
+    swapped = (*forms.OURS[:4], forms.OURS[5], forms.OURS[4])
+    assert named(swapped, gross=5, net=4) and not named(swapped) and not named(gross=5, net=4)
+    table = forms.Table(rows=[5, 6, 7], cartons=0, size=1, count=2, total=3, gross=5, net=4)
+    assert forms._not_the_tested_one(None, table, None, None)
+
+
+def test_one_total_for_two_lines_is_shared_out():
+    table = forms.Table(rows=[5, 6, 7], cartons=0, size=1, count=2, total=3, gross=5, net=4)
+    seen = {(5, 2): {1}, (5, 6): {25}, (6, 2): {1}, (6, 6): {11, 114}, (6, 3): {36}, (7, 2): {3}, (7, 6): {25}, (7, 3): {75}}
+    assert forms._one_total_for_two(table, seen, 6) == {5: 25, 6: 11}
+    assert forms._one_total_for_two(table, {**seen, (5, 3): {25}}, 6) == {}                         # the first line has a total of its own
+    assert forms._one_total_for_two(table, {**seen, (6, 3): {11, 36}}, 6) == {}                     # it is the total of the second line
+    assert forms._one_total_for_two(table, {**seen, (6, 3): {40}}, 6) == {}                         # it does not go together
+    assert forms._one_total_for_two(table, {**seen, (5, 6): {25, 22}, (6, 6): {11, 14}}, 6) == {}   # two ways
+
+
+@pytest.mark.parametrize("texts, first, last, same", [(["3.005", "3605", "3 TO 5", "3605"], 3, 5, True), (["7.1010", "71010", "7 TO 10", "71010"], 7, 10, True), (["121013", "126013", "1260 13", "126013"], 12, 13, True),
+                                                      (["3605", "3606", "3606", "3606"], 3, 5, False), (["3405"] * 4, 3, 5, False), (["505"] * 4, 5, 5, False)])
+def test_from_to_as_readers_of_numbers_see_it(texts, first, last, same):
+    assert forms._from_to(texts, first, last) == same
+
+
+def test_wide_gaps_and_a_curly_bracket_are_taken_out_of_a_box():
+    box = np.full((60, 400), 255, np.uint8)
+    for x, top, end in ((20, 15, 45), (120, 40, 45), (220, 15, 45), (260, 15, 45), (350, 2, 58)):
+        box[top:end, x:x + 8] = 0
+    closer, bare = forms._closer(box), forms._closer(box, brace=True)
+    strokes = lambda crop: cv2.connectedComponents((crop < 170).astype(np.uint8))[0] - 1
+    assert strokes(box) == strokes(closer) == 5 and strokes(bare) == 4 and bare.shape[1] < closer.shape[1] < 0.5 * box.shape[1]
+    box[:, 340:] = 255
+    assert strokes(forms._closer(box, brace=True)) == 4                                             # no bracket: every digit stays
+    assert forms._closer(np.full((60, 90), 255, np.uint8)).shape == (60, 90)

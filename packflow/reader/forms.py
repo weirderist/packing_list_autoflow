@@ -608,8 +608,9 @@ def _is_ours(page: Page, table: Table, both: int, edges: list[np.ndarray], ink: 
     """Is this exactly the printed table OURS? Its six names stand right above the first line, each in its column, and the numbers say the same about every column.
     A name counts when two looks at it see it; for at most two of them it is enough when no other name of a column comes as near. With any doubt it is a form like all others, and a
     person compares it."""
-    if len(edges) != len(OURS) + 1 or (table.cartons, table.size, table.count, table.total, table.gross, table.net) != (0, 1, 2, 3, 4, 5) or both != 2:
+    if len(edges) != len(OURS) + 1 or (table.cartons, table.size, table.count, table.total) != (0, 1, 2, 3) or (table.gross, table.net) not in ((4, 5), (5, 4)) or both != 2:
         return False
+    names = OURS if table.gross == 4 else (*OURS[:4], OURS[5], OURS[4])         # another blank of the offices has the net weight first (29 December 2026)
     foot = float(page.rules[table.rows[0] - 1])
     rooms, inside, written, _ = _rooms(page, int(min(foot + 0.5 * PITCH, page.image.shape[0])), ink)
     found, unclear = set(), set()
@@ -619,11 +620,16 @@ def _is_ours(page: Page, table: Table, both: int, edges: list[np.ndarray], ink: 
         if not 0 <= column < len(OURS) or b > 2.2 * PITCH or abs(y + b - foot) > 0.45 * PITCH or (own := written(inside[k], y - 6, y + b + 6)) is None:
             continue
         texts = look(own)
-        if sum(_like(text, OURS[column]) for text in texts) >= 2:
+        if sum(_like(text, names[column]) for text in texts) >= 2:
             found.add(column)
-        elif sum(_nearest(text) == OURS[column] for text in texts) >= 2 and not any(_like(text, name) for text in texts for name in COLUMN_NAMES):
+        elif sum(_nearest(text) == names[column] for text in texts) >= 2 and not any(_like(text, name) for text in texts for name in COLUMN_NAMES):
             unclear.add(column)
     return len(found | unclear) == len(OURS) and len(unclear - found) <= UNCLEAR
+
+
+def _not_the_tested_one(page: Page, table: Table, ink: np.ndarray, look: Callable) -> bool:
+    """A blank like ours that has no safety test of its own: the net weight stands first, or the box size is written by hand."""
+    return table.net < table.gross or _box_by_hand(page, table, ink, look)
 
 
 def _box_by_hand(page: Page, table: Table, ink: np.ndarray, look: Callable) -> bool:
@@ -736,12 +742,20 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
     small = [models[0], models[min(1, len(models) - 1)], models[-1]]
     above, printed = clean_ink(page, LOOKS[0], shared), lambda crop: looks(crop, small, ("header",))
     own = own_readers() if _is_ours(page, table, both, edges, above, printed) else []
-    proven = bool(own) and not _box_by_hand(page, table, above, printed)
+    proven = bool(own) and not _not_the_tested_one(page, table, above, printed)
     readers = [*own, *models[2:4]] if own else models                   # who reads the values; the printed names stay with the readers that know them
+    tidy = bool(own) and not proven                                     # the table with its own safety test is read exactly as it was tested
+    if tidy:
+        for (r, c), some in crops.items():
+            if c in (table.net, table.gross, both):
+                crops[r, c] = [_closer(crop, brace=c == both) for crop in some[:1]]
     texts = seen_by(readers, [at for at in crops if table.rows[0] <= at[0] <= table.rows[-1] or at[1] == table.total])
     if both >= 0:
         texts = in_two(texts, both, own_pieces)
     number = {at: _numbers(t) for at, t in texts.items()}
+    together = _one_total_for_two(table, number, own_pieces if both >= 0 else table.pieces)
+    for r, product in together.items():
+        texts[r, table.total], number[r, table.total] = [str(product)] * len(readers), {product}
     beside = table.size < 0 and not table.sizes                          # "36/1,2": the size and the carton numbers in one box
     held = {r: next((c for c in table.sizes if (r, c) in texts), -1) if table.sizes else table.pieces for r in table.rows}
     first = {r: 1 + (table.last[table.rows[k - 1]] if k else 0) for k, r in enumerate(table.rows)}
@@ -757,7 +771,7 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
             size[r], unsure[r] = _beside(seen, first[r], table.last[r], before)
             before = int(size[r] or before)
         else:
-            unsure[r] = [] if _same_cartons(seen, first[r], table.last[r]) else ["first"]
+            unsure[r] = [] if _same_cartons(seen, first[r], table.last[r]) or tidy and _from_to(seen, first[r], table.last[r]) else ["first"]
         if r in table.guessed:
             unsure[r].append("cartons")
     sums = [r for r in sorted({r for r, c in texts if c == table.total}) if r > table.rows[-1] and number[r, table.total]]
@@ -792,7 +806,7 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
         how, cell = LOOKS[look], cell_of(look, r, c)
         if cell is None:
             return None
-        crop = cell[1]
+        crop = _closer(cell[1], brace=c == both) if tidy and c in (table.net, table.gross, both) else cell[1]
         if c == table.total and r in held and (own := before_bracket(crop)) is not None:
             product = {a * b for a in number.get((r, table.count), ()) for b in number.get((r, held[r]), ())}
             if not product & _numbers([read(model, crop)[1].text]):
@@ -804,12 +818,13 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
         dash, by, is_ = _printed("-"), _printed("x"), _printed("=")
         own = _printed(f"{a}" if a == b else f"{a}-{b}")
         what = _printed(size[r] or '"') if beside else _printed(table.sizes[held[r]] or '"') if table.sizes else box(look, model, r, table.size) or _printed('"') if table.size >= 0 else None
-        together = both >= 0 and (table.count, held[r]) == (both, own_pieces)
-        rest = [box(look, model, r, c) for c in ((both,) if together else (table.count, held[r])) + (table.total, table.net, table.gross)]
+        in_one = both >= 0 and (table.count, held[r]) == (both, own_pieces)
+        rest = [_printed(str(together[r])) if c == table.total and r in together else box(look, model, r, c)
+                for c in ((both,) if in_one else (table.count, held[r])) + (table.total, table.net, table.gross)]
         # "5x16" struck out and "4x16" beside it is 5x164x16. That looks like the size of a carton, and the line was taken for a note and left out (made-up tables, 27 December 2026).
-        if what is None or any(p is None for p in rest) or together and TWO_X.search(rest[0][1].text.upper()):
+        if what is None or any(p is None for p in rest) or in_one and TWO_X.search(rest[0][1].text.upper()):
             return _joined([own, dash]) if look == 0 else None          # it stays a line of the sheet: _from_boxes() fills in what is there
-        if together:
+        if in_one:
             return _joined([own, dash, what, dash, rest[0], is_, rest[1], is_, rest[2], dash, rest[3]])
         return _joined([own, dash, what, dash, rest[0], by, rest[1], is_, rest[2], is_, rest[3], dash, rest[4]])
 
@@ -882,6 +897,23 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
     return sheet, places
 
 
+def _one_total_for_two(table: Table, number: dict[tuple[int, int], set[int]], pieces: int) -> dict[int, int]:
+    """1 x 25 and 1 x 11 with a bracket, and one total for both, 36, beside the second. Taken for the total of its line it made 36 pieces of 11 (29 December 2026). Row -> what the line itself
+    makes, for both lines, when only one way goes together. Each reader still reads the pieces, and the page total still has to agree."""
+    if pieces < 0 or table.sizes:
+        return {}
+    out: dict[int, int] = {}
+    products = lambda r: {a * b for a in number.get((r, table.count), ()) for b in number.get((r, pieces), ())}
+    for r, s in zip(table.rows, table.rows[1:]):
+        totals = number.get((s, table.total), set())
+        if number.get((r, table.total)) or r in out or products(s) & totals:
+            continue
+        ways = {(a, b) for a in products(r) for b in products(s) if a + b in totals}
+        if len(ways) == 1:
+            out[r], out[s] = ways.pop()
+    return out
+
+
 def _of_another_box(rows: Sequence, box: str) -> list[int]:
     """The heading names one box and a few lines weigh like another one: which lines? 6.300 / 5.300 in a list of 40x30x20 is a slip of the pen, or the heading is not complete. The question
     about the box alone does not say where to look (a made-up table, 27 December 2026)."""
@@ -893,6 +925,34 @@ def _of_another_box(rows: Sequence, box: str) -> list[int]:
     own = {weight for weight, size in (*BOXES.items(), *SEEN) if size == named[0]} or {weight for weight, _ in Counter(b for b in bare if b in known).most_common(1)}
     other = [i for i, weight in enumerate(bare) if weight in known - own]
     return other if 2 * len(other) < len(rows) else []
+
+
+def _closer(crop: np.ndarray, brace: bool = False) -> np.ndarray:
+    """"8  .  500" with wide gaps around the dot was read as 86500: the readers have learned numbers that stand together. The same writing with narrower gaps. `brace`: without a curly
+    bracket at the end, one high stroke behind a gap, which was read as a 4 or a 9 (29 December 2026)."""
+    dark = crop < 170
+    ink = np.flatnonzero(dark.any(0))
+    if not len(ink):
+        return crop
+    gap = int(0.2 * PITCH)
+    groups = np.split(ink, np.flatnonzero(np.diff(ink) > gap) + 1)
+    if brace and len(groups) > 2:
+        high = lambda group: int(np.ptp(np.flatnonzero(dark[:, group[0]:group[-1] + 1].any(1)))) + 1
+        usual = float(np.median([high(group) for group in groups[:-1]]))
+        if groups[-1][-1] - groups[-1][0] < 0.45 * PITCH and high(groups[-1]) > 1.25 * usual and groups[-1][0] - groups[-2][-1] > 0.25 * PITCH:
+            groups.pop()
+    blank = np.full((crop.shape[0], gap), 255, crop.dtype)
+    out = [crop[:, max(0, groups[0][0] - 8):groups[0][0]]]
+    for group in groups:
+        out += [crop[:, group[0]:group[-1] + 1], blank]
+    return np.concatenate(out[:-1] + [blank[:, :8]], 1)
+
+
+def _from_to(texts: Sequence[str], first: int, last: int) -> bool:
+    """"3 to 5" as readers of numbers see it: 3605, 3.005, 71010 for "7 to 10". The numbers of cartons have said already which cartons they are; most looks have to agree."""
+    form = re.compile(rf"{first}(?:[1567]?0|T0){last}")
+    seen = [re.sub(r"[^0-9T]", "", text.upper().replace("O", "0")) for text in texts]
+    return first < last and 2 * sum(bool(form.fullmatch(text)) for text in seen) > len(seen)
 
 
 def _same_cartons(texts: Sequence[str], first: int, last: int) -> bool:

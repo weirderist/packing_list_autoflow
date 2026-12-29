@@ -25,7 +25,7 @@ from ..checks import FROM_LIST, IN_ERP, NEW_LIST, NO_QUESTIONS, ORDER_DOUBT, car
 from ..known import Entry, Known, by_style, compare, neighbour, not_found, style_of, twins
 from ..older import no_login_try, no_old_windows_bar, own_browser, together
 from ..sheet import Sheet, colour_key
-from .plan import NOT_ORDERED, TYPED, colour_questions, lines_for, nearest_colour, order_proven, orders_of, other_colour, our_colour, quantity_problems, same_style, sizes_proven, size_key, totals_for, wrong_in_request
+from .plan import NOT_ORDERED, TYPED, colour_questions, lines_for, nearest_colour, order_proven, orders_of, other_colour, other_names, our_colour, quantity_problems, same_style, sizes_proven, size_key, totals_for, wrong_in_request
 
 TOOLS = (Path(__file__).with_name("page_tools.js")).read_text(encoding="utf-8")
 LIST_PATH = "/JobPackingListMain/JobPackingListMainIndex"
@@ -926,6 +926,12 @@ class Session:
             if size_key(r["size"]) in ordered:
                 raise SkipSheet(f"The ERP lists size {r['size']} twice. Enter it by hand")
             ordered[size_key(r["size"])] = int(_number(r["qty"]) or 0)
+        renamed, question = other_names(sheet, [r["size"] for r in grid])
+        if question:
+            log.info("the sizes on the paper and in the ERP: %s", question)
+            if question not in self._confirmed:                                 # also after Enter anyway: nobody has seen it yet
+                raise SkipSheet(question, (question,))
+            self._sheet = sheet = replace(sheet, rows=[replace(r, size="/".join(map(str, size_key(renamed[size_key(r.size)])))) for r in sheet.rows])
         if FROM_LIST in sheet.doubts and (len(sheet.rows) < 3 or quantity_problems(sheet, ordered, self.s.difference_percent)):
             raise SkipSheet("The style on the paper could not be read, and the quantities do not prove the order. Compare the order number and the style with the paper")
         if any("size" in r.doubts for r in sheet.rows) and not sizes_proven(sheet, ordered, self.s.difference_percent):
@@ -944,6 +950,8 @@ class Session:
         left = twin + asks + [w for w in wrong if w not in self._confirmed or w.endswith(NOT_ORDERED)]
         if NO_QUESTIONS in self._confirmed:
             left = [w for w in left if w.endswith(NOT_ORDERED) or IN_ERP in w]
+        if any(w.endswith(NOT_ORDERED) for w in left):                          # without the names that the ERP has nobody can put it right
+            left.append(f"The ERP has these sizes for the order: {', '.join(r['size'] for r in grid)}. Write them as the ERP has them")
         if left:
             raise SkipSheet("; ".join(left), () if any(w.endswith(NOT_ORDERED) for w in left) else left)
         if len(colours) > 1:

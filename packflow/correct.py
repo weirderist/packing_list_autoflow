@@ -189,6 +189,9 @@ def _asked_by_erp(record: dict, sheet: Sheet) -> list[Problem]:
         elif text.startswith(f"All packing lists of order {sheet.order} together: "):
             if sum(r.total for r in sheet.rows) == sum(r.total for r in to_sheet(record).rows):       # else the ERP part counts again
                 out.append(Problem("quantity", text))
+        elif text.startswith(f"The ERP has other names for the sizes of order {sheet.order}: "):
+            if re.findall(r"[:,] (\S+) = ", text) == list(dict.fromkeys("/".join(map(str, checks.size_numbers(r.size))) for r in sheet.rows)):
+                out.append(Problem("quantity", text))
         elif text.startswith(f"Order {sheet.order} ") and text.endswith(f" {sheet.colour}?"):
             out.append(Problem("colour", text))
     return out

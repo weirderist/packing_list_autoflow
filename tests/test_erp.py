@@ -12,7 +12,7 @@ import pytest
 from packflow.checks import NEW_LIST, answer_to, check, too_heavy
 from packflow.erp import ErpSettings, Session, StopBatch
 from packflow.erp.driver import TOOLS, SkipSheet
-from packflow.erp.plan import colour_questions, lines_for, nearest_colour, orders_of, our_colour, quantity_problems, same_style, totals_for
+from packflow.erp.plan import colour_questions, lines_for, nearest_colour, orders_of, other_names, our_colour, quantity_problems, same_style, totals_for
 from packflow.sheet import Row, Sheet
 from practice_erp.server import PracticeErp
 
@@ -260,6 +260,30 @@ def test_a_person_can_confirm_a_quantity_but_never_a_size_that_is_not_ordered(er
     assert refused.state == "skipped" and "Size 42 is not in this order" in refused.reason and refused.questions == ()
     assert run(settings, strange, confirmed=refused.reason.split("; ")).state == "skipped" and erp.save_requests == 0
     assert run(settings, few, confirmed=got.questions).state == "entered" and erp.saved[0]["quantity"] == 324
+
+
+def test_sizes_that_have_other_names_in_the_erp_are_asked_once_and_then_typed(erp, settings):
+    """29 December 2026: every value was right, and the sheet could not be entered, not even with Enter anyway: "Size 18/19 is not in this order"."""
+    from packflow.checks import NO_QUESTIONS
+    rows = [Row(1, 1, "18/19", 1, 25, 25, 7800, 6800), Row(2, 2, "18/19", 1, 11, 11, 3900, 3200), Row(3, 5, "20/21", 3, 25, 75, 8200, 7200), Row(6, 6, "20/21", 1, 12, 12, 4400, 3700),
+            Row(7, 8, "22/23", 2, 25, 50, 8500, 7500)]
+    socks = Sheet("T80S15-ABC-SOLE-51", "123457400", "100200", "BLUE", "SEA", 173, rows)
+    first = run(settings, socks, confirmed=[NO_QUESTIONS])
+    assert first.state == "skipped" and erp.save_requests == 0
+    assert first.questions == ("The ERP has other names for the sizes of order 123457400: 18/19 = 0-3M, 20/21 = 3-6M, 22/23 = 6-9M. Is that right?",)
+    got = run(settings, socks, confirmed=[*first.questions])
+    assert got.state == "entered" and erp.save_requests == 1, got
+    assert [(r["size"], r["pcs"]) for r in erp.saved[-1]["rows"]] == [("0-3M", 25), ("0-3M", 11), ("3-6M", 25), ("3-6M", 12), ("6-9M", 25)]
+
+
+def test_which_size_is_which_is_only_said_when_it_is_plain():
+    lines = lambda *sizes: Sheet("T80S15-ABC-SOLE-51", "123457400", "100200", "BLUE", "SEA", None, [Row(k, k, s, 1, 10, 10, 5000, 4000) for k, s in enumerate(sizes, 1)])
+    names = lambda sheet, *erp: other_names(sheet, erp)[0]
+    assert names(lines("18/19", "20/21"), "EU 20/21 (6-9M)", "EU 18/19 (3-6M)") == {(18, 19): "EU 18/19 (3-6M)", (20, 21): "EU 20/21 (6-9M)"}
+    assert names(lines("18/19", "20/21"), "1819", "2021") == {(18, 19): "1819", (20, 21): "2021"}
+    for sheet, erp in ((lines("36", "38"), ("36", "38")), (lines("36", "38"), ("36", "40")), (lines("36", "38"), ("S", "M")), (lines("36", "38"), ("0-3M", "3-6M", "6-9M")),
+                       (lines("38", "36"), ("0-3M", "3-6M")), (lines("36", "38"), ("36/38", "38/40"))):
+        assert other_names(sheet, erp) == ({}, ""), erp
 
 
 def test_a_sheet_that_says_neither_sea_nor_air_is_typed_as_sea(erp, settings):

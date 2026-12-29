@@ -43,6 +43,31 @@ def quantity_problems(sheet: Sheet, ordered: dict[tuple[int, ...], int], percent
     return sorted(out)
 
 
+OTHER_NAMES = re.compile(r"The ERP has other names for the sizes of order (\d+): (.+)\. Is that right\?")
+
+
+def other_names(sheet: Sheet, names: Sequence[str]) -> tuple[dict[tuple[int, ...], str], str]:
+    """The paper says 18/19 and the ERP calls that size something else: which one is which, and the question for a person; ({}, "") when that is not plain. Only when none of the
+    sizes on the paper is in the order and it has just as many sizes: each name holds the size of the paper ("EU 18/19 (3-6M)"), or else in the order in which the ERP lists them. `names`: as the
+    ERP lists them (29 December 2026: a sheet that was right in every value could not be entered, not even with Enter anyway)."""
+    mine = list(dict.fromkeys(size_key(r.size) for r in sheet.rows))
+    keys = [size_key(name) for name in names]
+    if () in mine or () in keys or len(set(keys)) != len(keys) or len(mine) != len(keys) or {*mine} & {*keys}:
+        return {}, ""
+    digits = lambda key: "".join(map(str, key))
+    holds = lambda key, one: any(key[i:i + len(one)] == one for i in range(len(key))) or digits(key) == digits(one)
+    fits = [[name for name, key in zip(names, keys) if holds(key, one)] for one in mine]
+    if any(fits):
+        if not all(len(some) == 1 for some in fits) or len({some[0] for some in fits}) != len(mine):
+            return {}, ""
+        found = {one: some[0] for one, some in zip(mine, fits)}
+    elif mine == sorted(mine):
+        found = dict(zip(mine, names))
+    else:
+        return {}, ""
+    return found, f"The ERP has other names for the sizes of order {sheet.order}: {', '.join(f'{chr(47).join(map(str, one))} = {name}' for one, name in found.items())}. Is that right?"
+
+
 def sizes_proven(sheet: Sheet, ordered: dict[tuple[int, ...], int], percent: int) -> bool:
     """The size of a line could not be read clearly. The order proves it when every size is packed as it was ordered, and when that is no longer so with
     the line under any other size of the order, not even with twice the difference allowed: the true packing may lie just outside. A line with few pieces
