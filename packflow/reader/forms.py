@@ -531,6 +531,18 @@ def _boxes_in_rows(cells: dict, end: int, column: int, look: Callable, head: lis
     return [(name, crop) for name, crop in head if name not in ("BOX", "CARTONS")] + packed
 
 
+def _wrong_product(looks: Sequence, total: int) -> bool:
+    """Is "8x10=70" written in one box, plainly? `looks`: (cartons, pieces, product) as each look saw them, in text. The bracket behind it looks like a 1: 701. One digit beside a bracket is too little
+    to say so."""
+    right = str(total)
+    said = [str(pair[2]) for pair in looks if pair and pair[2]]
+    seen = Counter(t[:-1] if len(t) == len(right) + 1 and t[-1] in "17" else t for t in said)
+    if len(right) < 2 or not seen:
+        return False
+    value, times = seen.most_common(1)[0]
+    return value != right and len(value) == len(right) and 4 * times >= 3 * len(looks)
+
+
 def _ditto_marks(cells: dict[int, np.ndarray], texts: dict[int, Sequence[str]]) -> set[int]:
     """The rows whose size is two small strokes: less than half as high as the sizes that were written out, and no reader sees two digits there but 0, 1, 4 and 7. (The readers have learned digits only:
     they see 11, 14, 4, 0 or nothing.)"""
@@ -854,6 +866,7 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
         solved = {r: s for r, s in zip(table.rows, certain(votes_of(table.rows), whole_page, by_box)) if s}
         for r, s in solved.items():
             s.unread = s.unread and not (_same_cartons(texts.get((r, table.cartons), ()), s.first, s.last) or _from_to(texts.get((r, table.cartons), ()), s.first, s.last))
+            s.slip = s.slip or ("total" if _wrong_product(apart.get(r, ()), s.way.total) else "")
             first[r], table.last[r], unsure[r] = s.first, s.last, []
         if table.size >= 0:
             above, small_marks = "", _ditto_marks({r: cell[1] for r in table.rows if (cell := cuts[LOOKS[0]].get((r, table.size)))}, {r: texts.get((r, table.size), ())[:len(readers)] for r in table.rows})

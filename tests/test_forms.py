@@ -318,6 +318,13 @@ C = [("1-2", "36", "2x37", "74", "9.200", "8.200"), ("3-6", "38", "4x35", "140",
      ("8-15", "40", "8x35", "280", "9.200", "8.200"), ("16", "40", "1x11", "11", "3.300", "2.600"), ("17-18", "42", "2x30", "60", "8.600", "7.600")]
 
 
+def test_a_wrong_product_beside_the_multiplication_is_seen():
+    looks = lambda *products: [("8", "10", p) if p is not None else None for p in products]
+    assert forms._wrong_product(looks("70", "701", None, "701"), 80) and forms._wrong_product(looks("70", "70", "70", "70"), 80)
+    assert not any(forms._wrong_product(looks(*p), 80) for p in (("80", "801", "80", "80"), ("", "", "", ""), ("70", "80", "78", None), ("8", "8", "8", "8")))
+    assert not forms._wrong_product([("1", "7", "1")] * 4, 7)            # a 7 beside the bracket
+
+
 def test_ditto_marks_are_known_by_how_small_they_are():
     def cell(high):
         crop = np.full((60, 120), 255, np.uint8)
