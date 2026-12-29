@@ -992,7 +992,9 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
     def total_of(r: int) -> list[set[int]]:
         """What every look saw as the total of this line alone. On a page with brackets it stands behind the =, and in the next column only for a line that has no bracket."""
         beside_it = [_numbers([t]) for t in texts.get((r, table.total), ())]
-        if r in cut_at or both < 0:
+        if r in cut_at:                                                 # behind the = a stroke in front is a 1, not a bracket: "/60" was 160
+            return [_numbers([re.sub(r"^\W*/", "1", t)]) for t in texts.get((r, table.total), ())]
+        if both < 0:
             return beside_it
         inside = [{int(pair[2])} if pair and pair[2] else set() for pair in apart.get(r, ())]
         if any(inside):
@@ -1008,7 +1010,7 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
         solved = {r: s for r, s in zip(table.rows, certain(votes_of(table.rows), whole_page, by_box)) if s}
         for r, s in solved.items():
             said = texts.get((r, table.cartons), ())
-            s.unread = (s.unread or _another_range(said, s.first, s.last)) and not (_same_cartons(said, s.first, s.last) or _from_to(said, s.first, s.last))
+            s.unread = (s.unread or _another_range(said, s.first, s.last)) and not (_same_cartons(said, s.first, s.last) or _from_to(said, s.first, s.last)) or _both_say_another(said[:2], s.first, s.last)
             s.slip = s.slip or ("total" if _wrong_product(apart.get(r, ()), s.way.total) else "")
             first[r], table.last[r], unsure[r] = s.first, s.last, []
         if table.size >= 0:
@@ -1312,6 +1314,18 @@ def _contradicts(texts: Sequence[str], first: int, last: int) -> bool:
     return seen != (first, last) and seen[0] < seen[1] and 2 * times > len(texts)
 
 
+def _ends_there(first: int, last: int) -> Callable[[str], bool]:
+    """Do these digits say first to last, whatever became of the dash or the word between them, and with a stroke behind them?"""
+    form = re.compile(rf"0*{last}\d?" if first == last else rf"0*{first}\d{{0,2}}0*{last}\d?")
+    return lambda digits: bool(form.fullmatch(digits)) or digits.endswith(str(last))
+
+
+def _both_say_another(texts: Sequence[str], first: int, last: int) -> bool:
+    """`texts`: the two readers that know our table. Both see the same digits, and those are other carton numbers: 47012 is 4 TO 12, not 4 to 11."""
+    seen = {_digits(t) for t in texts}
+    return len(texts) == 2 and len(seen) == 1 and (digits := seen.pop()) != "" and not _ends_there(first, last)(digits)
+
+
 def _another_range(texts: Sequence[str], first: int, last: int) -> bool:
     """Does the paper say other carton numbers, though the numbers of cartons and the boxes in the heading prove these? Either one look at least sees two other numbers, and none sees these: 2-10 for the
     cartons 2 to 9. Or nearly every look sees the same digits, and in no look they end with the last carton: 5117 is 5/17, not 5-16. 76 191 is 76-91, with its dash read as a 1."""
@@ -1322,8 +1336,7 @@ def _another_range(texts: Sequence[str], first: int, last: int) -> bool:
         return True
     seen = [_digits(t) for t in texts]
     times = Counter(d for d in seen if d).most_common(1)
-    form = re.compile(rf"0*{last}\d?" if first == last else rf"0*{first}\d{{0,2}}0*{last}\d?")
-    return bool(times) and 4 * times[0][1] >= 3 * len(seen) > 6 and not any(form.fullmatch(d) or d.endswith(str(last)) for d in seen)
+    return bool(times) and 4 * times[0][1] >= 3 * len(seen) > 6 and not any(map(_ends_there(first, last), seen))
 
 
 def _beside(texts: Sequence[str], first: int, last: int, before: int) -> tuple[str, list[str]]:

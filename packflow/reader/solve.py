@@ -59,10 +59,10 @@ class Cell:
         return all(self.votes) and not any(near(v) for v in self.values())
 
     def plainly_not(self, value: int) -> bool:
-        """Does one kind of reader see the same other number in every look, while nobody at all sees this one, not even with a stroke behind it?"""
+        """Does one kind of reader see the same other number in every look? A stroke behind this one, or one of its digits lost, makes no other number: 8 for 18 is none, but 18 for 8 is. One digit for
+        another one is too little, beside a bracket."""
         near = lambda v: str(v).startswith(str(value)) or str(value).startswith(str(v)) or str(value).endswith(str(v))
-        return all(self.votes) and not any(str(v).startswith(str(value)) for v in self.values()) and any(
-            len(seen) == 1 and sum(seen.values()) > 1 and not near(next(iter(seen))) for seen in self.votes)
+        return all(self.votes) and any(len(seen) == 1 and sum(seen.values()) > 1 and next(iter(seen)) > 9 and not near(next(iter(seen))) for seen in self.votes)
 
     def otherwise(self, value):
         """What stands there plainly in place of `value`: both kinds of reader saw it, and nobody saw `value` itself, or nearly every look saw the other. None: nothing."""
@@ -180,7 +180,7 @@ def _slip(line: Line, way: Way, first: int, last: int) -> str:
     both = line.total.votes[0] + line.total.votes[1]
     if way.total < 10 and sum(both.values()) > 2 and all(v >= 10 and not str(v).startswith(str(way.total)) for v in both):
         return "total"                                                  # 1 x 5 = 15 was seen as 15, 115 and 415: nobody agrees on what it is, but nobody sees a 5 (a made-up page, 29 December 2026)
-    if line.total.plainly_not(way.total):
+    if line.total.plainly_not(way.total) or way.cartons == 1 and line.total.never(way.total):
         return "total"                                                  # one kind of reader always sees 180, the other always 1801, the same with its bracket: that is no 80
     other = line.numbers.otherwise((first, last))
     return "first" if other is not None and other != (last, last) and not (other[0] == other[1] and str(other[0]) == f"{first}{last}") else ""

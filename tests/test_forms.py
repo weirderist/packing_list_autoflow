@@ -410,6 +410,8 @@ def test_a_range_that_only_one_look_can_read_is_no_silence():
     assert not says(["2-9", "2-10", "29", ""], 2, 9) and not says(["29", "219", "29", ""], 2, 9) and not says([], 2, 9)
     assert says(["5117", "5117", "5117", "5117"], 5, 16) and says(["01106"] * 3 + ["O1106"], 1, 5) and says(["15"] * 4, 14, 14)             # 5/17, 01/06, and 15 for carton 14
     assert not says(["5116"] * 4, 5, 16) and not says(["516"] * 4, 5, 16) and not says(["5117", "517", "5711", "5117"], 5, 16) and not says(["141"] * 4, 14, 14)
+    both = forms._both_say_another
+    assert both(["47012", "47012"], 4, 11) and both(["15", "15"], 14, 14) and not any(both(t, 4, 11) for t in (["4711", "4711"], ["4 TO 11", "47011"], ["47012", "4711"], ["", ""], ["411", "411"], ["47012"]))
     assert not says(["76191", "76191", "76 191", "76191"], 76, 91) and not says(["06-26", "06-6", "06-:6", "0606"], 6, 6)      # an office, 29 December 2026: a dash read as a 1, and a stroke
 
 
