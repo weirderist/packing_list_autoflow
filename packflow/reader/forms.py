@@ -363,7 +363,8 @@ def _table_rows(texts: dict, number: dict, weight: dict, weighed: list[int], col
         first -= 1
     while product(last + 1) or filled(last + 1) >= 4:
         last += 1
-    last = max([last, *(r for r, _ in texts if r > last and written(r))])
+    # The edge of the paper far below the table gives signs in every column, and no two readers see the same number in any (made-up pages, 29 December 2026).
+    last = max([last, *(r for r, _ in texts if r > last and written(r) and (r <= last + 6 or any(agreed((r, c)) for c in columns if c >= 0)))])
     return [r for r in range(first, last + 1) if sum(a == r for a, _ in texts) >= 2]
 
 

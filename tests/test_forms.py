@@ -334,6 +334,19 @@ def test_the_heading_of_our_blank_is_known_by_its_place():
     assert forms._by_its_place(rooms, inside, written, look, names, columns, full) == full            # what was found by its name stays
 
 
+def test_the_edge_of_the_paper_below_the_table_is_no_line():
+    texts = seen(C)
+    end = max(r for r, _ in texts)
+    lines = forms.understand(forms.in_two(texts, 2, 6), 7, 6).rows
+    edge = {0: ['O"5', "0"], 3: ['""', "A N"], 4: ['"5', "AN 54"], 5: ['"-5.', " MO0 7"]}
+    far = texts | {(end + 12, c): t for c, t in edge.items()}
+    assert forms.understand(forms.in_two(far, 2, 6), 7, 6).rows == lines
+    near = texts | {(end + 1, c): t for c, t in edge.items()}
+    assert forms.understand(forms.in_two(near, 2, 6), 7, 6).rows == [*lines, end + 1]              # so close it may be a line that is hard to read: a person sees it
+    written = far | {(end + 12, 4): ["6.200", "6.200"], (end + 12, 5): ["5.200", "5200"]}
+    assert end + 12 in forms.understand(forms.in_two(written, 2, 6), 7, 6).rows
+
+
 def test_a_wrong_product_beside_the_multiplication_is_seen():
     looks = lambda *products: [("8", "10", p) if p is not None else None for p in products]
     assert forms._wrong_product(looks("70", "701", None, "701"), 80) and forms._wrong_product(looks("70", "70", "70", "70"), 80)
