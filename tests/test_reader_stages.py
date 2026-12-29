@@ -140,9 +140,13 @@ def test_a_person_gets_the_reading_that_adds_up():
     """One reader takes 6-7 for 6-9, and two cartons do not fit that: the table shows 6-7, with a doubt. The first reader does not
     know what the ditto mark below it stands for."""
     line, wrong = ROW + 2, (ROWS[2].replace("6-7", "6-9"), None)
-    sheet, _ = in_stages(KINDS, see(everywhere(line, wrong, (ROWS[2], None))), 2)
+    unread = ("8-4/2-x", None)                                             # nobody can read the line below: then nothing proves the 7
+    sheet, _ = in_stages(KINDS, see({**everywhere(line, wrong, (ROWS[2], None)), **everywhere(line + 1, unread, unread)}), 2)
     assert (sheet.rows[2].first, sheet.rows[2].last) == (6, 7) and "carton numbers" in sheet.rows[2].doubts
-    assert sheet.rows[3].doubts == ["size"] and {p.row for p in check(sheet) if p.row is not None} == {2, 3}
+    assert "line" in sheet.rows[3].doubts and {2, 3} <= {p.row for p in check(sheet) if p.row is not None}
+    sheet, _ = in_stages(KINDS, see(everywhere(line, wrong, (ROWS[2], None))), 2)
+    assert (sheet.rows[2].first, sheet.rows[2].last) == (6, 7) and sheet.rows[2].doubts == []       # since 29 Dec 2026: a clear 5 above and a clear 8 below leave only 6 to 7 for two cartons
+    assert sheet.rows[3].doubts == ["size"] and {p.row for p in check(sheet) if p.row is not None} == {3}
 
 
 # --- the pictures

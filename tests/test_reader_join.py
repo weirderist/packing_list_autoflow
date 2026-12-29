@@ -7,7 +7,7 @@ import pytest
 
 from packflow import reader
 from packflow.checks import check
-from packflow.reader.join import STEADY, _all_four, _of_the_table, join
+from packflow.reader.join import STEADY, _all_four, _by_the_numbers_around, _of_the_table, join
 from packflow.reader.parse import FIELDS, Ink, Written, parse
 from packflow.reader.recognise import decode
 from packflow.sheet import Row
@@ -699,3 +699,30 @@ def test_one_slip_of_the_writer_is_asked_and_no_other_line():
     lines = [(1, 1, "36", 1, 20, ["carton numbers"]), (2, 4, "38", 5, 10, ["carton numbers"]), (5, 5, "40", 1, 30, ["carton numbers"])]
     assert counted(lines) == [[], ["carton numbers"], []]
     assert counted([lines[0], lines[1], (5, 7, "40", 1, 30, ["carton numbers"])]) == [["carton numbers"]] * 3                   # two slips: something else is wrong
+
+
+# --- a carton number between two clear ones
+
+def between(*lines, asked=()):
+    """(first, last, cartons) of each line, 20 pieces in every carton; `asked`: {line: its doubts}."""
+    rows = [Row(a, b, "40", n, 20, 20 * n, 7000, 6000, list(dict(asked).get(k, []))) for k, (a, b, n) in enumerate(lines)]
+    _by_the_numbers_around(rows, (), between=True)
+    return [(r.first, r.last) for r in rows], [r.doubts for r in rows]
+
+
+def test_a_carton_number_between_two_clear_lines_is_known():
+    """29 Dec 2026: every look took the 40 for 49, and three lines were asked: 38 to 39, 49, and 41 to 42."""
+    assert between((38, 39, 2), (49, 49, 1), (41, 42, 2)) == ([(38, 39), (40, 40), (41, 42)], [[], [], []])
+    assert between((19, 19, 1), (20, 33, 4), (24, 24, 1)) == ([(19, 19), (20, 23), (24, 24)], [[], [], []])
+    assert between((1, 2, 2), (3, 3, 1), (4, 4, 1), asked={1: ["carton numbers"]}.items())[1] == [[], [], []]
+    assert between((1, 2, 2), (3, 3, 1), (4, 4, 1), asked={1: ["carton numbers", "size"]}.items())[1] == [[], ["size"], []]      # it says nothing about the size
+
+
+def test_a_carton_number_stays_a_question_when_the_lines_around_do_not_prove_it():
+    asked = ["carton numbers"]
+    unclear = lambda **k: {int(n[1:]): v for n, v in k.items()}.items()
+    assert between((1, 2, 2), (9, 9, 1), (5, 5, 1)) == ([(1, 2), (9, 9), (5, 5)], [[], [], []])                                # room for two cartons: a line is missing, checks.py asks
+    assert between((1, 2, 2), (3, 3, 1), (4, 4, 1), asked=unclear(k0=asked, k1=asked))[1] == [asked, asked, []]                 # the line above is not clear
+    assert between((1, 2, 2), (3, 3, 1), (4, 4, 1), asked=unclear(k1=asked, k2=asked))[1] == [[], asked, asked]                 # the line below is not clear
+    assert between((8, 8, 1), (2, 2, 1), (3, 3, 1)) == ([(8, 8), (2, 2), (3, 3)], [[], [], []])                                 # the first line has nothing above it
+    assert between((1, 1, 1), (2, 2, 1), (8, 8, 1)) == ([(1, 1), (2, 2), (8, 8)], [[], [], []])                                 # the last one nothing below

@@ -55,6 +55,7 @@ def failed_logins() -> int:
 
 
 def main() -> int:
+    sys.stdout.reconfigure(errors="replace")              # a sign that this console does not know must not end the run and hide why a part failed
     start, waiting, running, failed = time.monotonic(), list(PARTS), [], 0
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         while waiting or running:
