@@ -48,10 +48,10 @@ class Cell:
         value, times = both.most_common(1)[0] if both else (None, 0)
         return value if 2 * times > sum(both.values()) else None
 
-    def alike(self, value) -> bool:
-        """Did nearly every look see this one?"""
+    def alike(self, value, cut: bool = False) -> bool:
+        """Did nearly every look see this one? `cut`: 10 is a 109 too, whose last digit was taken for a bracket, when nobody saw anything else."""
         both = self.votes[0] + self.votes[1]
-        return 4 * both[value] >= 3 * sum(both.values())
+        return 4 * both[value] >= 3 * sum(both.values()) or cut and 2 * both[value] >= sum(both.values()) and all(str(value).startswith(str(v)) for v in both)
 
     def otherwise(self, value):
         """What stands there plainly in place of `value`: both kinds of reader saw it, and nobody saw `value` itself, or nearly every look saw the other. None: nothing."""
@@ -161,15 +161,17 @@ def _slip(line: Line, way: Way, first: int, last: int) -> str:
     typed nowhere, but a slip is asked there too: 10 x 9 = 190 (the owner, 29 December 2026); 125, 12 and 127 for 1350 is a spoilt number."""
     for name, cell, value in (("pieces", line.pieces, way.pieces), ("cartons", line.cartons, way.cartons), ("total", line.total, way.total)):
         other = cell.otherwise(value)
-        if other is not None and not str(other).startswith(str(value)) and (name != "total" or len(str(other)) == len(str(value)) or cell.alike(other)):
+        if other is not None and not str(other).startswith(str(value)) and (name != "total" or len(str(other)) == len(str(value)) or cell.alike(other, cut=True)):
             return name
     other = line.numbers.otherwise((first, last))
     return "first" if other is not None and other != (last, last) and not (other[0] == other[1] and str(other[0]) == f"{first}{last}") else ""
 
 
-def _of_more_lines(other: int | None, totals: Sequence[int], k: int) -> bool:
-    """Is it the total of this line and the ones beside it together? Then a bracket holds them: 25 + 11 = 36 stands beside both lines."""
-    return any(sum(totals[a:b]) == other for a in range(max(0, k - 3), k + 1) for b in range(max(k + 1, a + 2), min(len(totals), a + 4) + 1))
+def _of_more_lines(other: int | None, totals: Sequence[int], k: int, lines: Sequence[Line]) -> bool:
+    """Is it the total of this line and the ones beside it together? Then a bracket holds them: 25 + 11 = 36 stands beside both lines. A line that has its own total beside it is in no bracket:
+    118 for 18 between 80 and 20 is a slip (a made-up page, 29 December 2026)."""
+    own = [any(seen[total] for seen in line.total.votes) for line, total in zip(lines, totals)]
+    return any(sum(totals[a:b]) == other and not any(own[j] for j in range(a, b) if j != k) for a in range(max(0, k - 3), k + 1) for b in range(max(k + 1, a + 2), min(len(totals), a + 4) + 1))
 
 
 def certain(lines: Sequence[Line], totals: Mapping[int, float], by_box: Mapping[str, int]) -> list[Solved | None]:
@@ -182,7 +184,7 @@ def certain(lines: Sequence[Line], totals: Mapping[int, float], by_box: Mapping[
         return []
     totals_of = [s.way.total for s in found[0]]
     for k, (line, s) in enumerate(zip(lines, found[0])):
-        if s.slip == "total" and _of_more_lines(line.total.otherwise(s.way.total), totals_of, k):
+        if s.slip == "total" and _of_more_lines(line.total.otherwise(s.way.total), totals_of, k, lines):
             s.slip = ""
     slips = [s for s in found[0] if s.slip]
     if len(slips) > max(2, len(lines) // 4) or any(s.gap < GAP for s in slips):             # too much is wrong, or there are two ways to mend it: a person looks at the whole

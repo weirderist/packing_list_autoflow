@@ -366,6 +366,9 @@ def test_a_wrong_product_beside_the_multiplication_is_seen():
     assert forms._wrong_product(looks("70", "701", None, "701"), 80) and forms._wrong_product(looks("70", "70", "70", "70"), 80)
     assert not any(forms._wrong_product(looks(*p), 80) for p in (("80", "801", "80", "80"), ("", "", "", ""), ("70", "80", "78", None), ("8", "8", "8", "8")))
     assert not forms._wrong_product([("1", "7", "1")] * 4, 7)            # a 7 beside the bracket
+    one = lambda *products: [("1", "5", p) for p in products]
+    assert forms._wrong_product(one("15", "15", "151", "15"), 5) and not any(forms._wrong_product(one(*p), 5) for p in (("5", "51", "5", "57"), ("15", "5", "51", "15"), ("8", "8", "8", "8")))
+    assert forms._wrong_product(one("112", "1121", "112", "112"), 12) and not forms._wrong_product(one("125", "125", "12", "125"), 12)      # 1x12=112 is a slip, 125 is 12 and a bracket
 
 
 def test_ditto_marks_are_known_by_how_small_they_are():
@@ -377,6 +380,39 @@ def test_ditto_marks_are_known_by_how_small_they_are():
     texts = {1: ["34"] * 4, 2: ["11", "14", "", "0"], 3: ["36"] * 4, 4: ["", "38", "", "4"], 5: ["11"] * 4, 6: [""] * 4}
     assert forms._ditto_marks(cells, texts) == {2}                       # 4: somebody sees a size there; 5: as high as the sizes; 6: empty
     assert forms._ditto_marks({2: cells[2]}, texts) == set()             # no size to compare with
+
+
+def test_a_high_sign_is_no_ditto_mark():
+    """29 December 2026: a 42 that had lost its 2 was read as 4, and that is how readers see two small strokes: the line got the size above, 40."""
+    crop = lambda high: np.vstack([np.zeros((high, 20), np.uint8), np.full((60 - high, 20), 255, np.uint8)])
+    tall, usual = forms._heights({1: crop(40), 2: crop(12), 3: crop(40)}, {1: ["40"] * 4, 2: ["11"] * 4, 3: ["4"] * 4})
+    assert tall == {1: 40, 2: 12, 3: 40} and usual == 40
+    assert forms._heights({2: crop(12)}, {2: ["11"] * 4})[1] == 0
+    assert forms._is_digit(["4"] * 4) and not any(forms._is_digit(t) for t in (["11", "11", "", "11"], ["4", "4", "", "4"], ["1", "41", "", "1"], ["4"], []))      # real ditto marks may be high too
+
+
+def test_a_range_that_only_one_look_can_read_is_no_silence():
+    says = forms._another_range
+    assert says(["2-10", "210", "2.0", ""], 2, 9)
+    assert not says(["2-9", "2-10", "29", ""], 2, 9) and not says(["29", "219", "29", ""], 2, 9) and not says([], 2, 9)
+    assert not says(["76191", "76191", "76 191", "76191"], 76, 91) and not says(["06-26", "06-6", "06-:6", "0606"], 6, 6)      # an office, 29 December 2026: a dash read as a 1, and a stroke
+
+
+def test_our_blank_is_known_by_its_names_when_the_numbers_prove_too_little():
+    """29 December 2026: two brackets and a slip on five lines left two products, and the page was read like a notebook page: lines got lost."""
+    name = [["CARTOONNO"], ["SIZE", "512E"], ["CARTOONXPCS"], ["TOTAL"], ["NETWT", "NETINT"], ["GROSSWT", "6ROSSWT"]]
+    lines = [("1-4", "36", "4X13", "52", "6.600", "7.600"), ("5-6", "38", "2X12", "", "6.000", "7.000"), ("7", '"', "1X7", "31", "3.600", "4.600"), ("8-16", "42", "9X22", "108", "6.400", "7.400")]
+    texts = {(9, c): some for c, some in enumerate(name)} | {(10 + r, c): [t, t] for r, line in enumerate(lines) for c, t in enumerate(line) if t} | {(3, 1): ["ORDERNO:"], (16, 3): ["191", "191"]}
+    apart = forms.in_two(texts, 2, 6)
+    assert forms.understand(apart, 7, 6) is None and forms._row_of_names(texts, 7) == 9
+    t = forms._by_its_names(apart, 9, 4, 6)
+    assert t.rows == [10, 11, 12, 13] and list(t.last.values()) == [4, 6, 7, 16] and (t.cartons, t.size, t.count, t.total, t.net, t.gross, t.pieces) == (0, 1, 2, 3, 4, 5, 6)
+    assert t.guessed == {11, 12, 13}
+    assert forms._row_of_names(texts, 8) == -1 and forms._row_of_names({at: some for at, some in texts.items() if at[0] > 9}, 7) == -1
+    assert forms._by_its_names({at: some for at, some in apart.items() if at[0] <= 9}, 9, 4, 6) is None
+    hard = {at: some for at, some in apart.items() if at not in ((12, 6), (12, 2), (12, 3), (12, 0))}      # only the two weights of a line can be read
+    assert forms._by_its_names(hard, 9, 4, 6).rows == [10, 11, 12, 13]
+    assert forms._by_its_names({**apart, (40, 0): ["1"], (40, 3): ["7"]}, 9, 4, 6).rows == [10, 11, 12, 13]      # the edge of the paper far below
 
 
 def test_pieces_are_never_taken_for_the_total_when_they_stand_in_one_box_with_the_cartons():
@@ -702,6 +738,9 @@ def test_cartons_pieces_and_their_product_in_one_box_are_taken_apart():
     assert apart[5, 2][1].shape[1] == 150 and apart[5, 3][1].shape[1] == 120 and apart[5, 3][0][0] == 572
     assert apart[6, 2] is cells[6, 2]                                                                   # no product behind it: the box stays whole
     assert forms._between(cells, 2, lambda some: ["4 X 5"] if some.shape[1] == 150 else ["240"]) == {}  # a slip of the writer: 4 x 5 is not 240
+    whole = lambda text: lambda r: forms._taken_apart([text] * 4)
+    assert forms._between(cells, 2, look, whole("4X5=201")) == cut_at                                   # 20 and the bracket
+    assert forms._between(cells, 2, look, whole("4X5=120")) == {}                                       # 120 lost its 1, which was taken for the =: the slip was hidden (29 December 2026)
 
 
 def test_a_range_that_contradicts_its_count_is_always_asked():

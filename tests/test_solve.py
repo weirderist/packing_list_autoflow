@@ -64,6 +64,17 @@ def test_one_total_for_two_lines_is_no_slip():
     assert not any(s.slip for s in solved({(2, "total"): [190, 190, 19, 197]}))             # spoilt
 
 
+def test_a_wrong_total_that_happens_to_be_the_sum_of_three_lines_is_a_slip():
+    """29 December 2026: 118 for 18, between lines of 80 and 20 with totals of their own."""
+    assert [s.slip for s in solved({(2, "total"): 5 + 90 + 12})] == ["", "", "total", ""]
+    assert not any(s.slip for s in solved({(1, "total"): None, (2, "total"): 5 + 90 + 12, (3, "total"): None}))      # one bracket, one total
+
+
+def test_a_wrong_total_whose_last_digit_looked_like_a_bracket_is_a_slip():
+    assert [s.slip for s in solved({(2, "total"): [109, 109, 10, 10]})] == ["", "", "total", ""]
+    assert not any(s.slip for s in solved({(2, "total"): [109, 109, 10, 17]}))
+
+
 def test_carton_numbers_that_contradict_their_count_are_asked():
     """29 December 2026: "8-28" beside 20 cartons, "29" for the next one, "30-52" beside 24."""
     found = solved({(2, "numbers"): (8, 13), (3, "numbers"): (14, 14), (2, "pieces"): 17, (2, "total"): 85}, SUM - 5)
