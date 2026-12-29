@@ -318,6 +318,27 @@ C = [("1-2", "36", "2x37", "74", "9.200", "8.200"), ("3-6", "38", "4x35", "140",
      ("8-15", "40", "8x35", "280", "9.200", "8.200"), ("16", "40", "1x11", "11", "3.300", "2.600"), ("17-18", "42", "2x30", "60", "8.600", "7.600")]
 
 
+def test_ditto_marks_are_known_by_how_small_they_are():
+    def cell(high):
+        crop = np.full((60, 120), 255, np.uint8)
+        crop[5:5 + high, 40:46] = crop[5:5 + high, 60:66] = 0
+        return crop
+    cells = {1: cell(40), 2: cell(12), 3: cell(42), 4: cell(12), 5: cell(38), 6: cell(0)}
+    texts = {1: ["34"] * 4, 2: ["11", "14", "", "0"], 3: ["36"] * 4, 4: ["", "38", "", "4"], 5: ["11"] * 4, 6: [""] * 4}
+    assert forms._ditto_marks(cells, texts) == {2}                       # 4: somebody sees a size there; 5: as high as the sizes; 6: empty
+    assert forms._ditto_marks({2: cells[2]}, texts) == set()             # no size to compare with
+
+
+def test_pieces_are_never_taken_for_the_total_when_they_stand_in_one_box_with_the_cartons():
+    """29 December 2026: with single cartons 1 x 9 = 9, and one misread number was enough to change the two columns."""
+    rows = [("1-10", "34", "10x11", "110", "5.200", "4.200"), *((f"{11 + k}", "36", f"1x{p}", f"{p}", "4.700", "4.000") for k, p in enumerate((9, 11, 10, 3, 8, 7)))]
+    texts = seen(rows)
+    at = next(at for at, some in texts.items() if "10x11" in some)
+    texts[at] = ["10x1", "10x1"]
+    t = forms.understand(forms.in_two(texts, 2, 6), 7, 6)
+    assert (t.count, t.pieces, t.total) == (2, 6, 3) and list(t.last.values()) == [10, 11, 12, 13, 14, 15, 16]
+
+
 def test_cartons_and_pieces_in_one_box(read):
     """Such a form was read like a notebook page, and upside down on one PC: every line empty."""
     assert forms.product_column(seen(C)) == 2 and forms.product_column(seen(A)) == -1

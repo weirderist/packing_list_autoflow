@@ -291,8 +291,9 @@ def _weights(texts: Sequence[str]) -> set[int]:
     return {w.grams for t in texts for w in _grams(t.strip()) if 300 <= w.grams <= 20000}
 
 
-def understand(texts: dict[tuple[int, int], list[str]], columns: int) -> Table | None:
-    """`texts`: what the readers see in each box. None when the numbers do not prove which column is which."""
+def understand(texts: dict[tuple[int, int], list[str]], columns: int, own: int = -1) -> Table | None:
+    """`texts`: what the readers see in each box. None when the numbers do not prove which column is which. `own`: the pieces that in_two() took out of "4 x 16": on a page with single cartons only,
+    1 x 9 = 9, they look like the total (a made-up page, 29 December 2026)."""
     rows = sorted({r for r, _ in texts})
     number = {at: _numbers(t) for at, t in texts.items()}
     weight = {at: _weights(t) for at, t in texts.items()}
@@ -305,6 +306,8 @@ def understand(texts: dict[tuple[int, int], list[str]], columns: int) -> Table |
     best: tuple | None = None
     others = [c for c in range(columns) if c not in (net, gross)]
     for count, total in permutations(others, 2):
+        if own in (count, total):
+            continue
         held = {r: [x for x in others if x not in (count, total) and any(a * b == t for a in number.get((r, count), ()) for b in number.get((r, x), ())
                                                                         for t in number.get((r, total), ()))] for r in rows}
         proved = [r for r in rows if held[r]]
@@ -526,6 +529,20 @@ def _boxes_in_rows(cells: dict, end: int, column: int, look: Callable, head: lis
     if sum(name == "BOX" for name, _ in packed) <= sum(name == "BOX" for name, _ in head):
         return head
     return [(name, crop) for name, crop in head if name not in ("BOX", "CARTONS")] + packed
+
+
+def _ditto_marks(cells: dict[int, np.ndarray], texts: dict[int, Sequence[str]]) -> set[int]:
+    """The rows whose size is two small strokes: less than half as high as the sizes that were written out, and no reader sees two digits there but 0, 1, 4 and 7. (The readers have learned digits only:
+    they see 11, 14, 4, 0 or nothing.)"""
+    def high(crop: np.ndarray) -> int:
+        rows = np.flatnonzero((crop < 200).any(1))                      # thin strokes are pale in a small photo
+        return int(rows[-1] - rows[0]) + 1 if len(rows) else 0
+    tall = {r: high(crop) for r, crop in cells.items()}
+    written = [tall[r] for r in tall if sum(bool(re.search(r"[2-9]\d|1[0235-9]", t)) for t in texts.get(r, ())) * 2 > len(texts.get(r, ()))]
+    if not written:
+        return set()
+    usual = float(np.median(written))
+    return {r for r, h in tall.items() if 0.12 * usual < h < 0.5 * usual and all(len(t) <= 1 or set(t) <= {*"0147"} for t in (re.sub(r"\D", "", t) for t in texts.get(r, ())))}
 
 
 NO_MODE = "NO SHIP MODE"                # an entry of the heading: its box is there, and nobody wrote anything into it
@@ -755,7 +772,7 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
     for some in (models[:2], models)[:1 + (len(models) > 2)]:
         texts = seen_by(some, crops)
         both = product_column(texts)
-        if table := understand(texts if both < 0 else in_two(texts, both, own_pieces), len(edges) - (both < 0)):
+        if table := understand(texts if both < 0 else in_two(texts, both, own_pieces), len(edges) - (both < 0), own_pieces if both >= 0 else -1):
             break
     else:
         column = _with_totals(texts)
@@ -766,7 +783,7 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
         cuts[LOOKS[0]] = _apart(cuts[LOOKS[0]], column, cut_at)
         crops.update({at: [cuts[LOOKS[0]][at][1]] for r in cut_at for at in ((r, column), (r, column + 1))})
         both, texts = column, seen_by(models, crops)
-        if not (table := understand(in_two(texts, both, own_pieces), len(edges))):
+        if not (table := understand(in_two(texts, both, own_pieces), len(edges), own_pieces)):
             return None
     small = [models[0], models[min(1, len(models) - 1)], models[-1]]
     above, printed = clean_ink(page, LOOKS[0], shared), lambda crop: looks(crop, small, ("header",))
@@ -839,9 +856,9 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
             s.unread = s.unread and not (_same_cartons(texts.get((r, table.cartons), ()), s.first, s.last) or _from_to(texts.get((r, table.cartons), ()), s.first, s.last))
             first[r], table.last[r], unsure[r] = s.first, s.last, []
         if table.size >= 0:
-            above = ""
+            above, small_marks = "", _ditto_marks({r: cell[1] for r in table.rows if (cell := cuts[LOOKS[0]].get((r, table.size)))}, {r: texts.get((r, table.size), ())[:len(readers)] for r in table.rows})
             for r in table.rows:
-                if here := size_in(texts.get((r, table.size), ())[:len(readers)], above):
+                if here := '"' if r in small_marks else size_in(texts.get((r, table.size), ())[:len(readers)], above):
                     plain_size[r] = here
                 above = "" if here == '"' else here
 
@@ -953,7 +970,7 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
             if r in plain_size and plain_size[r] != '"':
                 row.size, row.doubts = plain_size[r], [d for d in row.doubts if d != NAMES["size"]]
         for (r, row), above in zip(list(zip(rows_at, sheet.rows))[1:], sheet.rows):
-            if plain_size.get(r) == '"' and NAMES["size"] not in above.doubts and "/" in above.size:
+            if plain_size.get(r) == '"' and NAMES["size"] not in above.doubts and LINE not in above.doubts and above.size:
                 row.size, row.doubts = above.size, [d for d in row.doubts if d != NAMES["size"]]
     else:
         settle(sheet, votes_of(rows_at), whole_page, lambda k, s: _same_cartons(texts.get((rows_at[k], table.cartons), ()), s.first, s.last))

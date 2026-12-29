@@ -152,11 +152,11 @@ def solve(lines: Sequence[Line], totals: Mapping[int, float], boxes: int = 0) ->
 
 
 def _slip(line: Line, way: Way, first: int, last: int) -> str:
-    """Which value does the paper plainly have in another way? A number with a stroke behind it (254 for 25 and a bracket) is none, nor "8" for 4-8. A total that was spoilt says nothing either:
-    it is typed nowhere, and the cartons, the pieces and the page total all agree."""
+    """Which value does the paper plainly have in another way? A number with a stroke behind it (254 for 25 and a bracket) is none, nor "8" for 4-8. A line total is
+    typed nowhere, but a slip is asked there too: 10 x 9 = 190 (the owner, 29 December 2026)."""
     for name, cell, value in (("pieces", line.pieces, way.pieces), ("cartons", line.cartons, way.cartons), ("total", line.total, way.total)):
         other = cell.otherwise(value)
-        if other is not None and not str(other).startswith(str(value)) and (name != "total" or len(str(other)) == len(str(value))):
+        if other is not None and not str(other).startswith(str(value)):
             return name
     other = line.numbers.otherwise((first, last))
     return "first" if other is not None and other != (last, last) and not (other[0] == other[1] and str(other[0]) == f"{first}{last}") else ""
@@ -201,7 +201,7 @@ def settle(sheet: Sheet, lines: Sequence[Line], totals: Mapping[int, float], see
         sheet.total, sheet.doubts = total, [d for d in sheet.doubts if d != TOTAL]
 
 
-SAME = {'"', "''", "11", '1"', '"1', "1", "II", "I1", "1I", "N", "U", "4", "/"}      # how readers of numbers see two small strokes
+SAME = {'"', "''", "11", "0", "00", '1"', '"1', "1", "II", "I1", "1I", "N", "U", "4", "/"}      # how readers of numbers see two small strokes
 
 
 def size_in(looks: Sequence[str], above: str) -> str:

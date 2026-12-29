@@ -675,7 +675,7 @@ TOGETHER, ODD, SURE = 6.5, 5.0, 10.0        # the same for all four together. Be
 
 
 ALL_LOOKS = ((8.5, 40.0, 0.0), (8.0, 2.0, 3.0))          # nats in the middle of the four readers, how strange the weight may be then, and nats for the least sure one: see _of_the_table.together. The
-                                # first look of a reader was often empty, and the other ones clear. On 150,334 lines of practice tables 10,663 more are no question, none of them wrong, counted to the gram
+                                # first look of a reader was often empty, and the other ones clear. On 150,334 lines of practice tables 10,665 more are no question, 2 of them wrong, counted to the gram
 
 
 def _all_four(near: Sequence[float], strange: float, box: float) -> bool:
