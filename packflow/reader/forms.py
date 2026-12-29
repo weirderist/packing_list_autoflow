@@ -513,6 +513,21 @@ def _heading(page: Page, bottom: float, ink: np.ndarray, look: Callable, edges: 
     return out
 
 
+def _boxes_in_rows(cells: dict, end: int, column: int, look: Callable, head: list[tuple[str, np.ndarray]]) -> list[tuple[str, np.ndarray]]:
+    """The two lines BOX SIZE, CARTONS of our own blank stand in the rows of its table. On a page that leans a little _heading() lost one of them (29 December 2026), and then every small carton was
+    asked. `head`: what _heading() found; its boxes give way only when the rows show more."""
+    from .parse import TWO_X
+    packed: list[tuple[str, np.ndarray]] = []
+    for r in range(end):
+        if (r, column) in cells and sum(bool(TWO_X.search(t.upper().replace("O", "0"))) for t in look(cells[r, column][1])) >= 2:
+            packed.append(("BOX", cells[r, column][1]))
+            if (r, column + 1) in cells:
+                packed.append(("CARTONS", cells[r, column + 1][1]))
+    if sum(name == "BOX" for name, _ in packed) <= sum(name == "BOX" for name, _ in head):
+        return head
+    return [(name, crop) for name, crop in head if name not in ("BOX", "CARTONS")] + packed
+
+
 NO_MODE = "NO SHIP MODE"                # an entry of the heading: its box is there, and nobody wrote anything into it
 
 
@@ -676,6 +691,7 @@ def upside_down(page: Page) -> Page:
                    margin_x=0, turned=(page.turned + 180) % 360, at_edge=page.at_edge[::-1])
 
 
+WHOLE_LINE = re.compile(r"\W*(\d{1,3})? ?[X×*] ?(\d{1,3})(?: ?[=\-.>]+ ?(\d{1,5})(?:\D.*)?)?\W*")
 RIM = 8                 # so many white columns has a crop on both sides (lines._crop)
 WITH_TOTAL = re.compile(r"\W*\d{0,3} ?[X×*] ?\d{1,3} ?[=\-.>]+ ?\d{1,5}\W*")       # "30 x 27 = 810" in one box
 PRODUCT = re.compile(r"\W*(\d{1,3}) ?[X×*] ?(\d{1,3})\W*")
@@ -702,6 +718,7 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
     from . import look_at_all
     from .lines import LOOKS, clean_ink, shown
     from .parse import HEAD, LINE, NAMES, TWO_X
+    from .solve import apply, certain, costs_of, from_boxes, numbers_in, settle, size_in
     from .stages import in_stages
 
     edges = uprights(page)
@@ -762,6 +779,7 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
             if c in (table.net, table.gross, both):
                 crops[r, c] = [_closer(crop, brace=c == both) for crop in some[:1]]
     texts = seen_by(readers, [at for at in crops if table.rows[0] <= at[0] <= table.rows[-1] or at[1] == table.total])
+    apart = {r: [m.groups() if (m := WHOLE_LINE.fullmatch(t.upper())) else None for t in texts.get((r, both), ())] for r in table.rows} if both >= 0 else {}
     if both >= 0:
         texts = in_two(texts, both, own_pieces)
     number = {at: _numbers(t) for at, t in texts.items()}
@@ -794,6 +812,8 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
     # Without the names of the columns. The rows of the heading may be lower than those of the table, and then the first line that is counted stands below these names.
     top = page.rules[table.rows[0] - 2] if table.rows[0] > 1 else max(0.0, page.rules[0] + (table.rows[0] - 2) * (page.rules[1] - page.rules[0]))
     head = _heading(page, top, clean_ink(page, LOOKS[0], shared), lambda crop: looks(crop, models), edges if proven else ())
+    if tidy and both > 0:
+        head = _boxes_in_rows(cuts[LOOKS[0]], table.rows[0] - 1, both, lambda crop: looks(crop, small, ("header",)), head)
     packed, by_box = [], {}
     for name, crop in head:
         if name in ("BOX", "CARTONS"):
@@ -807,6 +827,23 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
     no_mode = {name for name, _ in head} & {NO_MODE, "SHIP"} == {NO_MODE}
     head = [(name, crop) for name, crop in head if name not in ("BOX", "CARTONS", NO_MODE)]
     kinds = ["header"] * len(head) + ["carton"] * len(table.rows) + ["total"] * len(sums)
+
+    alone = lambda r, k: [{int(pair[k])} if pair and pair[k] else set() for pair in apart.get(r, ())] if both >= 0 else [_numbers([t]) for t in texts.get((r, table.count if not k else held[r]), ())]
+    votes_of = lambda some: from_boxes([{"cartons": alone(r, 0), "pieces": alone(r, 1), "total": [{int(pair[2])} if pair and pair[2] else set() for pair in apart[r]] if cut_at and r not in cut_at
+                                         else [_numbers([t]) for t in texts.get((r, table.total), ())]} for r in some], [[numbers_in(t) for t in texts.get((r, table.cartons), ())] if not beside else [] for r in some])
+    whole_page = costs_of([_numbers([t]) for t in texts.get((sums[0], table.total), ())]) if sums else {}
+    solved, plain_size = {}, {}
+    if tidy:                                                            # first the numbers that prove each other. Then the readers look at the lines again, and only the weights are left to be judged by the ink
+        solved = {r: s for r, s in zip(table.rows, certain(votes_of(table.rows), whole_page, by_box)) if s}
+        for r, s in solved.items():
+            s.unread = s.unread and not (_same_cartons(texts.get((r, table.cartons), ()), s.first, s.last) or _from_to(texts.get((r, table.cartons), ()), s.first, s.last))
+            first[r], table.last[r], unsure[r] = s.first, s.last, []
+        if table.size >= 0:
+            above = ""
+            for r in table.rows:
+                if here := size_in(texts.get((r, table.size), ())[:len(readers)], above):
+                    plain_size[r] = here
+                above = "" if here == '"' else here
 
     def cell_of(look: int, r: int, c: int) -> tuple | None:
         cut = LOOKS[look].cut
@@ -829,9 +866,13 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
         a, b = first[r], table.last[r]
         dash, by, is_ = _printed("-"), _printed("x"), _printed("=")
         own = _printed(f"{a}" if a == b else f"{a}-{b}")
-        what = _printed(size[r] or '"') if beside else _printed(table.sizes[held[r]] or '"') if table.sizes else box(look, model, r, table.size) or _printed('"') if table.size >= 0 else None
+        what = _printed(size[r] or '"') if beside else _printed(table.sizes[held[r]] or '"') if table.sizes else _printed(plain_size[r]) if r in plain_size else box(look, model, r, table.size) or _printed('"') if table.size >= 0 else None
         in_one = both >= 0 and (table.count, held[r]) == (both, own_pieces)
-        rest = [_printed(str(together[r])) if c == table.total and r in together else box(look, model, r, c)
+        done = solved.get(r)
+        printed_box = {both: f"{done.way.cartons}x{done.way.pieces}", table.count: str(done.way.cartons), held[r]: str(done.way.pieces), table.total: str(done.way.total)} if done else {}
+        if done and in_one:
+            printed_box[both] = f"{done.way.cartons}x{done.way.pieces}"
+        rest = [_printed(printed_box[c]) if c in printed_box else _printed(str(together[r])) if c == table.total and r in together else box(look, model, r, c)
                 for c in ((both,) if in_one else (table.count, held[r])) + (table.total, table.net, table.gross)]
         # "5x16" struck out and "4x16" beside it is 5x164x16. That looks like the size of a carton, and the line was taken for a note and left out (made-up tables, 27 December 2026).
         if what is None or any(p is None for p in rest) or in_one and TWO_X.search(rest[0][1].text.upper()):
@@ -848,17 +889,18 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
 
     def see(look: int, pair: int, which: dict[int, str]) -> dict:
         two = readers[2 * pair:2 * pair + 2]
+        top = models[2 * pair:2 * pair + 2] if tidy else two            # the readers of the table have only learned order numbers with 9 digits: 165101 became 231262326
         rows = [table.rows[i - len(head)] for i in which if len(head) <= i < len(head) + len(table.rows)]
         total = [sums[i - len(head) - len(table.rows)] for i in which if i >= len(head) + len(table.rows)]
         places = [(r, c) for r in rows for c in {both if both >= 0 else held[r], *([table.size] if table.size >= 0 else []), table.count, table.total, table.net, table.gross}] + [(r, table.total) for r in total]
-        ahead([(m, heading(i, look), "header") for i in which if i < len(head) for m in (two[0], two[-1])]
+        ahead([(m, heading(i, look), "header") for i in which if i < len(head) for m in (top[0], top[-1])]
               + [(m, shown(cell[1], LOOKS[look]), "carton") for at in places if (cell := cell_of(look, *at)) is not None for m in (two[0], two[-1])])
         out = {}
         for i in which:
             k = i - len(head)
             if i < len(head):
                 name, crop = head[i]
-                got = tuple(_joined([_printed(name + ": "), read(m, heading(i, look), "header")]) for m in (two[0], two[-1]))
+                got = tuple(_joined([_printed(name + ": "), read(m, heading(i, look), "header")]) for m in (top[0], top[-1]))
             elif k < len(table.rows):
                 got = tuple(line(look, m, table.rows[k]) for m in (two[0], two[-1]))
             else:
@@ -903,6 +945,18 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
         y = page.rules[r - 1] if r else 0
         x0, x1 = (int(edges[k][min(int(y), len(edges[k]) - 1)]) for k in (0, -1))
         places.append((max(0, x0), int(y), x1 - max(0, x0), int(page.rules[r] - y)))
+    rows_at = [table.rows[i - len(head)] for i in sources]
+    if tidy:
+        for r, row in zip(rows_at, sheet.rows):
+            if r in solved:
+                apply(row, solved[r])
+            if r in plain_size and plain_size[r] != '"':
+                row.size, row.doubts = plain_size[r], [d for d in row.doubts if d != NAMES["size"]]
+        for (r, row), above in zip(list(zip(rows_at, sheet.rows))[1:], sheet.rows):
+            if plain_size.get(r) == '"' and NAMES["size"] not in above.doubts and "/" in above.size:
+                row.size, row.doubts = above.size, [d for d in row.doubts if d != NAMES["size"]]
+    else:
+        settle(sheet, votes_of(rows_at), whole_page, lambda k, s: _same_cartons(texts.get((rows_at[k], table.cartons), ()), s.first, s.last))
     for i in _of_another_box(sheet.rows, sheet.box) if own else ():
         if NAMES["gross"] not in sheet.rows[i].doubts:
             sheet.rows[i].doubts.append(NAMES["gross"])

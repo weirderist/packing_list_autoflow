@@ -674,6 +674,10 @@ CLEAR, APART = 1.0, 5.0         # nats, for our printed table: how clearly each 
 TOGETHER, ODD, SURE = 6.5, 5.0, 10.0        # the same for all four together. Beyond 10 nats no reader knows more; and no weight goes in this way that is stranger than 3 standard deviations
 
 
+ALL_LOOKS = ((8.5, 40.0, 0.0), (8.0, 2.0, 3.0))          # nats in the middle of the four readers, how strange the weight may be then, and nats for the least sure one: see _of_the_table.together. The
+                                # first look of a reader was often empty, and the other ones clear. On 150,334 lines of practice tables 10,663 more are no question, none of them wrong, counted to the gram
+
+
 def _all_four(near: Sequence[float], strange: float, box: float) -> bool:
     """One reader who is not quite sure is outvoted when the others are, and the weight goes with the rest. Until 0.9.11 the least sure one decided alone. Of 8,531 lines of practice tables that only
     this lets through none was wrong (writers that were not used to find it), and it answers one question in five."""
@@ -694,16 +698,41 @@ def _of_the_table(rows: list[Row], first: Sequence[Parsed], second: Sequence[Par
     clear = [k for k, row in enumerate(rows) if whole and all(pair(p, k) == (row.gross, row.net) and p.ink[k].margins and not any(f in ("gross", "net") for f, _ in p.ink[k].said)
                                                               and min(p.ink[k].margins["gross"], p.ink[k].margins["net"]) > CLEAR for p in four)]
     strange, box = D.against_the_others(rows, clear), D.against_its_box(rows)
+
+    def in_all_looks(k: int) -> tuple[float, float]:
+        """Every one of the four readers has read exactly these weights in some look, and no look of any of them has others: how far are they from any other digit in the middle of the looks, for all readers and for the least sure one? 0, 0: not so."""
+        value, seen = (rows[k].gross, rows[k].net), {}
+        if {pair(p, k) for p in (*first, *second)} - {(0, 0), value}:
+            return 0.0, 0.0
+        for reader, family in enumerate((first, second)):
+            for p in family:
+                if p.ink[k].margins and pair(p, k) == value:
+                    seen.setdefault((reader, p.pair), []).append(min(p.ink[k].twin, p.ink[k].one, SURE))
+                if any(f in ("gross", "net") for f, _ in p.ink[k].said):
+                    return 0.0, 0.0
+        middle = [statistics.median(some) for some in seen.values()]
+        return (statistics.mean(middle), min(middle)) if {(0, 0), (0, 1), (1, 0), (1, 1)} <= {*seen} else (0.0, 0.0)
+
+    far = [in_all_looks(k) for k in range(len(rows))]
+    strange_too = D.against_the_others(rows, [k for k, f in enumerate(far) if f[0]])
+
+    def together(k: int) -> bool:
+        fit = strange_too[k] ** 2 / 2 + box[k]
+        return any(far[k][0] > middle and fit <= most and far[k][1] > least for middle, most, least in ALL_LOOKS) and any(
+            far[j][0] and rows[j].gross - rows[j].net == rows[k].gross - rows[k].net for j in range(len(rows)) if j != k)               # a box that no other line has may be a slip
+
     for k, row in enumerate(rows):
         if {pair(p, k) for p in (*first, *second)} - {(0, 0), (row.gross, row.net)}:
             D._weights_doubt(row)
         elif k in clear:
             near = [min(p.ink[k].twin, p.ink[k].one) for p in four]
             # 7.500 and 6.800 with a slip of the writer are 7.800 and 6.800: another box, and the only one of its kind on the sheet
-            if min(near) > APART + strange[k] ** 2 / 2 + box[k] or _all_four(near, strange[k], box[k]) and any(rows[j].gross - rows[j].net == row.gross - row.net for j in clear if j != k):
+            if together(k) or min(near) > APART + strange[k] ** 2 / 2 + box[k] or _all_four(near, strange[k], box[k]) and any(rows[j].gross - rows[j].net == row.gross - row.net for j in clear if j != k):
                 row.doubts = [d for d in row.doubts if d not in (NAMES["gross"], NAMES["net"]) or d in open_.get(k, ())]
             else:
                 D._weights_doubt(row)
+        elif together(k):
+            row.doubts = [d for d in row.doubts if d not in (NAMES["gross"], NAMES["net"]) or d in open_.get(k, ())]
         own = [p for p in (*first, *second) if p.pair == 0]
         if any(p.sheet.rows[k].size not in ("", row.size) or any(f == "size" and v != row.size for f, v in p.ink[k].said) for p in own):
             _doubt(row.doubts, NAMES["size"])

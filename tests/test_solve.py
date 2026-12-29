@@ -1,0 +1,97 @@
+"""One whole sheet, solved at once. All values are made up."""
+from __future__ import annotations
+
+import pytest
+
+from packflow.reader import solve as V
+from packflow.reader.parse import LINE, NAMES, TOTAL
+from packflow.sheet import Row, Sheet
+
+PAGE = [(1, 6, 6, 20), (7, 7, 1, 5), (8, 12, 5, 18), (13, 13, 1, 12)]         # first, last, cartons, pieces
+SUM = 120 + 5 + 90 + 12
+
+
+def seen(change=None, looks=4):
+    """What four looks saw, the two kinds of reader in turn. `change`: (line, name) -> what stands there for them instead."""
+    boxes, numbers = [], []
+    for k, (a, b, n, p) in enumerate(PAGE):
+        there = {"cartons": n, "pieces": p, "total": n * p, "numbers": (a, b)} | {name: v for (i, name), v in (change or {}).items() if i == k}
+        many = lambda v: list(v) if isinstance(v, list) else [v] * looks
+        boxes.append({name: [set() if v is None else {v} for v in many(there[name])] for name in ("cartons", "pieces", "total")})
+        numbers.append(many(there["numbers"]))
+    return V.from_boxes(boxes, numbers)
+
+
+def solved(change=None, total=SUM, by_box=None):
+    return V.certain(seen(change), {total: 0.0}, by_box or {})
+
+
+def values(found):
+    return [(s.first, s.last, s.way.cartons, s.way.pieces) for s in found]
+
+
+def test_a_page_that_goes_together_is_proven():
+    found = solved()
+    assert values(found) == PAGE and not any(s.slip for s in found)
+
+
+@pytest.mark.parametrize("change", [{(1, "pieces"): None}, {(1, "cartons"): None}, {(2, "total"): None}, {(2, "pieces"): [18, 13, 18, None]}, {(0, "pieces"): [None, 204, 20, 204]},
+                                    {(1, "numbers"): [(7, 7), (1, 1), (7, 7), None]}])
+def test_a_box_that_is_hard_to_read_is_known_from_the_rest(change):
+    found = solved(change)
+    assert values(found) == PAGE and not any(s.slip for s in found)
+
+
+def test_carton_numbers_that_nobody_read_need_the_boxes_that_the_paper_counts():
+    for change in ({(2, "numbers"): None}, {(1, "numbers"): [(7, 7), (17, 17)] * 2}):
+        k = next(iter(change))[0]
+        assert [s.unread for s in solved(change)] == [i == k for i in range(4)]
+        assert not any(s.unread or s.slip for s in solved(change, by_box={"40x30x40": 11, "40x30x20": 2}))
+
+
+def test_a_slip_of_the_writer_is_mended_and_still_asked():
+    """29 December 2026: 8 x 20 = 240 on a page whose total needs 240."""
+    found = solved({(2, "pieces"): 13})
+    assert values(found) == PAGE and [s.slip for s in found] == ["", "", "pieces", ""]
+    found = solved({(2, "total"): 80})                                   # 5 x 18 = 80, and the page total needs 90
+    assert values(found) == PAGE and [s.slip for s in found] == ["", "", "total", ""]
+
+
+def test_carton_numbers_that_contradict_their_count_are_asked():
+    """29 December 2026: "8-28" beside 20 cartons, "29" for the next one, "30-52" beside 24."""
+    found = solved({(2, "numbers"): (8, 13), (3, "numbers"): (14, 14), (2, "pieces"): 17, (2, "total"): 85}, SUM - 5)
+    assert [(s.first, s.last) for s in found] == [(1, 6), (7, 7), (8, 12), (13, 13)] and [s.slip for s in found] == ["", "", "first", "first"]
+    assert not any(solved({(2, "numbers"): (8, 13), (3, "numbers"): (14, 14)}))             # 6 x 15 is 90 too: then nobody knows, and a person looks
+    assert solved({(2, "numbers"): (9, 13)})[2].slip == "first"
+
+
+def test_what_does_not_go_together_proves_nothing():
+    assert solved(total=SUM + 1) == []                                   # no line can be changed by one piece without another slip
+    assert V.certain(seen(), {}, {}) == []                                # no page total
+    assert V.certain(seen()[:2], {125: 0.0}, {}) == []                    # two lines prove nothing
+    assert solved(by_box={"40x30x40": 11, "40x30x20": 3}) == []          # the paper counts 14 boxes, the lines 13
+
+
+def test_two_slips_that_could_be_mended_in_two_ways_are_left_to_a_person():
+    found = solved({(0, "pieces"): None, (0, "total"): None, (2, "pieces"): None, (2, "total"): None})
+    assert not any(found)
+
+
+def test_the_rows_take_what_is_proven_and_keep_the_rest():
+    rows = [Row(a, b, "36/38", n, p, n * p, 9000, 8000, [NAMES["pieces"], NAMES["gross"]]) for a, b, n, p in PAGE]
+    rows[1] = Row(7, 7, "36/38", 0, 0, 0, 3000, 2300, [LINE])
+    sheet = Sheet(total=None, rows=rows, doubts=[TOTAL])
+    V.settle(sheet, seen(), {SUM: 0.0})
+    assert [(r.first, r.last, r.cartons, r.pieces) for r in rows] == PAGE and sheet.total == SUM and sheet.doubts == []
+    assert rows[0].doubts == [NAMES["gross"]] and rows[1].doubts == [NAMES["size"], NAMES["gross"], NAMES["net"]]          # nothing on the page proves these
+
+
+@pytest.mark.parametrize("looks, above, size", [(["36138", "36/38", "26/38", "36138"], "", "36/38"), (["40142", "40142", "40 /42", "40142"], "36/38", "40/42"), (["11", "11", "", "11"], "44/46", "44/46"), (["11", "11", "", "11"], "", '"'),
+                                                (["18119", "18119", "12/19", "13119"], "", "18/19"), (["104110", "104/110", "", ""], "", "104/110"), (["40142", "42144", "40/42", "40142"], "", ""), (["40/42", "", "40/42", ""], "", ""),
+                                                (["36/38", "36/38", "11", "36/38"], "36/38", ""), (["", "", "", ""], "36/38", ""), (["42", "42", "42", "42"], "40", ""), (["36/38"] * 4, "40/42", "")])
+def test_a_size_that_proves_itself(looks, above, size):
+    assert V.size_in(looks, above) == size
+
+
+def test_carton_numbers_as_readers_see_them():
+    assert [V.numbers_in(t) for t in ("8-28", "08 - 28", "7", "07-07", "29.", "2829", "28-8", "", "8 TO 15")] == [(8, 28), (8, 28), (7, 7), (7, 7), (29, 29), None, None, None, (8, 15)]
