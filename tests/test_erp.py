@@ -288,7 +288,7 @@ def test_the_suppliers_login_page_may_be_slow(erp, settings):
 
 @pytest.mark.parametrize("mode", ["moved_list", "second_table", "bit_by_bit"])
 def test_a_changed_list_still_says_what_is_entered(erp, settings, mode):
-    """30 December 2026: the ERP changed its list overnight. The program took every order for a new one, and could not find what it had saved: four of four entries were "not in the ERP list"."""
+    """30 December 2026: the list could not be understood for some hours. The program took every order for a new one, and could not find what it had saved: four of four entries were "not in the ERP list"."""
     other = {"job": "DEMO-JOB-00009", "style": "X", "order": "X", "supplier": "X", "quantity": 5}
     erp.saved = [{**other, "no": f"DEMO-IPL-{i:05}", "ref": f"{200000000 + i}-DEMO-X"} for i in range(1, 6)]
     erp.mode = mode

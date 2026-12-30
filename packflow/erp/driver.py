@@ -121,8 +121,8 @@ REFERENCE, OWN_NUMBER, AMOUNT = re.compile(r"\d{5,}\W"), re.compile(r"\S*IPL\S*-
 
 
 def list_rows(head: Sequence[str], rows: Sequence[Sequence[str]]) -> list[dict[str, str]]:
-    """The lines of the ERP's list by the names of its columns. On 30 December 2026 the ERP changed the list and the references no longer stood under REFNO: 249 entries looked like one, nothing
-    that had been saved was found, and no order seemed to be entered already. Then the columns are known by what stands in them, when that leaves no doubt."""
+    """The lines of the ERP's list by the names of its columns. On 30 December 2026 the list could not be understood for some hours: 249 entries looked like one, nothing that had been
+    saved was found, and no order seemed to be entered already. Nobody saw why. When no references stand under REFNO, the columns are known by what stands in them, if that leaves no doubt."""
     out = [dict(zip(head, r)) for r in rows]
     if understood(out):
         return out
