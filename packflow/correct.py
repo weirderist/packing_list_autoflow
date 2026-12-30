@@ -71,7 +71,7 @@ def judge(record: dict, form: dict, orders: Mapping[str, list[str]] = MappingPro
     said = {str(t) for t in form.get("confirmed", [])}
     if record["sheet"]:
         old = to_sheet(record)
-        sheet.by_box = old.by_box
+        sheet.by_box = _renamed(old.by_box, sheet.box)
         # Nobody was asked about these. They stay unclear for the ERP part, which asks when the order has several colours.
         asked = {str(d) for d in form.get("unclear") or []} if form.get("seen") else set()
         sheet.doubts = [d for d in old.doubts if d in ERP_KNOWS and d not in asked and getattr(sheet, ERP_KNOWS[d]) == _text(vars(old), ERP_KNOWS[d])]
@@ -117,6 +117,17 @@ def judge(record: dict, form: dict, orders: Mapping[str, list[str]] = MappingPro
     return None if left else sheet, {"ok": not left, "problems": shown, "sums": sums, "lines": lines,
                                      "confirmed": [t for t in record["confirmed"] if t.startswith(checks.NEW_LIST)] + [t for t in answer.values() if t and t in said] + [checks.FORCED + f"box size {by_weight}, as the weights say"] * bool(by_weight and not left) + [checks.NO_QUESTIONS] * (anyway and not left), "anyway": _anyway(sheet, left), "whole": whole(record),
                                      "colour": sheet.colour if same and same[0].text in said else ""}
+
+
+def _renamed(by_box: dict[str, int], box: str) -> dict[str, int]:
+    """How many cartons of each size the paper says, after a person has put a size right. The reader saw 60x30x44, the person wrote 60x30x40, and the question about 17 cartons of 60x30x44 stayed,
+    whatever they answered (30 December 2026)."""
+    sizes, out = [checks.box_text([size]) for size in checks.box_sizes(box) or []], {}
+    for size, n in by_box.items():
+        off = sorted((sum(x != y for x, y in zip(size, new)), new) for new in sizes if new not in by_box and len(new) == len(size))
+        nearest = size not in sizes and off and off[0][0] <= 2 and (len(off) == 1 or off[0][0] < off[1][0])
+        out[off[0][1] if nearest else size] = n
+    return out
 
 
 def whole(record: dict) -> bool:

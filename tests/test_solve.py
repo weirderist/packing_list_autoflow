@@ -95,6 +95,13 @@ def test_a_wrong_total_with_a_bracket_for_one_kind_of_reader_is_a_slip():
     assert [s.slip for s in solved({(3, "total"): [4, 112, 17, 114]})] == ["", "", "", "total"]              # one carton of 12: its total is 12 or a slip
 
 
+def test_a_total_that_no_look_sees_is_a_slip_when_nearly_all_see_as_many_digits():
+    """30 December 2026: 13 x 14 = 192 was seen as 192, 122, 172 and 17. Nobody saw 182, and nobody agreed on another number either: it went in without a word."""
+    assert [s.slip for s in solved({(0, "total"): [160, 130, 16, 136]})] == ["total", "", "", ""]            # 6 x 20
+    assert not any(s.slip for s in solved({(0, "total"): [125, 13, 127, 15]})) and not any(s.slip for s in solved({(0, "total"): [130, 136, 120, 160]}))         # spoilt; one look saw it
+    assert [s.slip for s in solved({(3, "total"): [2, 10, 2, 10]})] == ["", "", "", "total"] == [s.slip for s in solved({(3, "total"): [10, 2, 2, 10]})]        # 1 x 12: the 2 may be all that was left of it, the 10 is none
+
+
 def test_a_slip_is_seen_on_a_sheet_that_does_not_go_together_too():
     rows = [Row(a, b, "36", n, p, n * p, 5000, 4000) for a, b, n, p in PAGE]
     lines = seen({(0, "pieces"): None, (0, "cartons"): None, (2, "total"): 190, (3, "numbers"): (14, 14)})

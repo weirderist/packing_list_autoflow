@@ -36,11 +36,19 @@ def demo_orders() -> dict[str, dict]:
     return {o["job"]: o for o in items}
 
 
+HEADS = "".join(f"<th>{h}</th>" for h in ("JobPackNo", "EntryDate", "JobNo", "Style", "OrderNo", "RefNo", "Supplier", "Quantity", "Action"))
+CHANGED = [         # how the list of the ERP may change overnight: mode, what stands in list.html, what stands there instead
+    ("moved_list", "<th>RefNo</th><th>Supplier</th>", "<th>Supplier</th><th>RefNo</th>"),
+    ("strange_list", "s.order, s.ref, s.supplier", "s.order, 'open', s.supplier"),
+    ("second_table", '<div class="modal" id="modal">', f'<table id="last"><thead><tr>{HEADS}</tr></thead><tbody><tr>' + "<td>1</td>" * 9 + '</tr></tbody></table><div class="modal" id="modal">'),
+    ("bit_by_bit", 'saved = await (await fetch("/api/saved")).json(); draw()', 'const all = await (await fetch("/api/saved")).json(); saved = all.slice(0, 1); draw(); await wait(700); saved = all; draw()')]
+
+
 class PracticeErp(ThreadingHTTPServer):
     """`mode` changes how it misbehaves: "", "silent_save" (no message), "refuse_save", "lost_save" (says saved, keeps nothing),
     "one_kind" (a supplier's login does not see the choice "Internal"), "late_list" (the list stays empty for a second), "late_company" (LIST finds nothing until the company has been loaded), "embed" (an entry opens in a frame
     that covers the list, as in the real one). Several can be combined: "embed lost_save".
-    "bad_line": the list page fails five times before it opens. `in_use`: somebody is signed in with
+    "moved_list", "strange_list", "second_table", "bit_by_bit": the list has changed, see CHANGED. "bad_line": the list page fails five times before it opens. `in_use`: somebody is signed in with
     this login, and so does a session that was never signed out. "spoil": the page sends other numbers than it shows; "wrong_size": another size than it shows.
     `cut`: the connection breaks for every address that fits this pattern, `cuts` times; `mute`: there it takes the request and never answers."""
     daemon_threads = True
@@ -111,7 +119,12 @@ class Handler(BaseHTTPRequestHandler):
             self.server.sessions.clear()
             self.server.in_use = True
             shell = shell.replace("</body>", '<script>setTimeout(() => { location = "/Login/LoginIndex"; alert("Your Session has expired") }, 350)</script></body>')
-        self.send(shell.replace("{{BODY}}", (PAGES / name).read_text(encoding="utf-8")).replace("{{PASSWORD}}", self.server.password)
+        body = (PAGES / name).read_text(encoding="utf-8")
+        for mode, old, new in CHANGED:
+            if mode in self.server.mode:
+                assert old in body or name != "list.html"
+                body = body.replace(old, new)
+        self.send(shell.replace("{{BODY}}", body).replace("{{PASSWORD}}", self.server.password)
                   .replace("{{DELAY}}", str(self.server.delay_ms))
                   .replace("{{SPOIL}}", "1" if "spoil" in self.server.mode else "0").replace("{{WRONGSIZE}}", "1" if "wrong_size" in self.server.mode else "0")
                   .replace("{{EMBED}}", "true" if "embed" in self.server.mode else "false")

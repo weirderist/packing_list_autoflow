@@ -8,7 +8,7 @@ from decimal import Decimal
 from difflib import SequenceMatcher
 from itertools import product
 
-from ..checks import box_for
+from ..checks import box_for, same_colour
 from ..sheet import Row, Sheet, colour_key, same_style
 
 def size_key(text: str) -> tuple[int, ...]:
@@ -100,6 +100,23 @@ def our_colour(sheet: Sheet, colours: list[str]) -> tuple[str, str]:
         return mine[0], ""
     says = f"The sheet says {sheet.colour}" if sheet.colour else "The sheet does not say a colour"
     return "", f"This order has the colours {', '.join(colours)} in the ERP. {says}. Write the colour as the ERP has it"
+
+
+def colour_twice(sheet: Sheet, colours: list[str], ordered: dict[str, dict[tuple[int, ...], int]], percent: int) -> tuple[str, str]:
+    """The ERP has the colour of the sheet under two names that differ only in a dot or a space (30 December 2026: "GREY/SAND" and "GREY/SAND."; whatever a person typed, the sheet could not
+    be entered). Which of them it is, and what to ask. Nothing is asked when the pieces of every size prove one of them and not the other. ("", ""): no such pair.
+    `ordered`: size -> pieces, for every colour of the order."""
+    alike = [c for c in colours if colour_key(c) == colour_key(sheet.colour)]
+    if len(alike) < 2:
+        return "", ""
+    proven = [c for c in alike if order_proven(sheet, ordered.get(c, {}), percent)]
+    if len(proven) == 1 and "colour" not in sheet.doubts:
+        return proven[0], ""
+    mine = proven[0] if len(proven) == 1 else sheet.colour if sheet.colour in alike else min(alike, key=lambda c: abs(sum(ordered.get(c, {}).values()) - sum(r.total for r in sheet.rows)))
+    if mine != sheet.colour:
+        return mine, same_colour(sheet, mine)
+    names = " and ".join(f'"{c}" with {sum(ordered.get(c, {}).values())} pieces' for c in alike)
+    return mine, f"Order {sheet.order} has this colour {'twice' if len(alike) == 2 else f'{len(alike)} times'} in the ERP: {names}. To choose the other one, write it exactly like that. Is it {sheet.colour}?"
 
 
 def nearest_colour(sheet: Sheet, colours: list[str]) -> str:

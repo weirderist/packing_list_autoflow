@@ -384,6 +384,18 @@ def test_the_box_size_can_be_typed_and_has_to_be_a_size():
     assert done.box == "50x40x40, 50x40x20"
 
 
+def test_the_count_of_a_box_size_goes_along_when_a_person_puts_the_size_right():
+    """30 December 2026: read as 60x30x44, corrected to 60x30x40, and still "The paper says 17 cartons of 60x30x44, but by the weights there are 0"."""
+    assert correct._renamed({"60x30x44": 17}, "60x30x40, 60x30x20") == {"60x30x40": 17}
+    assert correct._renamed({"60x30x44": 17, "60x30x20": 6}, "60x30x40, 60x30x20") == {"60x30x40": 17, "60x30x20": 6}
+    assert correct._renamed({"40x30x40": 4, "40x30x20": 1}, "40x30x40, 40x30x20") == {"40x30x40": 4, "40x30x20": 1}
+    assert correct._renamed({"60x30x44": 17}, "") == {"60x30x44": 17}
+    rows = [Row(1, 5, "36", 5, 20, 100, 11600, 10400), Row(6, 6, "36", 1, 5, 5, 3500, 2600)]
+    rec = record(Sheet("T10-ABC-DEMO-100", A, "100200", "BLUE", "SEA", 105, rows, ["box size"], box="60x30x44, 60x30x20", by_box={"60x30x44": 5}))
+    sheet, answer = correct.judge(rec, {**correct.as_form(rec), "box": "60x30x40, 60x30x20", "seen": True})
+    assert not [t for t in texts(answer) if "60x30x44" in t] and sheet.by_box == {"60x30x40": 5}
+
+
 def test_the_cartons_counted_by_box_stay_a_question_until_the_weight_is_right():
     rows = [Row(1, 5, "36/38", 5, 22, 110, 10300, 9300), Row(6, 6, "36/38", 1, 15, 15, 6900, 6200)]
     rec = record(Sheet("T10-ABC-DEMO-100", A, "100200", "BLUE", "SEA", 125, rows, box="40x30x40, 40x30x20", by_box={"40x30x40": 6}))

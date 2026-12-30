@@ -11,6 +11,9 @@ from .sheet import Sheet, same_style
 PIECES = ("pieces", "number of cartons", "carton numbers", "line total", "line")       # doubts about a line that make its pieces unsure
 
 
+STRANGE_LIST = "The list of packing lists in the ERP looks different from what this program knows, so it cannot see which orders are entered already. Nothing was entered. Press Update; until there is a new version, enter by hand"
+
+
 @dataclass(frozen=True)
 class Entry:
     """A packing list in the ERP."""

@@ -436,6 +436,58 @@ def test_our_blank_is_known_by_its_names_when_the_numbers_prove_too_little():
     assert forms._by_its_names({**apart, (40, 0): ["1"], (40, 3): ["7"]}, 9, 4, 6).rows == [10, 11, 12, 13]      # the edge of the paper far below
 
 
+def test_the_cartons_follow_from_the_total_where_only_the_pieces_are_written():
+    """30 December 2026: "40" under CARTON X PCS and 80 beside it, for the cartons 3 and 4."""
+    lines = [("36", "36"), ("50", "50"), ("40", "80"), ("13", "13"), ("4O", "120")]
+    texts = {(9, 2): ["CARTOONXPCS"] * 2, (9, 3): ["TOTAL"] * 2, **{(10 + r, 2 + c): [t, t] for r, line in enumerate(lines) for c, t in enumerate(line)}}
+    assert forms._only_pieces(texts, 9, 2)
+    texts[12, 2] = ["40", "46"]                                          # the second reader sees 46, and that does not go into 80
+    counted = forms._with_counts(texts, 9, 2)
+    assert [counted[10 + r, 2] for r in range(5)] == [["1x36"] * 2, ["1x50"] * 2, ["2x40", "46"], ["1x13"] * 2, ["3x40"] * 2] and counted[9, 2] == texts[9, 2]
+    assert not forms._only_pieces({**texts, (11, 2): ["1x50", "50"]}, 9, 2)                                 # the usual way, with one bad look
+    assert not forms._only_pieces({**texts, **{(10 + r, 3): ["77", "77"] for r in range(3)}}, 9, 2)
+
+
+def test_the_edge_of_a_piece_of_paper_is_no_digit_of_a_size():
+    """30 December 2026: a 40 was stuck over another size, and the office was shown the size 401."""
+    assert forms._with_an_edge(["38", "38", "40", "401", "42"]) == {3: "40"} and forms._with_an_edge(["401", "42"]) == {0: "40"}
+    assert forms._with_an_edge(["38", "40", "601", "42"]) == {} and forms._with_an_edge(["98/104", "101", "110"]) == {} and forms._with_an_edge(["401"]) == {}
+
+
+def test_a_count_of_boxes_with_letters_in_it_proves_nothing():
+    """30 December 2026: "33 BOX" and "1 BOX" on a sheet with 34 cartons were read as 330 and 130, and every line that had been read correctly was asked."""
+    both = {"40x30x40": 330, "40x30x20": 130}
+    assert forms._of_this_sheet(both, 34) == ({}, {"40x30x40": 33, "40x30x20": 1})
+    assert forms._of_this_sheet(both, 50) == ({}, {}) and forms._of_this_sheet({"40x30x40": 330}, 34) == ({}, {})
+    assert forms._of_this_sheet({"40x30x40": 12, "40x30x20": 30}, 14) == ({"40x30x40": 12}, {"40x30x40": 12})         # 3 would make 15
+    assert forms._of_this_sheet({"40x30x40": 12, "40x30x20": 3}, 14)[0] == {"40x30x40": 12, "40x30x20": 3}            # one too many is a question for a person
+
+
+def test_a_word_behind_the_page_total_is_no_part_of_it():
+    """30 December 2026: "1073 pack" was read as 10734, and "The lines add up to 1073, the page total says 10734" was asked."""
+    def written(text, gap=0, word=""):
+        img = np.full((70, 460), 255, np.uint8)
+        cv2.putText(img, text, (10, 52), cv2.FONT_HERSHEY_SIMPLEX, 1.3, 20, 3, cv2.LINE_AA)
+        end = 10 + cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 1.3, 3)[0][0]
+        cv2.putText(img, word, (end + gap, 52), cv2.FONT_HERSHEY_SIMPLEX, 1.1, 20, 3, cv2.LINE_AA)
+        return img
+    ends = lambda crop: int(np.flatnonzero((crop < 170).any(0))[-1])
+    alone = ends(written("1482"))
+    assert abs(ends(forms._number_alone(written("1482", 18, "pack"))) - alone) < 4
+    assert ends(forms._number_alone(written("1482"))) == alone and forms._number_alone(written("7", 30, "pc")).shape == (70, 460)
+
+
+def test_sums_below_an_empty_row_are_no_cartons():
+    """30 December 2026: "40x30x40 = 13" stood below the lines, and beside it the total. They were taken for carton 15, and the total was called missing."""
+    lines = [("01", "36", "40", "40", "6.600", "5.600"), ("02", "38", "41", "41", "7.000", "6.000"), ("03,04", "40", "40", "80", "6.600", "5.600"), ("05", "42", "13", "13", "2.500", "1.800")]
+    texts = {(10 + r, c): [t, t] for r, line in enumerate(lines) for c, t in enumerate(line)}
+    notes = {(16, 0): ["40x30x40"] * 2, (16, 1): ["= 13"] * 2, (16, 3): ["174"] * 2, (17, 0): ["40x30x20"] * 2, (17, 1): ["01"] * 2, (17, 3): ["7", ""]}
+    rows = lambda more: forms._by_its_names(forms.in_two({**texts, **more}, 2, 6), 9, 5, 6).rows
+    assert rows(notes) == [10, 11, 12, 13]
+    assert rows({**notes, (16, 4): ["6.600"] * 2}) == [10, 11, 12, 13, 16, 17]                                 # with a weight it may be a line: a person sees it
+    assert rows({(14, 0): ["06"] * 2, (14, 3): ["40"] * 2}) == [10, 11, 12, 13, 14]                            # right below the others: a line whose weights are missing
+
+
 def test_pieces_are_never_taken_for_the_total_when_they_stand_in_one_box_with_the_cartons():
     """29 December 2026: with single cartons 1 x 9 = 9, and one misread number was enough to change the two columns."""
     rows = [("1-10", "34", "10x11", "110", "5.200", "4.200"), *((f"{11 + k}", "36", f"1x{p}", f"{p}", "4.700", "4.000") for k, p in enumerate((9, 11, 10, 3, 8, 7)))]
@@ -518,9 +570,12 @@ def test_a_box_line_whose_strokes_reach_from_line_to_line():
 SIX = [40, 230, 380, 620, 790, 980, 1160]
 
 
-def named(names=forms.OURS, **other) -> bool:
+def named(names=forms.OURS, pale=0, **other) -> bool:
     """_is_ours() for a drawn table with 1, 2, 3 ... strokes in the boxes above its first line. Whoever looks there sees names[0], names[1], names[2] ..."""
-    page = straighten(drawn([("1", "11", "111", "1111", "11111", "111111")] + [("1", "36", "2x9", "18", "9.2", "8.2")] * 4, SIX))
+    img = drawn([("1", "11", "111", "1111", "11111", "111111")] + [("1", "36", "2x9", "18", "9.2", "8.2")] * 4, SIX)
+    if pale:                                                            # the line above the last name is gone in the copy
+        cv2.line(img, (SIX[-1] - pale, 300), (SIX[-1] - 4, 300), (236, 236, 236), 4)
+    page = straighten(img)
     edges, ink = forms.uprights(page), lines.clean_ink(page, lines.LOOKS[0], {})
     first = min(r for r, _ in forms.boxes(page, edges, ink)) + 1
 
@@ -529,6 +584,12 @@ def named(names=forms.OURS, **other) -> bool:
         return [names[strokes - 1], "", names[strokes - 1]]
     table = forms.Table(**{**dict(rows=[*range(first, first + 4)], cartons=0, size=1, count=2, total=3, gross=4, net=5), **other})
     return forms._is_ours(page, table, 2, edges, ink, look)
+
+
+def test_a_name_is_looked_for_at_its_place_when_the_line_above_it_is_too_pale():
+    """30 December 2026: only GROSS WT was missing, its box had run together with the row above, and a sheet of our own blank was read without the readers of the table."""
+    assert named(pale=70)
+    assert not named((*forms.OURS[:5], "COLOUR"), pale=70) and not named((*forms.OURS[:5], ""), pale=70)
 
 
 def test_our_own_table_is_known_by_its_six_names():
@@ -671,6 +732,39 @@ def test_a_long_stroke_in_a_heading_does_not_cut_the_value_in_two():
     assert forms._behind_a_stroke(rooms, inside, 1, edges) == [1, 2, 3]
     assert forms._behind_a_stroke(rooms, inside, 2, edges) == [] == forms._behind_a_stroke(rooms, inside, 4, edges)       # it ends at a printed line, or nothing follows
     assert forms._behind_a_stroke(rooms, {1: [1]}, 1, edges) == []
+
+
+def heading_of(draw, *, wall=None) -> dict:
+    """Two rows STYLE and ORDER with a wide box beside each, and what draw(img) writes there: name -> width of what _heading() cuts out. `wall`: a printed upright line through both rows."""
+    img = np.full((420, 1600, 3), 240, np.uint8)
+    for y in (60, 112, 164, 216):
+        cv2.line(img, (40, y), (1560, y), (60, 60, 60), 2)
+    for x in (40, 320, 1560, *([wall] if wall else [])):
+        cv2.line(img, (x, 60), (x, 216), (60, 60, 60), 2)
+    for y, text in ((100, "STYLE"), (152, "ORDER NO")):
+        cv2.putText(img, text, (60, y), cv2.FONT_HERSHEY_DUPLEX, 0.9, (40, 40, 40), 2, cv2.LINE_AA)
+    draw(img)
+    page = Page(img, [60, 112, 164, 216], 0, 0, np.full(img.shape[:2], 255, np.uint8), 0, 52.0, 240.0, (False, False))
+    look = lambda crop: ["STYLE" if 85 < crop.shape[1] < 125 else "ORDER NO" if 125 <= crop.shape[1] < 180 else "7"] * 4
+    return {name: crop.shape[1] for name, crop in forms._heading(page, 164, lines.clean_ink(page), look)}
+
+
+def test_pen_strokes_that_reach_from_line_to_line_are_no_walls_of_the_heading():
+    """30 December 2026: of an order number 457114000 only the 4 was read, on three of five sheets of an office."""
+    dark = np.zeros((160, 400), np.uint8)
+    dark[:, 100:103] = 255                                              # printed: through all rows
+    dark[52:104, 200:204] = 255                                         # a pen stroke: in one row
+    dark[10:52, 300:303], dark[52:104, 309:312] = 255, 255              # two pen strokes, one above the other but not in one line
+    assert forms._printed_upright(dark, 98, 105, 52, 104)
+    assert not forms._printed_upright(dark, 198, 206, 52, 104) and not forms._printed_upright(dark, 307, 314, 52, 104)
+
+    def number(img):
+        cv2.putText(img, "4 04 7 11", (360, 156), cv2.FONT_HERSHEY_SIMPLEX, 1.2, PEN, 3, cv2.LINE_AA)
+        for x in (383, 455, 560):
+            cv2.line(img, (x, 113), (x, 163), PEN, 4)
+    whole = heading_of(number)["ORDER NO"]
+    assert whole > 180
+    assert heading_of(lambda img: (number(img), cv2.putText(img, "99", (800, 150), cv2.FONT_HERSHEY_SIMPLEX, 1.2, PEN, 3, cv2.LINE_AA)), wall=700)["ORDER NO"] == whole      # a printed line ends the box
 
 
 def mode_box(*, word=None, box=True, dust=0):

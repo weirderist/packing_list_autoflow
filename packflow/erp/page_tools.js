@@ -44,8 +44,15 @@
     const all = [...root().querySelectorAll("table")], lines = t => [...t.tBodies].reduce((n, b) => n + b.rows.length, 0), found = all.filter(has);
     if (!found.length) return null;
     const head = heads(found[0]);
-    const body = found.filter(t => seen(t) && lines(t)).pop() || all.find(t => seen(t) && t.tBodies[0]?.rows[0]?.cells.length === head.length) || found.find(seen);
+    // With a second table of the same headings on the page, the one with the most lines is the list. After a search it has only a few: then the one that was marked while it was whole.
+    const body = found.find(t => t.hasAttribute("data-pf-list") && seen(t)) || found.filter(t => seen(t) && lines(t)).sort((a, b) => lines(a) - lines(b)).pop() || all.find(t => seen(t) && t.tBodies[0]?.rows[0]?.cells.length === head.length) || found.find(seen);
     return body ? {body, head} : null;
+  }
+  function mark(names) {
+    if ([...document.querySelectorAll("[data-pf-list]")].some(seen)) return true;       // the list may show only what was searched for before
+    const t = table(names);
+    if (t) t.body.setAttribute("data-pf-list", "");
+    return !!t;
   }
   function read(names) {
     const t = table(names); if (!t) return null;
@@ -145,5 +152,5 @@
     const labels = [...w.querySelectorAll("[id^=Alertlabel]")].filter(seen).map(e => e.innerText.trim()).filter(Boolean);
     return labels.join(" ") || w.innerText.trim();
   }
-  window.__pf = {control, choices, button, read, ids, cell, count, press, fill, radio, chosen, printed, scope, popup};
+  window.__pf = {mark, control, choices, button, read, ids, cell, count, press, fill, radio, chosen, printed, scope, popup};
 })()

@@ -9,10 +9,10 @@ from dataclasses import replace
 
 import pytest
 
-from packflow.checks import NEW_LIST, answer_to, check, too_heavy
+from packflow.checks import NEW_LIST, answer_to, check, same_colour, too_heavy
 from packflow.erp import ErpSettings, Session, StopBatch
-from packflow.erp.driver import TOOLS, SkipSheet
-from packflow.erp.plan import colour_questions, lines_for, nearest_colour, orders_of, other_names, our_colour, quantity_problems, same_style, totals_for
+from packflow.erp.driver import TOOLS, SkipSheet, list_rows, shape, understood
+from packflow.erp.plan import colour_questions, colour_twice, lines_for, nearest_colour, orders_of, other_names, our_colour, quantity_problems, same_style, totals_for
 from packflow.sheet import Row, Sheet
 from practice_erp.server import PracticeErp
 
@@ -276,6 +276,80 @@ def test_sizes_that_have_other_names_in_the_erp_are_asked_once_and_then_typed(er
     got = run(settings, socks, confirmed=[*first.questions])
     assert got.state == "entered" and erp.save_requests == 1, got
     assert [(r["size"], r["pcs"]) for r in erp.saved[-1]["rows"]] == [("0-3M", 25), ("0-3M", 11), ("3-6M", 25), ("3-6M", 12), ("6-9M", 25)]
+
+
+@pytest.mark.parametrize("mode", ["moved_list", "second_table", "bit_by_bit"])
+def test_a_changed_list_still_says_what_is_entered(erp, settings, mode):
+    """30 December 2026: the ERP changed its list overnight. The program took every order for a new one, and could not find what it had saved: four of four entries were "not in the ERP list"."""
+    other = {"job": "DEMO-JOB-00009", "style": "X", "order": "X", "supplier": "X", "quantity": 5}
+    erp.saved = [{**other, "no": f"DEMO-IPL-{i:05}", "ref": f"{200000000 + i}-DEMO-X"} for i in range(1, 6)]
+    erp.mode = mode
+    got = run(settings, sheet())
+    assert got.state == "entered" and got.erp_no == erp.saved[-1]["no"] and erp.save_requests == 1, got
+    again = run(settings, sheet())
+    assert again.state == "already" and erp.save_requests == 1, again
+    with Session(settings, headless=True, patience=6) as s:
+        assert len(s.known().entries) == 7
+
+
+def test_a_list_that_the_program_does_not_understand_stops_the_batch_before_anything_is_saved(erp, settings):
+    assert run(settings, sheet()).state == "entered" and erp.save_requests == 1
+    erp.mode = "strange_list"
+    with Session(settings, headless=True, patience=6) as s:
+        for ask in (lambda: s.enter(sheet()), s.known, lambda: s.look_up(sheet())):
+            with pytest.raises(StopBatch, match="looks different"):
+                ask()
+    assert erp.save_requests == 1
+
+
+def test_the_columns_of_the_list_by_what_stands_in_them():
+    head = ["jobpackno", "entrydate", "style", "refno", "supplier", "quantity"]
+    lines = [["DEMO-IPL-00001", "01-01-2026", "T10-X", "123456700-DEMO-T10-X", "A", "426.000"], ["DEMO-IPL-00002", "02-01-2026", "T20-Y", "123456800-DEMO-T20-Y", "B", "1,090.000"]]
+    assert list_rows(head, lines) == [dict(zip(head, r)) for r in lines]
+    moved = [["", *r] for r in lines]
+    assert [(r["jobpackno"], r["refno"], r["quantity"], r["style"]) for r in list_rows([*head, "action"], moved)] == [(r[0], r[3], r[5], r[2]) for r in lines]
+    assert not understood(list_rows([*head, "action"], [[*r[:4], "", *r[5:]] for r in moved]))           # no order number at all: nothing is guessed
+    two = [["", *r[:4], r[3], r[5]] for r in lines]                                                       # the reference stands there twice
+    assert not understood(list_rows([*head, "action"], two))
+    assert shape("123456700-DEMO-T10 X") == "9-A-A9 A"
+
+
+def twice(sizes: dict[str, dict[str, int]]) -> dict:
+    """An order whose colour stands in the ERP under two names that differ only in a dot."""
+    return {"job": "DEMO-JOB-00010", "order": "DEMO-ION-00010", "ref": "123457500-DEMO-T90S15-ABC-MOSS-51", "style": "T90S15-ABC-MOSS-51", "supplier": "DEMO GARMENTS", "kind": "S",
+            "lines": [{"colour": c, "size": s, "qty": q} for c, of in sizes.items() for s, q in of.items()]}
+
+
+def mossy(colour: str = "GREY/SAND", **kw) -> Sheet:
+    return Sheet("T90S15-ABC-MOSS-51", "123457500", "100200", colour, "SEA", 60, [Row(k, k, s, 1, 20, 20, 6000, 5000) for k, s in enumerate(("36", "38", "40"), 1)], **kw)
+
+
+def test_a_colour_that_the_erp_has_twice_is_settled_by_the_quantities(erp, settings):
+    """30 December 2026: an order had "GREY/SAND" and "GREY/SAND." in the ERP, and whatever was typed the sheet could not be entered: six reports of one sheet."""
+    erp.orders["DEMO-JOB-00010"] = twice({"GREY/SAND": {"36": 90, "38": 90, "40": 90}, "GREY/SAND.": {"36": 20, "38": 21, "40": 20}})
+    got = run(settings, mossy())
+    assert got.state == "entered" and erp.save_requests == 1, got
+    assert [(r["colour"], r["size"], r["pcs"]) for r in erp.saved[-1]["rows"]] == [("GREY/SAND.", s, 20) for s in ("36", "38", "40")]
+
+
+def test_a_colour_that_the_erp_has_twice_is_asked_when_the_quantities_do_not_say(erp, settings):
+    erp.orders["DEMO-JOB-00010"] = twice({"GREY/SAND": {"36": 20, "38": 20, "40": 20}, "GREY/SAND.": {"36": 20, "38": 20, "40": 20}})
+    first = run(settings, mossy())
+    asked = 'Order 123457500 has this colour twice in the ERP: "GREY/SAND" with 60 pieces and "GREY/SAND." with 60 pieces. To choose the other one, write it exactly like that. Is it GREY/SAND?'
+    assert first.state == "skipped" and first.questions == (asked,) and erp.save_requests == 0
+    other = run(settings, mossy("GREY/SAND."))                                          # a person wrote the other name
+    assert other.questions == (asked.replace("Is it GREY/SAND?", "Is it GREY/SAND.?"),)
+    got = run(settings, mossy("GREY/SAND."), confirmed=other.questions)
+    assert got.state == "entered" and erp.save_requests == 1 and {r["colour"] for r in erp.saved[-1]["rows"]} == {"GREY/SAND."}
+
+
+def test_which_of_two_names_of_one_colour():
+    two, sizes = ["GREY/SAND", "GREY/SAND.", "RED"], {(36,): 20, (38,): 20, (40,): 20}
+    ordered = {"GREY/SAND": sizes, "GREY/SAND.": {(36,): 50, (38,): 50, (40,): 50}, "RED": sizes}
+    assert colour_twice(mossy("RED"), two, ordered, 10) == ("", "") and colour_twice(mossy("BLUE"), two, ordered, 10) == ("", "")
+    assert colour_twice(mossy(), two, ordered, 10) == ("GREY/SAND", "")
+    assert colour_twice(mossy(doubts=["colour"]), two, ordered, 10)[1].endswith("Is it GREY/SAND?")         # not read clearly: proven or not, a person says yes
+    assert colour_twice(mossy("Grey Sand"), two, {**ordered, "GREY/SAND.": sizes}, 10) == ("GREY/SAND", same_colour(mossy("Grey Sand"), "GREY/SAND"))
 
 
 def test_which_size_is_which_is_only_said_when_it_is_plain():

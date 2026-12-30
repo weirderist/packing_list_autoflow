@@ -22,10 +22,10 @@ from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import sync_playwright
 
 from ..checks import FROM_LIST, IN_ERP, NEW_LIST, NO_QUESTIONS, ORDER_DOUBT, cartons_of, check, impossible, only_order, only_sizes, same_colour, ship_of, too_heavy, unanswered
-from ..known import Entry, Known, by_style, compare, neighbour, not_found, style_of, twins
+from ..known import STRANGE_LIST, Entry, Known, by_style, compare, neighbour, not_found, style_of, twins
 from ..older import no_login_try, no_old_windows_bar, own_browser, together
 from ..sheet import Sheet, colour_key
-from .plan import NOT_ORDERED, TYPED, colour_questions, lines_for, nearest_colour, order_proven, orders_of, other_colour, other_names, our_colour, quantity_problems, same_style, sizes_proven, size_key, totals_for, wrong_in_request
+from .plan import NOT_ORDERED, TYPED, colour_questions, colour_twice, lines_for, nearest_colour, order_proven, orders_of, other_colour, other_names, our_colour, quantity_problems, same_style, sizes_proven, size_key, totals_for, wrong_in_request
 
 TOOLS = (Path(__file__).with_name("page_tools.js")).read_text(encoding="utf-8")
 LIST_PATH = "/JobPackingListMain/JobPackingListMainIndex"
@@ -115,6 +115,34 @@ def _number(text: str) -> Decimal | None:
         return Decimal(text.replace(",", "").strip())
     except InvalidOperation:
         return None
+
+
+REFERENCE, OWN_NUMBER, AMOUNT = re.compile(r"\d{5,}\W"), re.compile(r"\S*IPL\S*-\d{3,}"), re.compile(r"[\d,]+\.\d+")
+
+
+def list_rows(head: Sequence[str], rows: Sequence[Sequence[str]]) -> list[dict[str, str]]:
+    """The lines of the ERP's list by the names of its columns. On 30 December 2026 the ERP changed the list and the references no longer stood under REFNO: 249 entries looked like one, nothing
+    that had been saved was found, and no order seemed to be entered already. Then the columns are known by what stands in them, when that leaves no doubt."""
+    out = [dict(zip(head, r)) for r in rows]
+    if understood(out):
+        return out
+    most = lambda what: [c for c in range(min(map(len, rows))) if sum(bool(what.match(r[c])) for r in rows) >= 0.9 * len(rows)]
+    ref, no, amount = most(REFERENCE), most(OWN_NUMBER), most(AMOUNT)
+    if not len(ref) == len(no) == len(amount) == 1:
+        return out
+    style = [c for c in range(min(map(len, rows))) if c != ref[0] and sum(bool(r[c]) and r[ref[0]].endswith(r[c]) for r in rows) >= 0.8 * len(rows)]
+    log.info("the columns of the list are known by what stands in them")
+    return [{"refno": r[ref[0]], "jobpackno": r[no[0]], "quantity": r[amount[0]], "style": r[style[0]] if len(style) == 1 else ""} for r in rows]
+
+
+def understood(rows: Sequence[Mapping[str, str]]) -> bool:
+    """Does every other line at least show the number of an order where it belongs?"""
+    return 2 * sum(bool(REFERENCE.match(r["refno"])) for r in rows) >= len(rows)
+
+
+def shape(text: str) -> str:
+    """How a value looks, without what it says, for the log: 123456700-DEMO is 9-A."""
+    return re.sub(r"[A-Za-z]+", "A", re.sub(r"\d+", "9", text))[:24]
 
 
 def _entry(row: dict[str, str]) -> Entry:
@@ -380,6 +408,10 @@ class Session:
                 raise SkipSheet(f"The ERP did not show {what}")
             self.page.wait_for_timeout(40)
 
+    def photograph(self) -> None:
+        """For the report about something that the engine finds strange."""
+        self._photograph()
+
     def _photograph(self) -> None:
         """What the ERP shows now, for a problem report. Never with a password box in sight, at most a few seconds, and it changes nothing."""
         try:
@@ -577,10 +609,18 @@ class Session:
                 seen, since = table["rows"], time.monotonic()
             # Quick only when no answer of the ERP is awaited and, after a search, when the list shows nothing but what was searched for.
             done = not self._asked and seen and all(only in " ".join(r) for r in seen)
-            if time.monotonic() - since > (0.3 if done else 0.7 if seen or empty_is_fine else self.patience):
+            # The lines of the whole list may come bit by bit, and a search finds only what has come.
+            if time.monotonic() - since > (0.3 if done and only else 1.0 if done else 0.7 if seen else 1.5 if empty_is_fine else self.patience):
                 if not seen and not empty_is_fine and (self._broke() or self._refused):        # its lines did not come: an order that is entered already would be overlooked
                     raise StopBatch(BROKE, passing=True, broke=True)
-                return [dict(zip(table["head"], r)) for r in seen]
+                rows = list_rows(table["head"], seen)
+                if not only and rows:
+                    self._js("mark", LIST)
+                if not only and rows and not understood(rows):
+                    log.warning("the list of packing lists is strange: %d lines under %s, the first one like %s", len(rows), ", ".join(table["head"]), " | ".join(map(shape, seen[0])))
+                    self._photograph()
+                    raise StopBatch(STRANGE_LIST)
+                return rows
             self.page.wait_for_timeout(60)
 
     def printout(self, no: str, order: str, pieces: int) -> str:
@@ -609,7 +649,7 @@ class Session:
             raise SkipSheet(f"The ERP's list shows {'more than one' if mine else 'no'} packing list {no} of order {order} with {pieces} pieces. " + (
                 "Print it in the ERP" if mine else "Perhaps it was changed or deleted there, or it belongs to another login"))
         table = self._js("read", LIST)
-        at = next(i for i, r in enumerate(table["rows"]) if dict(zip(table["head"], r)) == mine[0])
+        at = next(i for i, r in enumerate(list_rows(table["head"], table["rows"])) if r == mine[0])
         self._wait(lambda: self._click(self._find("cell", LIST, at, "Action", '[title="Print"]')), "the Print button of the list")
         self._wait(lambda: self._js("scope", PRINT, "Submit"), "the window for printing")
         with self._ctx.expect_page(timeout=1000 * self.patience) as came:
@@ -779,9 +819,11 @@ class Session:
     def _known(self) -> Known:
         self._open_list()
         entries: dict[str, list[Entry]] = {}
-        for row in self._settled_rows():
+        rows = self._settled_rows()
+        for row in rows:
             if m := re.match(r"\d+", row["refno"]):
                 entries.setdefault(m[0], []).append(_entry(row))
+        log.info("the list of the ERP has %d lines%s", len(rows), ", the first one like " + " | ".join(f"{k}: {shape(v)}" for k, v in rows[0].items()) if rows else "")
         self._open_add()
         seen, since = None, time.monotonic()
         while True:                                                     # the choices come some time after the window
@@ -923,7 +965,12 @@ class Session:
                 asks = [same_colour(sheet, colours[0])]
         else:
             mine, wrong = our_colour(sheet, colours)
-            if wrong and (near := nearest_colour(sheet, colours)):              # always a question, also when it was answered: the answer changes the sheet itself
+            pieces = {c: {size_key(r["size"]): int(_number(r["qty"]) or 0) for r in grid if r["color"] == c} for c in colours}
+            twice, question = colour_twice(sheet, colours, pieces, self.s.difference_percent)
+            if twice:
+                mine = twice
+                asks = [question] if question and question not in self._confirmed else []
+            elif wrong and (near := nearest_colour(sheet, colours)):              # always a question, also when it was answered: the answer changes the sheet itself
                 asks, mine = [same_colour(sheet, near)], near
                 sheet = replace(sheet, colour=near)                             # what else there is to ask when the answer is yes
             elif "colour" in sheet.doubts and mine:                             # not read clearly, but one of the ERP's colours: one click
@@ -1078,6 +1125,9 @@ class Session:
             return [r for r in self._saved_rows(sheet.order) if r["jobpackno"] not in {e.no for e in self._before}]
         try:
             rows = self._again(look, after_save=True)
+            if not rows and status == "SUCCESS":                    # it is saved, only the list does not show it yet. This looks once more, it never saves
+                self.page.wait_for_timeout(2000)
+                rows = self._again(look, after_save=True)
         except (SkipSheet, StopBatch, BrowserError):
             return Outcome("unsure", "SAVE was pressed, but the ERP list could not be read afterwards. Look in the ERP")
         if match := [r for r in rows if _number(r["quantity"]) == pieces]:

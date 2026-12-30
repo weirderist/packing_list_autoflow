@@ -950,6 +950,39 @@ def test_the_orders_of_before_help_to_read_the_first_sheet_of_the_next_start(run
     store.close()
 
 
+def test_a_list_that_has_suddenly_lost_its_entries_stops_the_batch(run):
+    """30 December 2026: the ERP showed 249 entries one day and 1 the next. Every order looked new, and a sheet that was entered already would have gone in again."""
+    orders = {n: ["T10-ABC-DEMO-100"] for n in (A, B, C)}
+    many = {str(100000500 + k): [Entry(f"PK-{k}", "T10-ABC-DEMO-100", 5)] for k in range(12)}
+    r = run()
+    r.world.known = Known(orders, many)
+    r.go(A)
+    r.wait()
+    r.world.known, r.engine._known_from = Known(orders, dict([*many.items()][:9])), (None, 0.0)         # some were deleted: that happens
+    r.go(B)
+    r.wait()
+    assert r.world.saved == [A, B] and r.engine.stopped_by == ""
+    r.world.known, r.engine._known_from = Known(orders, dict([*many.items()][:1])), (None, 0.0)
+    r.go(C)
+    until(lambda: r.engine.stopped_by)
+    assert "looks different from what this program knows" in r.engine.stopped_by and r.world.saved == [A, B]
+
+
+def test_a_pc_that_has_entered_more_than_the_list_shows_does_not_go_on(run):
+    """The first start with a new version: there is no number of before."""
+    orders = {n: ["T10-ABC-DEMO-100"] for n in (A, B, C)}
+    r = run()
+    r.world.known = Known(orders, {})
+    for n in (A, B):
+        r.go(n)
+        r.wait()
+    assert len(r.store.numbers()) == 2
+    paths.orders().unlink()
+    assert r.engine._too_few(Known(orders, {}), r.engine._load_settings())
+    here = {str(k): [Entry(no, "T10-ABC-DEMO-100", 90)] for k, no in enumerate(r.store.numbers())}
+    assert not r.engine._too_few(Known(orders, here), r.engine._load_settings())
+
+
 def test_the_queue_survives_a_restart(run):
     r = run()
     upload(r, "one", A)

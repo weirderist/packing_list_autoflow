@@ -16,9 +16,9 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from . import checks, correct, inbox, paths, reports, settings
+from . import __version__, checks, correct, inbox, paths, reports, settings
 from .inbox import Refused
-from .known import NAMED, Known, another_delivery, by_style, is_there, not_found, sure_number
+from .known import NAMED, STRANGE_LIST, Known, another_delivery, by_style, is_there, not_found, sure_number
 from .older import sha256
 from .reader import ReaderError
 from .sheet import Sheet, colour_key, same_style
@@ -717,24 +717,47 @@ class Engine:
             at = time.monotonic() - FRESH + RECENT                      # ask again soon
             if self._known_from[0] == chosen.erp_url:                   # never "the ERP has no orders" only because it could not be asked
                 found = self.known
+        if found.orders and self._too_few(found, chosen):
+            log.warning("the list of the ERP shows entries for %d orders, far fewer than before", len(found.entries))
+            getattr(session, "photograph", lambda: None)()
+            self._halt_for(self._parts.stop_batch(STRANGE_LIST), chosen)
+            return False
         with self.changed:
             self.known, self._known_from = found, (chosen.erp_url, at)
             self._looked_for |= self._unclear()
             log.info("the ERP knows %d orders and has entries for %d", len(found.orders), len(found.entries))
-            self._keep_orders(chosen.erp_url)
+            self._keep_orders(chosen.erp_url, chosen.login)
             self._settle_by_lists()
             self.changed.notify_all()
         return True
 
-    def _keep_orders(self, address: str) -> None:
-        """For the first sheets of the next start: the lists take minutes to come on a slow PC."""
+    def _too_few(self, found: Known, chosen: settings.Settings) -> bool:
+        """Entries do not vanish. When the ERP shows less than half of what it showed this login before, or one at most although this PC has entered more than that, its list cannot be trusted
+        (30 December 2026: 249 one day, 1 the next). Then an order that is entered already would go in again."""
+        shown = {e.no for entries in found.entries.values() for e in entries}
+        kept = self._kept(chosen.erp_url).get("entries", {})
+        before = kept.get(chosen.login, 0) if kept.get("version") == __version__ else 0        # a new version may know better: it counts anew
+        return before >= 6 and 2 * len(shown) < before or len(shown) <= 1 and len(self.store.numbers() - shown) >= 2
+
+    def _keep_orders(self, address: str, login: str = "") -> None:
+        """For the first sheets of the next start: the lists take minutes to come on a slow PC. And how many entries this login saw."""
         if self.known.orders:
+            kept = self._kept(address).get("entries", {})
+            counts = {**(kept if kept.get("version") == __version__ else {}), "version": __version__, login: sum(map(len, self.known.entries.values()))}
             try:
                 fresh = paths.orders().with_suffix(".new")
-                fresh.write_text(json.dumps({"address": address, "orders": self.known.orders}), encoding="utf-8")
+                fresh.write_text(json.dumps({"address": address, "orders": self.known.orders, "entries": counts}), encoding="utf-8")
                 os.replace(fresh, paths.orders())
             except OSError as error:
                 log.info("the orders were not kept: %s", error)
+
+    def _kept(self, address: str) -> dict:
+        """What _keep_orders() wrote for this ERP, {} when it is not there or damaged."""
+        try:
+            kept = json.loads(paths.orders().read_text(encoding="utf-8"))
+            return kept if kept["address"] == address and isinstance(kept.get("entries", {}), dict) else {}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return {}
 
     def _orders_of_before(self, address: str) -> dict[str, list[str]]:
         try:

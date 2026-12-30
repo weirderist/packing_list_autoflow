@@ -68,7 +68,8 @@ class Cell:
         """What stands there plainly in place of `value`: both kinds of reader saw it, and nobody saw `value` itself, or nearly every look saw the other. None: nothing."""
         both = self.votes[0] + self.votes[1]
         others = [(n, v) for v, n in both.items() if v != value and self.votes[0][v] and self.votes[1][v]]
-        times, other = max(others, default=(0, None), key=lambda o: o[0])
+        # 6 and 10, both seen as often, in place of 16: the 6 may be all that was left of it, the 10 is none (a made-up page, 30 December 2026)
+        times, other = max(others, default=(0, None), key=lambda o: (o[0], len(str(o[1])) == len(str(value))))
         return other if other is not None and (4 * times >= 3 * sum(both.values()) or value not in both and 3 * times >= sum(both.values())) else None
 
 
@@ -180,6 +181,8 @@ def _slip(line: Line, way: Way, first: int, last: int) -> str:
     both = line.total.votes[0] + line.total.votes[1]
     if way.total < 10 and sum(both.values()) > 2 and all(v >= 10 and not str(v).startswith(str(way.total)) for v in both):
         return "total"                                                  # 1 x 5 = 15 was seen as 15, 115 and 415: nobody agrees on what it is, but nobody sees a 5 (a made-up page, 29 December 2026)
+    if line.total.never(way.total) and 4 * sum(n for v, n in both.items() if len(str(v)) == len(str(way.total))) >= 3 * sum(both.values()):
+        return "total"                                                  # 13 x 14 = 192 was seen as 192, 122, 172 and 17, by nobody as 182 (a made-up page, 30 December 2026); 125, 12, 127 for 1350 is spoilt
     if line.total.plainly_not(way.total) or way.cartons == 1 and line.total.never(way.total):
         return "total"                                                  # one kind of reader always sees 180, the other always 1801, the same with its bracket: that is no 80
     other = line.numbers.otherwise((first, last))

@@ -203,6 +203,10 @@ class Store:
         return {r["erp_no"]: json.loads(r["sheet"])["colour"] for r in self._all(
             "select erp_no, sheet from sheets where order_no = ? and state = 'entered' and erp_no != '' and sheet != ''", [order])}
 
+    def numbers(self) -> set[str]:
+        """The ERP's numbers of all packing lists that were entered here."""
+        return {r["erp_no"] for r in self._all("select erp_no from sheets where state = 'entered' and erp_no != ''", [])}
+
     def _twin(self, *args) -> dict | None:
         return next(iter(self._twins(*args)), None)
 
