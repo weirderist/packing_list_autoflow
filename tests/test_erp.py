@@ -278,6 +278,14 @@ def test_sizes_that_have_other_names_in_the_erp_are_asked_once_and_then_typed(er
     assert [(r["size"], r["pcs"]) for r in erp.saved[-1]["rows"]] == [("0-3M", 25), ("0-3M", 11), ("3-6M", 25), ("3-6M", 12), ("6-9M", 25)]
 
 
+def test_the_suppliers_login_page_may_be_slow(erp, settings):
+    """30 December 2026, a slow evening: the click landed, but the page came only after the click had been given up. The button was looked for on the new page until time was up."""
+    erp.mode = "slow_supplier"
+    with Session(settings, headless=True, patience=6) as s:
+        s.sign_in()
+    assert erp.login_tries == 1 and erp.logouts == 1
+
+
 @pytest.mark.parametrize("mode", ["moved_list", "second_table", "bit_by_bit"])
 def test_a_changed_list_still_says_what_is_entered(erp, settings, mode):
     """30 December 2026: the ERP changed its list overnight. The program took every order for a new one, and could not find what it had saved: four of four entries were "not in the ERP list"."""

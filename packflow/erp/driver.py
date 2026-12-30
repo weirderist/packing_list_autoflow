@@ -544,7 +544,8 @@ class Session:
         try:
             self._password_box().wait_for()
             if self.s.login == "supplier":
-                self._press("Go to Supplier Login")
+                # On a slow evening the click landed, the page changed under it, and the button was looked for on the supplier's page until time was up (30 December 2026).
+                self._wait(lambda: "supplierlogin" in self.page.url.lower() or self._click(self._find("button", "Go to Supplier Login")), 'the button "Go to Supplier Login"')
                 self._wait(lambda: not self._find("button", "Go to Supplier Login") and self._password_box().count(), "the supplier login")
             form = self.page.locator("form:has(input[type=password]:visible)").first
             scope = form if form.count() else self.page

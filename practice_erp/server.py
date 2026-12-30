@@ -50,6 +50,7 @@ class PracticeErp(ThreadingHTTPServer):
     that covers the list, as in the real one). Several can be combined: "embed lost_save".
     "moved_list", "strange_list", "second_table", "bit_by_bit": the list has changed, see CHANGED. "bad_line": the list page fails five times before it opens. `in_use`: somebody is signed in with
     this login, and so does a session that was never signed out. "spoil": the page sends other numbers than it shows; "wrong_size": another size than it shows.
+    "slow_supplier": the supplier's login page takes 4 seconds to come.
     `cut`: the connection breaks for every address that fits this pattern, `cuts` times; `mute`: there it takes the request and never answers."""
     daemon_threads = True
 
@@ -147,6 +148,8 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/", "/Login/LoginIndex"):
             return self.send((PAGES / "login.html").read_text(encoding="utf-8").replace("{{KIND}}", "master"))
         if path == "/Login/SupplierLogin":
+            if "slow_supplier" in self.server.mode:
+                time.sleep(4)
             return self.send((PAGES / "login.html").read_text(encoding="utf-8").replace("{{KIND}}", "supplier"))
         if path == "/Login/Logout":
             self.server.logouts += self.signed_in()

@@ -91,6 +91,8 @@ def test_a_wrong_total_with_a_bracket_for_one_kind_of_reader_is_a_slip():
     assert [s.slip for s in solved({(2, "total"): [180, 1801, 180, 1801]})] == ["", "", "total", ""]
     assert not any(s.slip for s in solved({(2, "total"): [90, 901, 90, 901]})) and not any(s.slip for s in solved({(2, "total"): [180, 1801, 120, 1201]}))      # right; and spoilt
     assert [s.slip for s in solved({(2, "total"): [127, 1801, 9, 1801]})] == ["", "", "total", ""]           # one of them is sure
+    assert [s.slip for s in solved({(2, "total"): [8, 58, 5, 581]})] == ["", "", "total", ""]               # sure too: 58, once with the bracket
+    assert not any(s.slip for s in solved({(2, "total"): [8, 58, 5, 583]}))
     assert [s.slip for s in solved({(1, "total"): [5, 15, 5, 15]})] == ["", "total", "", ""] and not any(s.slip for s in solved({(1, "total"): [5, 51, 5, 51]}))      # 1 x 5 = 15
     assert [s.slip for s in solved({(3, "total"): [4, 112, 17, 114]})] == ["", "", "", "total"]              # one carton of 12: its total is 12 or a slip
 

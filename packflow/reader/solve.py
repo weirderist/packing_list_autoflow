@@ -62,7 +62,10 @@ class Cell:
         """Does one kind of reader see the same other number in every look? A stroke behind this one, or one of its digits lost, makes no other number: 8 for 18 is none, but 18 for 8 is. One digit for
         another one is too little, beside a bracket."""
         near = lambda v: str(v).startswith(str(value)) or str(value).startswith(str(v)) or str(value).endswith(str(v))
-        return all(self.votes) and any(len(seen) == 1 and sum(seen.values()) > 1 and next(iter(seen)) > 9 and not near(next(iter(seen))) for seen in self.votes)
+        def same(seen: Counter) -> int:                                 # 58 and 581 are one number with a stroke behind it (3 x 16 = 58, a made-up page, 30 December 2026)
+            least = min(seen)
+            return least if sum(seen.values()) > 1 and all(str(v) in (str(least), f"{least}1", f"{least}7") for v in seen) else 0
+        return all(self.votes) and any(same(seen) > 9 and not near(same(seen)) for seen in self.votes)
 
     def otherwise(self, value):
         """What stands there plainly in place of `value`: both kinds of reader saw it, and nobody saw `value` itself, or nearly every look saw the other. None: nothing."""
