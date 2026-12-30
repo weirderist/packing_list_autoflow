@@ -565,7 +565,11 @@ class Session:
         self._inside = not self._in_use
         if self._in_use:
             raise StopBatch(IN_USE_TEXT, passing=True)
+        self._note_cookies()                                    # the page of the list may bring the browser down before it is there (a slow evening, 30 December 2026): then the login stayed open
         log.info("signed in to the ERP after %.1f s", time.monotonic() - began)
+
+    def _note_cookies(self) -> None:
+        self._cookies = "; ".join(f"{c['name']}={c['value']}" for c in self.page.context.cookies(self.origin))
 
     def _open_list(self) -> None:
         for _ in range(2):
@@ -573,7 +577,7 @@ class Session:
             try:
                 if self._wait(lambda: "list" if self._find("button", "ADD NEW") else "login" if self._password_box().count() else None, "the list") == "list":
                     self._inside = self._at_work = True
-                    self._cookies = "; ".join(f"{c['name']}={c['value']}" for c in self.page.context.cookies(self.origin))
+                    self._note_cookies()
                     return
             except SkipSheet:
                 pass                               # signed out in a way we do not know: sign in again

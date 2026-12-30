@@ -570,6 +570,14 @@ def test_a_window_that_somebody_closes_does_not_leave_the_login_open(erp, settin
     assert run(settings, sheet()).state == "already" and erp.save_requests == 1
 
 
+def test_a_window_that_dies_right_after_signing_in_does_not_leave_the_login_open(erp, settings):
+    with Session(settings, headless=True, patience=6) as s:
+        s._login()
+        assert erp.sessions
+        s.page.close()
+    assert erp.logouts == 1 and not erp.sessions
+
+
 def test_a_window_that_somebody_closes_while_the_lists_are_read(erp, settings):
     """26 Dec, on purpose: it was called a fault of the program."""
     with Session(settings, practice=False, headless=True, patience=6) as s:
