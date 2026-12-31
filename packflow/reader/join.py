@@ -198,7 +198,9 @@ def _colour_words(text: str) -> tuple[str, int, int]:
     def right(m: re.Match) -> str:
         nonlocal known, unknown
         word = m[0].translate(str.maketrans("01586", "OISBG"))
-        near = sorted((distance(word, w) - (len(w) > 5) / 2, w) for w in (*WORDS, *MORE_WORDS)) if len(word) > 2 else []
+        near = sorted((distance(word, w) - (len(w) > 5) / 2, w) for w in WORDS) if len(word) > 2 else []
+        rare = [way for w in MORE_WORDS if near and (way := (distance(word, w) - (len(w) > 5) / 2, w))[0] < near[0][0]]
+        near = sorted([*near, *rare])                                   # a rare word only when it is really nearer: BLVEX is BLUE, though BLEU is as near
         if near and near[0][0] <= max(1, len(word) // 3 + (len(word) > 4)) and near[1][0] > near[0][0]:
             known += 1
             return near[0][1]

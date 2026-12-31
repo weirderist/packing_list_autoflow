@@ -786,4 +786,4 @@ def test_words_of_a_colour_that_are_right_are_not_put_right():
     """31 December 2026, an office: OLD ROSE - GRAPE - PRINTED became GOLD ROSE-STRIPE PRINTED, because OLD and GRAPE were not among the words of colours."""
     from packflow.reader.join import _colour_words
     assert _colour_words("OLD ROSE-GRAPE-PRINTED") == ("OLD ROSE-GRAPE-PRINTED", 4, 0)
-    assert _colour_words("LOLUE")[0] == "BLUE"
+    assert _colour_words("LOLUE")[0] == _colour_words("BLVEX")[0] == "BLUE"
