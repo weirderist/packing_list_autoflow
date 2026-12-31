@@ -282,7 +282,7 @@ def read(monkeypatch):
                 return forms._printed(change(r, c, text, self.number).upper().replace("X", "x"))
 
         crop = lambda k: np.full((40, 40), k, np.uint8)
-        monkeypatch.setattr(forms, "boxes", lambda *a: {(r, c): ((0, 0, 40, 40), crop(k)) for k, (r, c, _) in enumerate(texts)})
+        monkeypatch.setattr(forms, "boxes", lambda *a, **k: {(r, c): ((0, 0, 40, 40), crop(k)) for k, (r, c, _) in enumerate(texts)})
         monkeypatch.setattr(forms, "_heading", lambda *a: [(name, crop(len(texts) + k)) for k, (name, _) in enumerate(head)])
         page = straighten(drawn())
         monkeypatch.setattr(forms, "uprights", lambda p: [np.full(p.image.shape[0], 40 * k, np.float32) for k in range(len(rows[0]) + 1)])
@@ -959,3 +959,27 @@ def test_a_table_with_the_columns_of_our_blank_is_not_compared_when_its_names_ca
     assert PRINTED not in sheet.doubts and len(sheet.rows) == 6
     other, _ = read(A, head=HEAD)                                       # other columns than ours
     assert PRINTED in other.doubts
+
+
+def test_a_seven_that_touches_the_six_below_stays_in_its_line():
+    """An office, 31 December 2026: the tail of the 7 of 7.000 ran into the 6 of 6.700 in the next line. Both were one stroke, and two weights were read wrong."""
+    img = drawn()
+    x = WIDE[4] + 34
+    cv2.line(img, (x, 240 + 60 * 3 - 20), (x - 2, 240 + 60 * 4 - 34), PEN, 3, cv2.LINE_AA)        # from the first digit of the second line into the first digit of the third
+    page = straighten(img)
+    edges, ink = forms.uprights(page), lines.clean_ink(page)
+    plain, cut = forms.boxes(page, edges, ink), forms.boxes(page, edges, ink, weights=(4, 5))
+    first = min(r for r, _ in plain)
+    high = lambda found, r: found[first + r, 4][1].shape[0]
+    assert max(high(plain, 1), high(plain, 2)) > 1.1 * PITCH and max(high(cut, 1), high(cut, 2)) < PITCH
+    assert all(np.array_equal(plain[at][1], cut[at][1]) for at in plain if at[1] < 4)             # the other columns are as they were: a bracket does belong to two lines
+
+
+@pytest.mark.parametrize("texts, first, last, same", [
+    (["05", "05", "05", "05"], 5, 5, True), (["67", "07", "07", "07"], 7, 7, True), (["15", "15", "15", "5"], 5, 5, False), (["65", "65", "05", "65"], 5, 5, False),
+    (["415", "45", " 15", "415"], 4, 5, True), (["718", "768", "718", "718"], 7, 8, True), (["0.3104", "03104", "031 O", "03104"], 3, 4, True), (["112", "112", "1,2", "112"], 1, 2, True),
+    (["2-15", "2-15", "2-15", "215"], 4, 5, False), (["517", "517", "517", "517"], 5, 7, False), (["100", "100", "100"], 10, 10, False), (["O", "00"], 10, 10, False)])
+def test_carton_numbers_with_a_zero_before_them_or_a_comma_between_them(texts, first, last, same):
+    """31 December 2026: "05" and "4,5" were asked on every line of four office sheets, and every one had been read right. A 15 that somebody wrote for carton 5 is still asked."""
+    assert forms._same_cartons(texts, first, last) == same
+    assert forms._pair_in("112", 1, 2) == (1, 2) and forms._pair_in("112", 112, 112) == (112, 112) and forms._pair_in("112", 1, 12) == (112, 112) and forms._pair_in("3-9", 3, 4) == (3, 9)

@@ -229,9 +229,10 @@ def _without_bracket(ids: list[int], stats: np.ndarray) -> list[int]:
     return rest
 
 
-def boxes(page: Page, edges: list[np.ndarray], ink: np.ndarray, braces: Collection[tuple[int, int]] = ()) -> dict[tuple[int, int], tuple[tuple[int, int, int, int], np.ndarray]]:
+def boxes(page: Page, edges: list[np.ndarray], ink: np.ndarray, braces: Collection[tuple[int, int]] = (),
+          weights: Collection[int] = ()) -> dict[tuple[int, int], tuple[tuple[int, int, int, int], np.ndarray]]:
     """(row, column) -> place and crop of what is written in a box. Row k lies above the k-th ruled line. A stroke belongs where its middle is. `braces`: the boxes with "1 x 14 => 14 }", where a
-    bracket at the end is left out. Only there: anywhere else a high last stroke is a digit."""
+    bracket at the end is left out. Only there: anywhere else a high last stroke is a digit. `weights`: the columns in which no stroke belongs to two lines: see _cut_apart()."""
     from .blank import _without_rings
     from .lines import _crop, _loose_ends, _strokes
     h, w = ink.shape
@@ -246,6 +247,8 @@ def boxes(page: Page, edges: list[np.ndarray], ink: np.ndarray, braces: Collecti
     on = (ink > 60).astype(np.uint8)
     ink[(on > 0) & (_without_rings(on, PITCH, 1.35) == 0)] = 0
     parts, stats, middle, good = _strokes(ink)
+    if weights and _cut_apart(ink, parts, stats, good, page.rules, edges, weights):
+        parts, stats, middle, good = _strokes(ink)
     lower = np.array(page.rules, np.float32) + 0.08 * PITCH
     found: dict[tuple[int, int], list[int]] = {}
     for i in np.flatnonzero(good):
@@ -270,6 +273,28 @@ def boxes(page: Page, edges: list[np.ndarray], ink: np.ndarray, braces: Collecti
         if got:
             out[at] = got
     return out
+
+
+def _cut_apart(ink: np.ndarray, parts: np.ndarray, stats: np.ndarray, good: np.ndarray, rules: Sequence[float], edges: list[np.ndarray], columns: Collection[int]) -> int:
+    """The tail of a 7 that touches the 6 of the line below: both were one stroke, 7.000 lost its 7 and 6.700 had two digits above each other (31 December 2026). Such a stroke is cut where it is
+    thinnest, close to the ruled line between them. Only when a good part of a digit is left on both sides, and only in `columns`: a bracket beside the totals does belong to two lines."""
+    lines, cut = np.asarray(rules, np.float32), 0
+    for i in np.flatnonzero(good & (stats[:, 3] > 1.15 * PITCH) & (stats[:, 3] < 2.2 * PITCH) & (stats[:, 2] < 1.2 * PITCH)):
+        x, y, a, b = (int(v) for v in stats[i, :4])
+        column = sum(float(e[min(y + b // 2, len(e) - 1)]) < x + a / 2 for e in edges) - 1
+        between = [float(at) for at in lines if y + 0.3 * PITCH < at < y + b - 0.45 * PITCH]
+        if column not in columns or len(between) != 1:
+            continue
+        top, end = int(between[0] - 0.05 * PITCH), int(min(between[0] + 0.45 * PITCH, y + b - 0.4 * PITCH))
+        own = parts[top:end, x:x + a] == i
+        across = own.sum(1)
+        if len(across) < 3 or not across.min() or across.min() > 0.25 * PITCH:
+            continue
+        thin = np.flatnonzero(across <= across.min() + 1)
+        at = int(thin[len(thin) // 2])
+        ink[top + at - 1:top + at + 2, x:x + a][parts[top + at - 1:top + at + 2, x:x + a] == i] = 0
+        cut += 1
+    return cut
 
 
 def _number_alone(crop: np.ndarray) -> np.ndarray:
@@ -1114,6 +1139,11 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
     readers = [*own, *models[2:4]] if own else models                   # who reads the values; the printed names stay with the readers that know them
     tidy = bool(own) and not proven                                     # the table with its own safety test is read exactly as it was tested
     cartons_of = {r: table.last[r] - (table.last[table.rows[k - 1]] if k else 0) for k, r in enumerate(table.rows)}
+    weights = () if proven else tuple(c for c in (table.gross, table.net) if c >= 0)
+    if weights:                                                         # a 7 that touches the 6 of the line below, see _cut_apart()
+        for at, cell in boxes(page, edges, clean_ink(page, LOOKS[0], shared), weights=weights).items():
+            if at[1] in weights and at[0] in table.rows and cell[0] != cuts[LOOKS[0]].get(at, (None,))[0]:
+                cuts[LOOKS[0]][at], crops[at], texts[at] = cell, [cell[1]], looks(cell[1], models[:2])
     braces: set[tuple[int, int]] = set()
     if tidy and both >= 0:                                              # the lines under a bracket once more, without it
         for (r, c), cell in boxes(page, edges, clean_ink(page, LOOKS[0], shared), {(r, both) for r in table.rows if r not in cut_at}).items():
@@ -1222,7 +1252,7 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
         in_bracket = [k for k in (r - 1, r + 1) if k in cut_at or (k, table.total) not in texts]        # a line with a total of its own beside it is in no bracket
         of_two = {a + b for a in made(r) for k in in_bracket for b in (number.get((k, table.total), ()) if k in cut_at else made(k))}       # what stands behind its =, where there is one
         return [] if cut_at and any(of_two & seen for seen in beside_it) else beside_it
-    votes_of = lambda some: from_boxes([{"cartons": alone(r, 0), "pieces": alone(r, 1), "total": total_of(r)} for r in some], [[numbers_in(t) for t in texts.get((r, table.cartons), ())] if not beside else [] for r in some])
+    votes_of = lambda some: from_boxes([{"cartons": alone(r, 0), "pieces": alone(r, 1), "total": total_of(r)} for r in some], [[_pair_in(t, first[r], table.last[r]) for t in texts.get((r, table.cartons), ())] if not beside else [] for r in some])
     whole_page = costs_of([_numbers([t]) for t in texts.get((sums[0], table.total), ())]) if sums else {}
     solved, plain_size, marks = {}, {}, set()
     if tidy:                                                            # first the numbers that prove each other. Then the readers look at the lines again, and only the weights are left to be judged by the ink
@@ -1251,7 +1281,7 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
             return under[r, c]
         cut = LOOKS[look].cut
         if cut not in cuts:
-            cuts[cut] = _apart(boxes(page, edges, clean_ink(page, cut, shared), braces), both, cut_at)
+            cuts[cut] = _apart(boxes(page, edges, clean_ink(page, cut, shared), braces, weights), both, cut_at)
         return cuts[cut].get((r, c))
 
     def box(look: int, model, r: int, c: int) -> tuple[np.ndarray, Text] | None:
@@ -1538,14 +1568,26 @@ def _from_to(texts: Sequence[str], first: int, last: int) -> bool:
 
 def _same_cartons(texts: Sequence[str], first: int, last: int) -> bool:
     """Does the box of the carton numbers say what the numbers of cartons say: "5", or "2-5"? The whole last number counts, not how it ends: a 15 that somebody wrote for carton 5 went in
-    as 5, without a word. A stroke beside the number makes a longer one of it now and then, but not for most looks; and 7819 is 18-19 without its dash."""
+    as 5, without a word. A stroke beside the number makes a longer one of it now and then, but not for most looks; and 7819 is 18-19 without its dash. "05" is carton 5, and between two cartons that
+    follow each other the comma or the stroke of "4,5" is read as a 1: 415 (offices, 31 December 2026: all of these were asked, and all had been read right)."""
     def way(text: str) -> tuple[bool, bool]:
-        parts = re.findall(r"\d+", text) or [""]
+        parts = [part.lstrip("0") for part in re.findall(r"\d+", text)] or [""]
+        if _with_a_comma(text, first, last):
+            return True, False
         end = parts[-1]
         together = first < last and len(parts) == 1 and len(end) == len(f"{first}{last}")
         return end == str(last) or "".join(parts) == f"{first}{last}", len(end) > len(str(last)) and end.endswith(str(last)) and not together
     seen = [way(text) for text in texts]
     return sum(same for same, _ in seen) > sum(longer for _, longer in seen)
+
+
+def _with_a_comma(text: str, first: int, last: int) -> bool:
+    """Is this "4,5" with its comma read as a 1? Only for two cartons that follow each other, and the number of cartons has to say the same: see _same_cartons()."""
+    return last == first + 1 and bool(re.fullmatch(rf"0*{first}10*{last}", _digits(text)))
+
+
+def _pair_in(text: str, first: int, last: int) -> tuple[int, int] | None:
+    return (first, last) if _with_a_comma(text, first, last) else numbers_in(text)
 
 
 def _contradicts(texts: Sequence[str], first: int, last: int) -> bool:
