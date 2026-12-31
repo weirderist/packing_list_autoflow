@@ -430,3 +430,18 @@ def test_the_short_labels_of_a_notebook():
         got = page(["1-4-36/38-4X30-120-9.400-8.400"], "120", [order, article, style, "COL-BLUE-WHITE", "ATY-1001", "SE0SON-155", "SHIP: SEA"])
         assert (got.order, got.article, got.style, got.colour, got.ship) == ("990000001", "100200", "T10S10-ABC-DEMO-100", "BLUE-WHITE", "SEA") and "heading" not in got.doubts
     assert "heading" in page(["1-4-36/38-4X30-120-9.400-8.400"], "120", [*HEADER, "PAGE - 12"]).doubts        # a list on two pages must still stop
+
+
+@pytest.mark.parametrize("text, kind", [
+    ("1-4-36x4x30-120-9.400 8.400", "carton"), ("1-4-36x4x30-120-9.400 8400", "carton"),
+    ("BOX : 60x30x40 60x30x20", "header"), ("40x30x40 = 12", "header"), ("BOX 40x30x40 1.000", "header"), ("40x30x40=2540x30x20=4", "header")])
+def test_a_line_with_two_weights_is_no_box_size(text, kind):
+    """An arrow that was written over looked like an x, and the first line of the table was lost (31 December 2026)."""
+    from packflow.reader.parse import settle
+    assert [line.kind for line in settle([Written("carton", text)])] == [kind]
+
+
+def test_the_first_line_stays_in_the_table_when_its_arrow_looks_like_an_x():
+    """The same line below "BOX : 60x30x40": the last lines of the heading are moved out of the table by the same rule."""
+    from packflow.reader.parse import is_box_size
+    assert not is_box_size("1-4-36x4x30-120-9.300 8.400F") and is_box_size("BOX: 60x30x40 60x30 x20") and is_box_size("40X30X20") and not is_box_size("1-4-36-4x30-120-9.400 8.400")

@@ -451,6 +451,14 @@ def _corrects(text: str) -> int:
     return m.end() if m and _is_corrections(m[1]) else 0
 
 
+# "1-5-38x5x40-200-11.500 10.300": an arrow that was written over looked like an x, the line was taken for the size of a box, and it was gone for every look (an office, 31 December 2026)
+ENDS_IN_WEIGHTS = re.compile(r"\d{2,}\D+\d{1,2} ?[.,] ?\d{3}\D+\d{1,2} ?[.,]? ?\d{3}\D*$")
+
+
+def is_box_size(text: str) -> bool:
+    return bool(TWO_X.search(text.upper())) and not ENDS_IN_WEIGHTS.search(text)
+
+
 def settle(lines: Iterable[Written]) -> list[Written]:
     """The same lines, each with the kind that its text shows. New kinds: "ship" (only SEA or AIR), "word" (CORRECTIONS), "correction" (a carton line
     that replaces one of the table), "count" (the number of cartons). Doing it twice changes nothing."""
@@ -458,7 +466,7 @@ def settle(lines: Iterable[Written]) -> list[Written]:
     for line in lines:
         kind, text = line.kind, line.text
         if kind != "header":
-            if TWO_X.search(text.upper()):
+            if is_box_size(text):
                 kind = "header"
             elif is_columns(text):
                 kind = "note"

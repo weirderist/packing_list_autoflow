@@ -15,7 +15,7 @@ from ..checks import check
 from ..sheet import Sheet
 from .decode import above_the_table, decode_page, small_sizes
 from .join import Orders, join, row_sources
-from .parse import HEAD, HEADER, LINES, TOTAL, TWO_X, Parsed, Written, beside_the_total, is_columns, is_heading, settle
+from .parse import HEAD, HEADER, LINES, TOTAL, Parsed, Written, beside_the_total, is_box_size, is_columns, is_heading, settle
 from .recognise import Text
 
 STAGES = [(look, pair) for look in (0, 2, 1, 3, 4, 5, 6) for pair in (0, 1, 2)]   # which of lines.LOOKS, and which two readers: the small ones, the big ones, then the third pair
@@ -77,7 +77,7 @@ def each_stage(kinds: Sequence[str], see: See, pairs: int = 1, development: bool
         headings += pair == 0
         if not pages:
             for i in (i for i, kind in enumerate(kinds) if kind != "header"):       # the last line of the heading may stand in the table's first row
-                if kinds[i] != "carton" or not any(is_heading(known_[i].text) or TWO_X.search(known_[i].text.upper()) for known_ in lines):
+                if kinds[i] != "carton" or not any(is_heading(known_[i].text) or is_box_size(known_[i].text) for known_ in lines):
                     break
                 kinds[i] = "header"
                 look_at(look, pair, [i])
