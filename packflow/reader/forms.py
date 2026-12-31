@@ -264,6 +264,23 @@ def _number_alone(crop: np.ndarray) -> np.ndarray:
     return crop
 
 
+def _word_behind(crop: np.ndarray, digits: int) -> bool:
+    """Does something stand behind the first `digits` signs of the page total that is set off from them, further than they are from each other? "1043 Pcs." with a narrow gap was read as 104390
+    (31 December 2026)."""
+    dark = (crop < 170).astype(np.uint8)
+    n, _, stats, _ = cv2.connectedComponentsWithStats(dark)
+    tall = sorted((i for i in range(1, n) if stats[i, 3] > 0.2 * PITCH), key=lambda i: stats[i, 0])
+    if len(tall) < 3:
+        return False
+    high, gaps, signs, end = float(np.median([stats[i, 3] for i in tall])), [], [], 0
+    for i in tall:
+        gaps.append(int(stats[i, 0]) - end)
+        signs.append(max(1, round(stats[i, 2] / (0.75 * high))))         # two that hang together are as wide as two
+        end = max(end, int(stats[i, 0] + stats[i, 2]))
+    at = max(range(1, len(gaps)), key=lambda k: gaps[k])
+    return sum(signs[:at]) == digits and gaps[at] > 0.33 * high and all(gaps[at] >= 1.25 * g for k, g in enumerate(gaps) if k not in (0, at))
+
+
 def before_bracket(crop: np.ndarray) -> np.ndarray | None:
     """"23 ] 163": the sum of two lines behind a bracket is no part of this one. None when no stroke is higher than a digit can be."""
     dark = (crop < 170).astype(np.uint8)
@@ -1244,7 +1261,13 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
         for i, size in _with_an_edge([r.size for r in sheet.rows]).items():
             sheet.rows[i].size = size
             sheet.rows[i].doubts += [d for d in ("size",) if d not in sheet.rows[i].doubts]
-    if tidy and sheet.total and sheet.rows and (whole_sum := sum(r.total for r in sheet.rows)) and abs(sheet.total // 10 - whole_sum) <= 0.05 * whole_sum:
+    whole_sum = sum(r.total for r in sheet.rows)
+    behind = len(str(sheet.total or "")) - len(str(whole_sum))
+    if tidy and whole_sum and 0 < behind <= 3 and str(sheet.total).startswith(str(whole_sum)):
+        sheet.total = whole_sum                                         # "1043 Pcs." read as 104390. Asked, unless the gap in front of the word is seen: the lines could have been lost too
+        if not any(_word_behind(crop, len(str(whole_sum))) for (r, c), some in crops.items() if c == table.total and r > table.rows[-1] for crop in some[:1]):
+            sheet.doubts += [d for d in ("page total",) if d not in sheet.doubts]
+    elif tidy and sheet.total and whole_sum and abs(sheet.total // 10 - whole_sum) <= 0.05 * whole_sum:
         sheet.total //= 10                                              # "497 Rs", read as 4978: the lines say that a letter stands there. A person sees it
         sheet.doubts += [d for d in ("page total",) if d not in sheet.doubts]
     if packed and not all(clear for _, clear in packed) and HEAD["box"] not in sheet.doubts:

@@ -477,6 +477,20 @@ def test_a_word_behind_the_page_total_is_no_part_of_it():
     assert ends(forms._number_alone(written("1482"))) == alone and forms._number_alone(written("7", 30, "pc")).shape == (70, 460)
 
 
+def test_a_word_close_behind_the_page_total_is_seen():
+    """31 December 2026: "1043 Pcs." was read as 104390. The lines gave the sum in front of it, and the gap is narrower than the one that is always cut."""
+    def written(*parts):
+        img, x = np.full((70, 460), 255, np.uint8), 10
+        for text, gap in parts:
+            x += gap
+            cv2.putText(img, text, (x, 52), cv2.FONT_HERSHEY_SIMPLEX, 1.3, 20, 3, cv2.LINE_AA)
+            x += cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 1.3, 3)[0][0]
+        return img
+    assert forms._word_behind(written(("2652", 0), ("Pcs", 9)), 4)
+    assert not forms._word_behind(written(("2652", 0), ("Pcs", 9)), 3)               # 265 from the lines and 2652 on the paper: lines may be missing, a person looks
+    assert not forms._word_behind(written(("265283", 0)), 4) and not forms._word_behind(written(("26", 0), ("52", 9), ("83", 9)), 4)
+
+
 def test_sums_below_an_empty_row_are_no_cartons():
     """30 December 2026: "40x30x40 = 13" stood below the lines, and beside it the total. They were taken for carton 15, and the total was called missing."""
     lines = [("01", "36", "40", "40", "6.600", "5.600"), ("02", "38", "41", "41", "7.000", "6.000"), ("03,04", "40", "40", "80", "6.600", "5.600"), ("05", "42", "13", "13", "2.500", "1.800")]

@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
@@ -203,9 +203,9 @@ class Store:
         return {r["erp_no"]: json.loads(r["sheet"])["colour"] for r in self._all(
             "select erp_no, sheet from sheets where order_no = ? and state = 'entered' and erp_no != '' and sheet != ''", [order])}
 
-    def numbers(self) -> set[str]:
-        """The ERP's numbers of all packing lists that were entered here."""
-        return {r["erp_no"] for r in self._all("select erp_no from sheets where state = 'entered' and erp_no != ''", [])}
+    def numbers(self, suppliers: Collection[str] | None = None) -> set[str]:
+        """The ERP's numbers of all packing lists that were entered here. `suppliers`: only those of them."""
+        return {r["erp_no"] for r in self._all("select erp_no, supplier from sheets where state = 'entered' and erp_no != ''", []) if suppliers is None or r["supplier"] in suppliers}
 
     def _twin(self, *args) -> dict | None:
         return next(iter(self._twins(*args)), None)

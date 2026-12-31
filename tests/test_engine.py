@@ -983,6 +983,24 @@ def test_a_pc_that_has_entered_more_than_the_list_shows_does_not_go_on(run):
     assert not r.engine._too_few(Known(orders, here), r.engine._load_settings())
 
 
+def test_a_list_without_what_this_pc_has_entered_is_not_believed(run):
+    """31 December 2026: the list showed three packing lists of one order, and everything else that the supplier had was hidden."""
+    orders = {n: ["T10-ABC-DEMO-100"] for n in (A, B, C)}
+    r = run()
+    r.world.known = Known(orders, {})
+    for n in (A, B, C):
+        r.go(n)
+        r.wait()
+    mine = sorted(r.store.numbers())
+    for s in r.store.in_state("entered"):
+        r.store.move(s["id"], ["entered"], "entered", supplier="DEMO KNITS")
+    paths.orders().unlink()
+    shows = lambda *numbers, supplier="DEMO KNITS": r.engine._too_few(Known(orders, {"100000100": [Entry(n, "X", 5, supplier) for n in numbers]}), r.engine._load_settings())
+    assert shows("DEMO-7", "DEMO-8", mine[0])
+    assert not shows("DEMO-7", mine[0], mine[1])                                          # one was deleted in the ERP: that happens
+    assert not shows("DEMO-7", "DEMO-8", supplier="ANOTHER SUPPLIER")                     # signed in with another login: it does not see them
+
+
 def test_the_queue_survives_a_restart(run):
     r = run()
     upload(r, "one", A)

@@ -21,6 +21,7 @@ class Entry:
     no: str
     style: str
     pieces: int
+    supplier: str = field(default="", compare=False, repr=False)
 
     def __str__(self) -> str:
         return f"{self.no}, {self.pieces} pieces"

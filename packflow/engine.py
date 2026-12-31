@@ -737,7 +737,10 @@ class Engine:
         shown = {e.no for entries in found.entries.values() for e in entries}
         kept = self._kept(chosen.erp_url).get("entries", {})
         before = kept.get(chosen.login, 0) if kept.get("version") == __version__ else 0        # a new version may know better: it counts anew
-        return before >= 6 and 2 * len(shown) < before or len(shown) <= 1 and len(self.store.numbers() - shown) >= 2
+        # What this PC has entered itself for the suppliers in the list has to be there too: on 31 December three lines of one order were left, and that did not look strange.
+        own = self.store.numbers({e.supplier for entries in found.entries.values() for e in entries if e.supplier})
+        gone = own - shown
+        return before >= 6 and 2 * len(shown) < before or len(shown) <= 1 and len(self.store.numbers() - shown) >= 2 or len(gone) >= 2 and 2 * len(gone) > len(own)
 
     def _keep_orders(self, address: str, login: str = "") -> None:
         """For the first sheets of the next start: the lists take minutes to come on a slow PC. And how many entries this login saw."""

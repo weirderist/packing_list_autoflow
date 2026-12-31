@@ -149,7 +149,7 @@ def shape(text: str) -> str:
 
 
 def _entry(row: dict[str, str]) -> Entry:
-    return Entry(row["jobpackno"], row.get("style", ""), int(_number(row["quantity"]) or 0))
+    return Entry(row["jobpackno"], row.get("style", ""), int(_number(row["quantity"]) or 0), row.get("supplier", ""))
 
 
 def _already(sheet: Sheet, entries: Sequence[Entry], exact: bool = False) -> SkipSheet:
