@@ -1115,17 +1115,22 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
     head = _heading(page, top, clean_ink(page, LOOKS[0], shared), lambda crop: looks(crop, models), edges if proven else (), edges if tidy else ())
     if tidy and both > 0:
         head = _boxes_in_rows(cuts[LOOKS[0]], table.rows[0] - 1, both, lambda crop: looks(crop, small, ("header",)), head)
-    packed, by_box = [], {}
+    packed, by_box, lost = [], {}, {}
     for name, crop in head:
         if name in ("BOX", "CARTONS"):
             seen = looks(crop, models)
             if name == "BOX":
                 packed.append(_box_size(seen))
+                if not packed[-1][0]:
+                    lost[len(packed) - 1] = seen
             if packed[-1][0] and (n := _so_many(seen, name == "CARTONS")):
                 by_box[box_text([packed[-1][0]])] = n
     if proven and not ({size for size, clear in packed if clear} >= {*IN_PRINT}) and (there := _boxes_in_print(page, table, edges, above, lambda crop: looks(crop, models))):
         packed, by_box = [(size, True) for size, _ in there], {box_text([size]): n for size, crop in there if (n := _so_many(looks(crop, models), True))}
     by_box, mended = _of_this_sheet(by_box, table.last[table.rows[-1]]) if tidy else (by_box, by_box)
+    for k, seen in lost.items():                                        # only the entry for the person who is asked: it proves nothing, so it comes after all that is proved with the boxes
+        if k < len(packed) and not packed[k][0]:
+            packed[k] = _without_a_stroke(seen), False
     no_mode = {name for name, _ in head} & {NO_MODE, "SHIP"} == {NO_MODE}
     head = [(name, crop) for name, crop in head if name not in ("BOX", "CARTONS", NO_MODE)]
     kinds = ["header"] * len(head) + ["carton"] * len(table.rows) + ["total"] * len(sums)
@@ -1570,6 +1575,16 @@ def _of_this_sheet(by_box: dict[str, int], cartons: int) -> tuple[dict[str, int]
     ways = [[n] if n <= cartons else [int(str(n)[:k]) for k in range(1, len(str(n))) if 0 < int(str(n)[:k]) <= cartons] for n in by_box.values()]
     fits = [way for way in every_way(*ways) if sum(way) == cartons]
     return clear, dict(zip(by_box, fits[0])) if len(fits) == 1 else clear
+
+
+def _without_a_stroke(texts: Sequence[str]) -> tuple[int, int, int] | None:
+    """"401x30x40" in several looks: a small stroke behind the 40 was read as a 1 (an office, 31 December 2026). No carton is that long. The usual size that is left without it; always asked."""
+    found: Counter = Counter()
+    for t in texts:
+        if m := re.search(r"(?<!\d)(\d{2,3}) ?[X×*] ?(\d{2,3}) ?[X×*] ?(\d{2,3})(?!\d)", t.upper().replace("O", "0")):
+            ways = [{n} if len(n) == 2 else {n[:i] + n[i + 1:] for i, sign in enumerate(n) if sign == "1"} for n in m.groups()]
+            found.update({size for size in BOXES.values() if all(str(n) in way for n, way in zip(size, ways))})
+    return next(iter(found)) if len(found) == 1 and max(found.values()) >= 2 else None
 
 
 def _box_size(texts: Sequence[str]) -> tuple[tuple[int, int, int] | None, bool]:

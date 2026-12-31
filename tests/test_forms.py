@@ -903,3 +903,12 @@ def test_a_range_that_contradicts_its_count_is_always_asked():
     assert says(["8-28", "8-28", "8 - 28", "828"], 8, 27) and says(["30-52"] * 3 + ["3052"], 29, 52)
     assert not says(["8-27"] * 4, 8, 27) and not says(["8-28", "8-27", "827", "8-27"], 8, 27)
     assert not says(["28", "28", "28"], 28, 28) and not says(["01-01"] * 4, 1, 1) and not says([], 1, 1)
+
+
+def test_a_stroke_beside_a_box_size_is_no_digit():
+    """31 December 2026: "401x30x40" in most looks, and the sheet went on with the small box only."""
+    from packflow.reader.forms import _box_size, _without_a_stroke
+    seen = ["401x30x40", "49x30x40", "401x30 x40", "401730 240"]
+    assert _box_size(seen) == (None, False) and _without_a_stroke(seen) == (40, 30, 40)
+    assert _without_a_stroke(["401x30x40", "40x30x20"]) is None                                  # once each: nobody knows
+    assert _without_a_stroke(["403x30x40"] * 3) is None and _without_a_stroke(["501x30x40"] * 3) is None
