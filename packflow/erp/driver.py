@@ -25,7 +25,7 @@ from ..checks import FROM_LIST, IN_ERP, NEW_LIST, NO_QUESTIONS, ORDER_DOUBT, car
 from ..known import HIDDEN, STRANGE_LIST, Entry, Known, by_style, compare, neighbour, not_found, style_of, twins
 from ..older import no_login_try, no_old_windows_bar, own_browser, together
 from ..sheet import Sheet, colour_key
-from .plan import NOT_ORDERED, TYPED, colour_questions, colour_twice, lines_for, nearest_colour, order_proven, orders_of, other_colour, other_names, our_colour, quantity_problems, same_style, sizes_proven, size_key, totals_for, wrong_in_request
+from .plan import NOT_ORDERED, TYPED, colour_questions, colour_twice, lines_for, nearest_colour, only_colour, order_proven, orders_of, other_colour, other_names, our_colour, quantity_problems, same_style, sizes_proven, size_key, totals_for, wrong_in_request
 
 TOOLS = (Path(__file__).with_name("page_tools.js")).read_text(encoding="utf-8")
 LIST_PATH = "/JobPackingListMain/JobPackingListMainIndex"
@@ -983,8 +983,9 @@ class Session:
             if self._near and other_colour(sheet, colours[0]):                  # the number may be misread
                 asks = [same_colour(sheet, colours[0])]
         else:
-            mine, wrong = our_colour(sheet, colours)
             pieces = {c: {size_key(r["size"]): int(_number(r["qty"]) or 0) for r in grid if r["color"] == c} for c in colours}
+            sheet = only_colour(sheet, colours, pieces)
+            mine, wrong = our_colour(sheet, colours)
             twice, question = colour_twice(sheet, colours, pieces, self.s.difference_percent)
             if twice:
                 mine = twice

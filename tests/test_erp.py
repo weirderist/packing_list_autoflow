@@ -12,7 +12,7 @@ import pytest
 from packflow.checks import NEW_LIST, answer_to, check, same_colour, too_heavy
 from packflow.erp import ErpSettings, Session, StopBatch
 from packflow.erp.driver import TOOLS, SkipSheet, list_rows, shape, understood
-from packflow.erp.plan import colour_questions, colour_twice, lines_for, nearest_colour, orders_of, other_names, our_colour, quantity_problems, same_style, totals_for
+from packflow.erp.plan import colour_questions, colour_twice, lines_for, nearest_colour, only_colour, orders_of, other_names, our_colour, quantity_problems, same_style, totals_for
 from packflow.sheet import Row, Sheet
 from practice_erp.server import PracticeErp
 
@@ -367,6 +367,21 @@ def test_a_colour_that_the_erp_has_twice_is_settled_by_the_quantities(erp, setti
     got = run(settings, mossy())
     assert got.state == "entered" and erp.save_requests == 1, got
     assert [(r["colour"], r["size"], r["pcs"]) for r in erp.saved[-1]["rows"]] == [("GREY/SAND.", s, 20) for s in ("36", "38", "40")]
+
+
+@pytest.mark.parametrize("says, doubts", [("", ["colour"]), ("", []), ("GY SAMD", ["colour"]), ("GR.SAND,GR.SAND.", [])])
+def test_what_the_sheet_says_does_not_matter_when_the_erp_has_one_colour_under_two_names(erp, settings, says, doubts):
+    """31 December 2026: five attempts of an office, because its short name for the colour was neither of the two."""
+    erp.orders["DEMO-JOB-00010"] = twice({"GREY/SAND": {"36": 90, "38": 90, "40": 90}, "GREY/SAND.": {"36": 20, "38": 21, "40": 20}})
+    got = run(settings, mossy(says, doubts=doubts), confirmed=["Entered anyway: the values as they stand in the table"] if doubts else ())
+    assert got.state == "entered" and {r["colour"] for r in erp.saved[-1]["rows"]} == {"GREY/SAND."}, got
+
+
+def test_the_colours_to_choose_from_stand_in_quotes():
+    assert our_colour(mossy("XQZ"), ["RED", "BLUE."])[1] == 'This order has the colours "RED" or "BLUE." in the ERP. The sheet says XQZ. Write one of them, exactly like that'
+    ordered = {"RED": {(36,): 200}, "RED.": {(36,): 70}, "BLUE.": {}}
+    assert only_colour(mossy("XQZ"), ["RED", "BLUE."], ordered).colour == "XQZ" and only_colour(mossy("RED"), ["RED", "RED."], ordered).colour == "RED"
+    assert only_colour(mossy("XQZ"), ["RED", "RED."], ordered).colour == "RED."                        # 60 packed: nearer to 70
 
 
 def test_a_colour_that_the_erp_has_twice_is_asked_when_the_quantities_do_not_say(erp, settings):
@@ -784,6 +799,7 @@ def test_the_nearest_colour(sheet_says, colours, found):
 
 @pytest.mark.parametrize("sheet_says, colours, found", [
     ("YLEL", ["BLACK", "LILAC", "YELLOW"], "YELLOW"), ("BLUE SAND PRINTED", ["OCHRE-SAND-PRINTED", "BLEU-SAND-PRINTED"], "BLEU-SAND-PRINTED"),
+    ("LT.GREY", ["DARK GREY", "LIGHT GREY"], "LIGHT GREY"), ("DK GREY", ["DARK GREY", "LIGHT GREY"], "DARK GREY"),
     ("DCHPE-SAND-PRINTED", ["OCHRE-SAND-PRINTED", "BLEU-SAND-PRINTED"], "OCHRE-SAND-PRINTED"),                     # the words that both have made both look near
     ("SAND PRINTED", ["OCHRE-SAND-PRINTED", "BLEU-SAND-PRINTED"], ""), ("XQZ", ["BLACK", "LILAC", "YELLOW"], "")])
 def test_a_misread_colour_finds_its_name_in_the_erp(sheet_says, colours, found):
