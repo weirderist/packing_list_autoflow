@@ -14,7 +14,7 @@ from dataclasses import replace
 
 from ..checks import BOXES, FROM_LIST, ONE_ORDER, _pair, box_text
 from ..known import style_of
-from ..sheet import WORDS, Row, Sheet, same_style
+from ..sheet import MORE_WORDS, WORDS, Row, Sheet, same_style
 from . import decode as D
 from .parse import FIELDS, HEAD, HEADER, LINE, LINES, NAMES, NEARLY, TOTAL, Ink, Parsed, _doubt, distance
 
@@ -198,7 +198,7 @@ def _colour_words(text: str) -> tuple[str, int, int]:
     def right(m: re.Match) -> str:
         nonlocal known, unknown
         word = m[0].translate(str.maketrans("01586", "OISBG"))
-        near = sorted((distance(word, w) - (len(w) > 5) / 2, w) for w in WORDS) if len(word) > 2 else []
+        near = sorted((distance(word, w) - (len(w) > 5) / 2, w) for w in (*WORDS, *MORE_WORDS)) if len(word) > 2 else []
         if near and near[0][0] <= max(1, len(word) // 3 + (len(word) > 4)) and near[1][0] > near[0][0]:
             known += 1
             return near[0][1]
@@ -214,7 +214,7 @@ def _by_words(looks: Iterable[Parsed]) -> str:
         text, known, unknown = _colour_words(p.sheet.colour)
         if known and not (known == 1 and text.split()[0] in ("OFF", "LIGHT", "DARK") and not unknown):
             seen[known - unknown, text] += 1
-            words.update({w for w in re.findall("[A-Z]+", text) if w in WORDS})
+            words.update({w for w in re.findall("[A-Z]+", text) if w in WORDS or w in MORE_WORDS})
     best = max(seen, key=lambda k: (k[0], seen[k]), default=None)
     return best[1] if best and any(words[w] >= 2 for w in re.findall("[A-Z]+", best[1])) else ""
 

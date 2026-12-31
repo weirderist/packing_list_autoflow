@@ -262,6 +262,17 @@ def test_a_person_can_confirm_a_quantity_but_never_a_size_that_is_not_ordered(er
     assert run(settings, few, confirmed=got.questions).state == "entered" and erp.saved[0]["quantity"] == 324
 
 
+def test_a_size_that_the_erp_does_not_have_at_all_is_a_question_for_the_office(erp, settings):
+    """31 December 2026: every size of the ERP stood on the paper, and one more. "Write them as the ERP has them" made an office type the same sheet five times."""
+    more = copy.deepcopy(sheet())
+    more.rows.append(Row(20, 20, "46", 1, 10, 10, 4100, 3400)); more.total = 436
+    got = run(settings, more)
+    assert got.state == "skipped" and "Size 46 is not in this order" in got.reason and "typing it again does not help" in got.reason and got.questions == ()
+    other = copy.deepcopy(sheet())
+    other.rows[3].size = other.rows[4].size = "46"
+    assert "Write them as the ERP has them" in run(settings, other).reason and erp.save_requests == 0
+
+
 def test_sizes_that_have_other_names_in_the_erp_are_asked_once_and_then_typed(erp, settings):
     """29 December 2026: every value was right, and the sheet could not be entered, not even with Enter anyway: "Size 18/19 is not in this order"."""
     from packflow.checks import NO_QUESTIONS

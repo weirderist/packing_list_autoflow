@@ -780,3 +780,10 @@ def test_a_small_word_between_two_lines_of_the_heading_is_a_line_of_its_own():
     assert len(words(*air)) == 1 and abs(words(*air)[0] - 100 - PITCH) < 0.1 * PITCH
     assert words((1.0, 0.4, 0.5, 1.0)) == [] == words((1.0, 0.4, 0.1, 1.0), (1.5, 0.4, 0.1, 1.0))       # one letter; dust
     assert words(*[(x, w, h, 0.4) for x, w, h, _ in air]) == []                                        # a part of the line above
+
+
+def test_words_of_a_colour_that_are_right_are_not_put_right():
+    """31 December 2026, an office: OLD ROSE - GRAPE - PRINTED became GOLD ROSE-STRIPE PRINTED, because OLD and GRAPE were not among the words of colours."""
+    from packflow.reader.join import _colour_words
+    assert _colour_words("OLD ROSE-GRAPE-PRINTED") == ("OLD ROSE-GRAPE-PRINTED", 4, 0)
+    assert _colour_words("LOLUE")[0] == "BLUE"

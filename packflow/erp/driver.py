@@ -1030,7 +1030,10 @@ class Session:
         if NO_QUESTIONS in self._confirmed:
             left = [w for w in left if w.endswith(NOT_ORDERED) or IN_ERP in w]
         if any(w.endswith(NOT_ORDERED) for w in left):                          # without the names that the ERP has nobody can put it right
-            left.append(f"The ERP has these sizes for the order: {', '.join(r['size'] for r in grid)}. Write them as the ERP has them")
+            has = f"The ERP has these sizes for the order: {', '.join(r['size'] for r in grid)}. "
+            # Every size of the ERP stands on the paper too, so none of them is meant (an office typed the sheet five times, 31 December 2026).
+            left.append(has + ("Write them as the ERP has them" if ordered.keys() - {size_key(r.size) for r in sheet.rows} else
+                               "They are all on the sheet, so typing it again does not help. Ask the office: is the paper wrong, or must the size be added to the order in the ERP?"))
         if left:
             raise SkipSheet("; ".join(left), () if any(w.endswith(NOT_ORDERED) for w in left) else left)
         if len(colours) > 1:
