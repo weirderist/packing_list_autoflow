@@ -186,10 +186,21 @@ def _slip(line: Line, way: Way, first: int, last: int) -> str:
         return "total"                                                  # 1 x 5 = 15 was seen as 15, 115 and 415: nobody agrees on what it is, but nobody sees a 5 (a made-up page, 29 December 2026)
     if line.total.never(way.total) and 4 * sum(n for v, n in both.items() if len(str(v)) == len(str(way.total))) >= 3 * sum(both.values()):
         return "total"                                                  # 13 x 14 = 192 was seen as 192, 122, 172 and 17, by nobody as 182 (a made-up page, 30 December 2026); 125, 12, 127 for 1350 is spoilt
+    if all(line.total.votes) and line.total.never(way.total) and _with_a_dot(both, way.total):
+        return "total"                                                  # 8 x 13 = "1·05": 105 for one kind of reader, 1005 for the other (a made-up page, 31 December 2026)
     if line.total.plainly_not(way.total) or way.cartons == 1 and line.total.never(way.total):
         return "total"                                                  # one kind of reader always sees 180, the other always 1801, the same with its bracket: that is no 80
     other = line.numbers.otherwise((first, last))
     return "first" if other is not None and other != (last, last) and not (other[0] == other[1] and str(other[0]) == f"{first}{last}") else ""
+
+
+def _with_a_dot(seen: Mapping[int, int], right: int) -> bool:
+    """Do all looks see one other number, some of them with a dot in it that they take for a 0 or a 1?"""
+    least = str(min(seen))
+    if len(least) != len(str(right)) or len(least) < 3:
+        return False
+    dotted = {least, *(least[:k] + d + least[k:] for k in range(1, len(least)) for d in "01")}
+    return len(seen) > 1 and all(str(v) in dotted for v in seen) and str(right) not in dotted
 
 
 def _of_more_lines(other: int | None, totals: Sequence[int], k: int, lines: Sequence[Line]) -> bool:

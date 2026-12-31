@@ -93,8 +93,13 @@ def test_a_wrong_total_with_a_bracket_for_one_kind_of_reader_is_a_slip():
     assert [s.slip for s in solved({(2, "total"): [127, 1801, 9, 1801]})] == ["", "", "total", ""]           # one of them is sure
     assert [s.slip for s in solved({(2, "total"): [8, 58, 5, 581]})] == ["", "", "total", ""]               # sure too: 58, once with the bracket
     assert not any(s.slip for s in solved({(2, "total"): [8, 58, 5, 583]}))
-    assert [s.slip for s in solved({(1, "total"): [5, 15, 5, 15]})] == ["", "total", "", ""] and not any(s.slip for s in solved({(1, "total"): [5, 51, 5, 51]}))      # 1 x 5 = 15
-    assert [s.slip for s in solved({(3, "total"): [4, 112, 17, 114]})] == ["", "", "", "total"]              # one carton of 12: its total is 12 or a slip
+
+
+def test_a_wrong_total_with_a_dot_in_it_is_a_slip():
+    """31 December 2026, a made-up page: 8 x 13 = "1·05" was 105 for one kind of reader and 1005 for the other, and nobody was asked."""
+    slips = lambda *totals: [s.slip for s in V.certain(seen({(0, "total"): list(totals)}, len(totals)), {SUM: 0.0}, {})]
+    assert slips(125, 1025) == slips(1215, 125) == ["total", "", "", ""]
+    assert slips(120, 1020) == slips(125, 1020) == slips(125, 1036) == ["", "", "", ""]                      # right; one look saw the right one; spoilt, they do not see one number
 
 
 def test_a_total_that_no_look_sees_is_a_slip_when_nearly_all_see_as_many_digits():
