@@ -21,7 +21,7 @@ from .inbox import Refused
 from .known import NAMED, STRANGE_LIST, Known, another_delivery, by_style, is_there, not_found, sure_number
 from .older import sha256
 from .reader import ReaderError
-from .sheet import Sheet, colour_key, same_style
+from .sheet import Sheet, colour_key, right_colour, same_style
 from .store import OPEN, Store, reason, to_sheet
 
 log = logging.getLogger("packflow")
@@ -1055,6 +1055,9 @@ class Engine:
             sheet = reading.sheet
             if sheet is not None:
                 values["sheet"] = sheet
+                if (colour := right_colour(sheet.colour)) != sheet.colour.upper():          # "CHAMTAGNE DRINTED" stood on the screen, and people typed it themselves (31 December 2026)
+                    sheet.colour = colour
+                    sheet.doubts += [d for d in ("colour",) if d not in sheet.doubts]       # with several colours in the ERP a person says yes
             if reading.retake or sheet is None:
                 return "retake", {**values, "problems": [reason(reading.retake or "No packing list was found in the photo")]}
             problems = [{"code": p.code, "text": p.text, "row": p.row} for p in checks.check(sheet)]

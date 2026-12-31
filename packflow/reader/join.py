@@ -14,7 +14,7 @@ from dataclasses import replace
 
 from ..checks import BOXES, FROM_LIST, ONE_ORDER, _pair, box_text
 from ..known import style_of
-from ..sheet import Row, Sheet, same_style
+from ..sheet import WORDS, Row, Sheet, same_style
 from . import decode as D
 from .parse import FIELDS, HEAD, HEADER, LINE, LINES, NAMES, NEARLY, TOTAL, Ink, Parsed, _doubt, distance
 
@@ -190,11 +190,6 @@ def _join_heading(out: Sheet, first: Sequence[Parsed], second: Sequence[Parsed],
     other = lost or any(p.air or p.sheet.ship == "AIR" for p in seen) or any(distance(m.word, "SEA") > 1 for p in seen for m in p.modes)
     if not out.ship and other:
         _doubt(out.doubts, HEAD["ship"])
-
-
-WORDS = ("BLACK WHITE BLUE NAVY RED GREEN GREY GRAY YELLOW ORANGE PINK PURPLE BROWN BEIGE CREAM IVORY OLIVE KHAKI MAROON WINE LAVENDER LILAC MINT AQUA TURQUOISE TEAL ROYAL SKY LIGHT DARK MELANGE "
-         "DENIM INDIGO STONE SAND CAMEL TAUPE MOCHA COFFEE CHOCOLATE RUST CORAL PEACH MUSTARD GOLD SILVER CHARCOAL ANTHRACITE PETROL BORDEAUX BURGUNDY FUCHSIA MAGENTA VIOLET ROSE LIME NATURAL ECRU "
-         "OFF MULTI PRINT PRINTED STRIPE STRIPED CHECK FLORAL").split()
 
 
 def _colour_words(text: str) -> tuple[str, int, int]:

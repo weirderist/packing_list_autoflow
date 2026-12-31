@@ -46,6 +46,39 @@ class Problem:
     row: int | None = None   # position in Sheet.rows
 
 
+# What the names of colours are made of. Words of real orders, other languages too: a word that stands here is never changed.
+WORDS = ("BLACK WHITE BLUE NAVY RED GREEN GREY GRAY YELLOW ORANGE PINK PURPLE BROWN BEIGE CREAM IVORY OLIVE KHAKI MAROON WINE LAVENDER LILAC MINT AQUA TURQUOISE TEAL ROYAL SKY LIGHT DARK MELANGE "
+         "DENIM INDIGO STONE SAND CAMEL TAUPE MOCHA COFFEE CHOCOLATE RUST CORAL PEACH MUSTARD GOLD SILVER CHARCOAL ANTHRACITE PETROL BORDEAUX BURGUNDY FUCHSIA MAGENTA VIOLET ROSE LIME NATURAL ECRU "
+         "OFF MULTI PRINT PRINTED STRIPE STRIPED CHECK FLORAL").split()
+MORE_WORDS = ("CHAMPAGNE BLEU OCHRE JADE MOTTLED CHALKY PATTERNED TOPAZ DUSKY DUSTY PALE DOTS EUCALYPTUS APRICOT ERICA FLAMINGO MARL OLD NEW LEOPARD LEMON SLATE HEATHER GRAPE PRIMROSE SUN COLOURED MARINE "
+              "OCEAN PISTACHIO SPOTTED NUDE ORCHID MALLOW SESAME REED CHECKED SMOKY BABY CORNFLOWER JEANS GRAPHICS STRAWBERRY APPLE SEA NATURE RUSSET TERRACOTTA FIG HORTENSIA ICE MOSSY MOSS HOT DEEP WARM "
+              "COOL ULTRAMARINE EMERALD BERRY CHERRY PLUM MAUVE SALMON NOUGAT HONEY VANILLA CARAMEL COGNAC TOBACCO COPPER BRONZE CEMENT ASH SMOKE GRAPHITE MULTICOLOUR").split()
+
+
+def _apart(a: str, b: str) -> int:
+    """How many letters must be changed, added or left out to make one word of the other."""
+    row = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        last, row[0] = row[0], i
+        for j, y in enumerate(b, 1):
+            last, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, last + (x != y))
+    return row[-1]
+
+
+def right_colour(text: str) -> str:
+    """The colour with each misread word put right, CHAMTAGNE DRINTED to CHAMPAGNE PRINTED, where only one word that colours are made of is near. Everything else stays as it was read."""
+    known = {*WORDS, *MORE_WORDS}
+    def right(m: re.Match) -> str:
+        word = m[0]
+        if word in known or len(word) < 4 or re.match(r"\d+X", word):      # 2XWHITE is a pack of two
+            return word
+        plain = word.translate(str.maketrans("01586", "OISBG"))
+        near = sorted((_apart(plain, w), w) for w in known if abs(len(w) - len(plain)) <= 2)
+        least = 1 if len(plain) < 6 else 2 if len(plain) < 9 else 3
+        return near[0][1] if near and near[0][0] <= least and (len(near) == 1 or near[1][0] > near[0][0]) else word
+    return re.sub(r"[A-Z0-9]+", right, text.upper()) if text else text
+
+
 def colour_key(text: str) -> str:
     """Two spellings of one colour are the same: "Red - Navy" is "RED NAVY"."""
     return "".join(c for c in text.upper() if c.isalnum())

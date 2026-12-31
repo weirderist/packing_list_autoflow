@@ -234,3 +234,11 @@ def test_a_plainly_written_weight_is_asked_only_when_it_is_far_from_all_other_li
 def test_the_large_carton_of_60x30x40_is_known():
     rows = [Row(1, 1, "38", 1, 24, 24, 10200, 9000), Row(2, 2, "38", 1, 5, 5, 2800, 1900)]
     assert "new_box" not in codes(replace(good(), rows=rows, total=29, box="60x30x40, 60x30x20", by_box={}))
+
+
+def test_misread_words_of_a_colour_are_put_right():
+    from packflow.sheet import right_colour
+    for read, right in (("CHAMTAGNE DRINTED", "CHAMPAGNE PRINTED"), ("BLACH-RED", "BLACK-RED"), ("BEIYE/NAVY", "BEIGE/NAVY"), ("Navy", "NAVY"), ("", "")):
+        assert right_colour(read) == right
+    for stays in ("2XWHITE", "BLEU-SAND", "W", "YLEL", "HORTENSIA", "XQZWK", "LT.BLUE", "NAVY-1"):                  # known, too short, a pack of two, or like no word
+        assert right_colour(stays) == stays

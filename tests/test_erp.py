@@ -771,6 +771,25 @@ def test_the_nearest_colour(sheet_says, colours, found):
     assert nearest_colour(of_colour(sheet_says), colours) == found
 
 
+@pytest.mark.parametrize("sheet_says, colours, found", [
+    ("YLEL", ["BLACK", "LILAC", "YELLOW"], "YELLOW"), ("BLUE SAND PRINTED", ["OCHRE-SAND-PRINTED", "BLEU-SAND-PRINTED"], "BLEU-SAND-PRINTED"),
+    ("DCHPE-SAND-PRINTED", ["OCHRE-SAND-PRINTED", "BLEU-SAND-PRINTED"], "OCHRE-SAND-PRINTED"),                     # the words that both have made both look near
+    ("SAND PRINTED", ["OCHRE-SAND-PRINTED", "BLEU-SAND-PRINTED"], ""), ("XQZ", ["BLACK", "LILAC", "YELLOW"], "")])
+def test_a_misread_colour_finds_its_name_in_the_erp(sheet_says, colours, found):
+    """31 December 2026, an office: YLEL was not put right, and "Write the colour as the ERP has it" was asked."""
+    assert nearest_colour(of_colour(sheet_says), colours) == found
+
+
+def test_the_pieces_tell_the_colour_when_its_name_does_not():
+    mine = of_colour("XQZ")
+    mine.rows = [Row(k + 1, k + 1, str(size), 1, n, n, 9000, 8000) for k, (size, n) in enumerate({38: 40, 40: 60, 42: 50}.items())]
+    fits, not_this = {(38,): 40, (40,): 61, (42,): 50}, {(38,): 80, (40,): 10, (42,): 50}
+    assert nearest_colour(mine, ["BLACK", "LILAC"], {"BLACK": not_this, "LILAC": fits}, 5) == "LILAC"
+    assert nearest_colour(mine, ["BLACK", "LILAC"], {"BLACK": fits, "LILAC": fits}, 5) == ""                       # two of them: nobody knows
+    mine.rows[0].doubts.append("size")
+    assert nearest_colour(mine, ["BLACK", "LILAC"], {"BLACK": not_this, "LILAC": fits}, 5) == ""
+
+
 def test_a_sheet_that_a_person_enters_anyway(erp, settings):
     odd = copy.deepcopy(sheet()); odd.rows[0].gross += 300                              # no box weighs that much
     weight = [p for p in check(odd) if p.code == "weights"]

@@ -989,7 +989,7 @@ class Session:
             if twice:
                 mine = twice
                 asks = [question] if question and question not in self._confirmed else []
-            elif wrong and (near := nearest_colour(sheet, colours)):              # always a question, also when it was answered: the answer changes the sheet itself
+            elif wrong and (near := nearest_colour(sheet, colours, pieces, self.s.difference_percent)):              # always a question, also when it was answered: the answer changes the sheet itself
                 asks, mine = [same_colour(sheet, near)], near
                 sheet = replace(sheet, colour=near)                             # what else there is to ask when the answer is yes
             elif "colour" in sheet.doubts and mine:                             # not read clearly, but one of the ERP's colours: one click

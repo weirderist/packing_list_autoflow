@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from difflib import SequenceMatcher
@@ -119,11 +120,24 @@ def colour_twice(sheet: Sheet, colours: list[str], ordered: dict[str, dict[tuple
     return mine, f"Order {sheet.order} has this colour {'twice' if len(alike) == 2 else f'{len(alike)} times'} in the ERP: {names}. To choose the other one, write it exactly like that. Is it {sheet.colour}?"
 
 
-def nearest_colour(sheet: Sheet, colours: list[str]) -> str:
-    """The one colour of the order that is spelled nearly like the one on the sheet, to ask a person about; "" when none is close or two are."""
-    near = sorted(((SequenceMatcher(None, colour_key(c), colour_key(sheet.colour), autojunk=False).ratio(), c) for c in colours), reverse=True) if sheet.colour else []
-    least, apart = (0.45, 0.15) if "colour" in sheet.doubts else (0.7, 0.1)                 # read badly: more may differ, but then no other colour may be as near
-    return near[0][1] if near and near[0][0] >= least and (len(near) == 1 or near[1][0] <= near[0][0] - apart) else ""
+def nearest_colour(sheet: Sheet, colours: list[str], ordered: Mapping[str, dict[tuple[int, ...], int]] | None = None, percent: int = 0) -> str:
+    """The one colour of the order that the sheet most likely means, to ask a person about; "" when none is close or two are. Words that all colours of the order have say nothing: in
+    HORTENSIA-SAND-PRINTED and OCHRE-SAND-PRINTED only the first one counts. When the name does not tell, the pieces do, if every size is packed as it was ordered in one colour only (`ordered`:
+    colour -> size -> pieces)."""
+    words = {c: re.findall(r"[A-Z0-9]+", c.upper()) for c in colours}
+    shared = set.intersection(*map(set, words.values())) if len(words) > 1 else set()
+    alike = lambda a, b: SequenceMatcher(None, a, b, autojunk=False).ratio()
+    mine = re.findall(r"[A-Z0-9]+", sheet.colour.upper())
+    for word in sorted(shared):
+        near = max(mine, key=lambda m: alike(m, word), default="")
+        if near and alike(near, word) >= 0.6:
+            mine.remove(near)
+    text = "".join(mine)
+    scores = sorted(((alike(text, "".join(w for w in words[c] if w not in shared) or colour_key(c)), c) for c in colours), reverse=True) if text else []
+    if scores and scores[0][0] >= 0.4 and (len(scores) == 1 or scores[0][0] - scores[1][0] >= 0.15):
+        return scores[0][1]
+    proven = [c for c in colours if order_proven(sheet, (ordered or {}).get(c, {}), percent)]
+    return proven[0] if sheet.colour and len(proven) == 1 and "size" not in {d for r in sheet.rows for d in r.doubts} else ""
 
 
 def other_colour(sheet: Sheet, name: str) -> bool:
