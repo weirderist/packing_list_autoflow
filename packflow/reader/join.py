@@ -14,7 +14,7 @@ from dataclasses import replace
 
 from ..checks import BOXES, FROM_LIST, ONE_ORDER, _pair, box_text
 from ..known import style_of
-from ..sheet import MORE_WORDS, WORDS, Row, Sheet, same_style
+from ..sheet import MORE_WORDS, TURNED, WORDS, Row, Sheet, same_style
 from . import decode as D
 from .parse import FIELDS, HEAD, HEADER, LINE, LINES, NAMES, NEARLY, TOTAL, Ink, Parsed, _doubt, distance
 
@@ -70,6 +70,8 @@ def join(readings: Sequence[Parsed], limit: float = LIMIT, development: bool = F
     for name in one.doubts + two.doubts:
         if name not in (TOTAL, HEADER, *HEAD.values()):
             _doubt(out.doubts, name)
+    if any(TURNED in p.sheet.doubts for p in readings):                 # also when only a later look has seen it
+        _doubt(out.doubts, TURNED)
     if single:
         _doubt(out.doubts, NO_SECOND)
     _join_heading(out, readings[::2], readings[1::2], limit, orders)

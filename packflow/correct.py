@@ -9,11 +9,11 @@ from types import MappingProxyType
 
 from . import checks
 from .known import sure_number, twins
-from .sheet import BLANK, PRINTED, Problem, Row, Sheet
+from .sheet import BLANK, PRINTED, TURNED, Problem, Row, Sheet
 from .store import to_sheet
 
 TOP = ("order", "style", "article", "colour", "ship", "box")
-ABOUT_LINES = ("carton lines", "second reading", "corrections", BLANK, PRINTED)  # doubts that concern every line
+ABOUT_LINES = ("carton lines", "second reading", "corrections", BLANK, PRINTED, TURNED)  # doubts that concern every line
 ERP_KNOWS = {"style": "style", "colour": "colour", "article number": "article"}   # doubts of the heading that the ERP answers -> the value they are about
 UNREAD_COLOUR = "The colour on the sheet could not be read clearly"     # what the ERP part says when the order has several colours
 ROWS = 300
@@ -52,7 +52,7 @@ def as_form(record: dict) -> dict:
         return {"rows": [], "total": "", "unclear": [], "confirmed": [], "seen": False, "every": "", **dict.fromkeys(TOP, "")}
     sheet = to_sheet(record)
     # A printed form needs no tick on each line: its unclear lines are asked, then the whole table is compared once, see whole().
-    every = "" if not ({*ABOUT_LINES} - {PRINTED}) & {*sheet.doubts} else "blank" if BLANK in sheet.doubts else "unsure"
+    every = "" if not ({*ABOUT_LINES} - {PRINTED, TURNED}) & {*sheet.doubts} else "blank" if BLANK in sheet.doubts else "unsure"
     kg = lambda grams: checks.kg(grams) if grams else ""
     later = sizes_for_erp(record)
     rows = [{"first": str(r.first), "last": str(r.last), "size": r.size, "pieces": str(r.pieces or ""), "net": kg(r.net), "gross": kg(r.gross),

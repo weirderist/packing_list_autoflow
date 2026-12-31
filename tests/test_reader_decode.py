@@ -1,6 +1,7 @@
 """From probability tables to a page that obeys the rules. All values are made up."""
 import itertools
 import math
+import re
 from dataclasses import replace
 
 import numpy as np
@@ -580,3 +581,47 @@ def test_sizes_that_go_up_in_ones_may_be_odd():
     lone = [r.replace(a, b) for r, (a, b) in zip(lone, (("-18-", "-36-"), ("-20-", "-38-"), ("-19-", "-39-"), ("-20-", "-40-"), ("-21-", "-42-"), ("-22-", "-44-")))]
     assert "size" in read(lone, total=str(sum(range(24, 30)))).sheet.rows[2].doubts                              # 36, 38, 39, 40: the 39 is as strange as ever
     assert D.one_by_one(["18", "19", "", "20", "21", "21"]) and not D.one_by_one(["18", "20", "22", "24", "26"]) and not D.one_by_one(["18", "19", "20", "22", "23"])
+
+
+# --- the pieces before the cartons: two notebook pages of the offices, 28 and 31 December 2026
+
+def turned_round(row):
+    """"1-4-36/38-4x30-120" as such a writer puts it: "1-4-36/38-30x4-120"."""
+    return re.sub(r"(\d+)x(\d+)", r"\2x\1", row)
+
+
+def test_a_page_with_the_pieces_before_the_cartons():
+    usual, turned = read(), read([turned_round(r) for r in ROWS])
+    assert [fields(r) for r in turned.sheet.rows] == [fields(r) for r in usual.sheet.rows] and check(join([usual, usual])) == []
+    asked = check(join([turned, turned]))                               # read, but a person compares such a page once: its own safety test was missed
+    assert [(p.row, p.text) for p in asked] == [(None, "This page has the pieces before the cartons, like 20x3. Compare the whole sheet with the photo once")]
+    assert "pieces first" in join([usual, usual, turned, usual]).doubts                                 # also when only one look has seen it
+
+
+def test_a_slip_on_such_a_page_is_named_as_on_any_other():
+    rows = [turned_round(r) for r in ROWS]
+    rows[2] = rows[2].replace("29x2-58", "29x2-56")
+    got = read(rows)
+    assert fields(got.sheet.rows[2])[:6] == (6, 7, "40/42", 2, 29, 56) and [p.row for p in check(join([got, got])) if p.row is not None] == [2]
+
+
+def test_a_line_without_a_size_on_such_a_page_is_asked():
+    """"7   21x1 = 21" below size 44: the size of the line above, but nobody has written it."""
+    rows = ["1-36-30x1-30-9.400 8.400", "2 10x1-10-3.500 2.800", "3-4-40-29x2-58-9.600 8.600", "5-7-42-28x3-84-9.800 8.800", "8-44-27x1-27-10.000 9.000"]
+    got = join([read(rows, total="209")] * 2)
+    assert [(r.first, r.last, r.size, r.cartons, r.pieces) for r in got.rows] == [(1, 1, "36", 1, 30), (2, 2, "36", 1, 10), (3, 4, "40", 2, 29), (5, 7, "42", 3, 28), (8, 8, "44", 1, 27)]
+    assert [r.doubts for r in got.rows if r.first != 2] == [[]] * 4 and "size" in got.rows[1].doubts
+
+
+def test_the_usual_way_is_never_turned_round():
+    lines = lambda rows: [Written("carton", r) for r in rows]
+    assert not D.pieces_first(lines(ROWS)) and D.pieces_first(lines([turned_round(r) for r in ROWS]))
+    assert not D.pieces_first(lines([turned_round(ROWS[0]), *ROWS[1:]])) and not D.pieces_first(lines([turned_round(ROWS[0]), "5-x-9.6"]))        # one line is no habit
+    assert not D.pieces_first(lines([turned_round(r) for r in ROWS[:4]] + ROWS[4:]))                       # both ways on one page
+    assert not D.pieces_first(lines(["1-2-36-2x2-4-3.400 2.400", "3-5-38-3x3-9-5.100 4.100", "6-9-40-4x4-16-6.100 5.100", "10-11-42-2x2-4-3.400 2.400"]))        # says nothing
+
+
+def test_one_line_the_other_way_round_is_asked():
+    rows = [turned_round(r) for r in ROWS]
+    rows[4] = ROWS[4]                                                   # 9-44/46-1x28: here it would be 1 piece in each of 28 cartons
+    assert check(join([read(rows)] * 2))

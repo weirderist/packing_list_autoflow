@@ -7,7 +7,7 @@ from collections.abc import Iterable
 from dataclasses import replace
 from statistics import median
 
-from .sheet import BLANK, MISSED, PRINTED, Problem, Row, Sheet
+from .sheet import BLANK, MISSED, PRINTED, TURNED, Problem, Row, Sheet
 
 # Gross minus net tells which box was used (seen in the ERP recording and on the sample sheets).
 BOXES = {1000: (40, 30, 40), 700: (40, 30, 20)}
@@ -23,7 +23,8 @@ ONE_ORDER = "the only order of the ERP that is near"      # beside that doubt: b
 ORDER_OPEN = f"The {ORDER_DOUBT} could not be read clearly"
 SHIP_OPEN = f"The {SHIP_DOUBT} could not be read clearly"
 ERP_DECIDES = ("style", "colour", "article number", FROM_LIST, ONE_ORDER)
-WHOLE = {BLANK: "The paper has no ruled lines. Compare every line with the photo", PRINTED: "This is a printed form. Compare the whole sheet with the photo once"}
+WHOLE = {BLANK: "The paper has no ruled lines. Compare every line with the photo", PRINTED: "This is a printed form. Compare the whole sheet with the photo once",
+         TURNED: "This page has the pieces before the cartons, like 20x3. Compare the whole sheet with the photo once"}
 HEAVIEST = 12000       # grams per carton; the ERP refuses more and sets the weight to 0
 # Unusual, but it can be true: a person who has looked into the carton may say so. "paper": the paper contradicts itself on this line.
 # "colour": what only a look into the ERP can tell.

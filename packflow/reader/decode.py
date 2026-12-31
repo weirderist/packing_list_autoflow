@@ -20,8 +20,8 @@ import numpy as np
 
 from ..checks import CONFIRM, PAIRS, size_numbers, check
 from ..older import together
-from ..sheet import Row, Sheet
-from .parse import (CORRECTIONS, FIELDS, HEAD, HEADER, LINE, Ink, NAMES, NEARLY, TOTAL, WEIGHS, Parsed, Written, _before, _cartons, _corrects, _counted, _doubt, _label, _mode, _plain, _size, _weights,
+from ..sheet import TURNED, Row, Sheet
+from .parse import (CORRECTIONS, FIELDS, HEAD, HEADER, LINE, Ink, NAMES, NEARLY, TOTAL, WEIGHS, Parsed, Written, _before, _cartons, _corrects, _counted, _doubt, _label, _mode, _plain, _size, _ways, _weights,
                     distance, entries, in_order, parse, parse_line, parts, settle, short_weights, spare)
 from .recognise import ALPHABET
 
@@ -868,7 +868,7 @@ def _meanings(lines: Sequence[Written], tables: Sequence[np.ndarray], known: dic
 
 def above_the_table(lines: Sequence[Written], tables: Sequence[np.ndarray]) -> list[int]:
     """The lines before carton 1 that mean nothing as a carton line: the names of the columns, in a hand or a layout that is_columns() cannot read."""
-    lines = settle(lines)
+    lines, tables = _turned(settle(lines), tables, {})
     out: list[int] = []
     for i, line in enumerate(lines):
         if line.kind != "carton":
@@ -961,6 +961,65 @@ def _as_written(out: Parsed) -> Parsed:
     return out
 
 
+# --- a page that writes the pieces before the cartons: "2-4 - 40 - 30x3 = 90" is 30 pieces in each of 3 cartons (two notebook pages of December 2026)
+
+PIECES_FIRST = re.compile(r"(?<!\d)(\d{1,3})( *X *)(\d{1,2})(?!\d)")
+
+
+def _other_way(text: str) -> tuple[int, int, int, int] | None:
+    """Where the two numbers around the x stand in a carton line: "30x3" is 30 from a to b and 3 from c to d. None when they are not clear."""
+    m = PIECES_FIRST.search(plain) if len(plain := _plain(text)) == len(text) else None
+    return (m.start(1), m.end(1), m.start(3), m.end(3)) if m else None
+
+
+def _swapped(whole, a: int, b: int, c: int, d: int) -> list:
+    return [whole[:a], whole[c:d], whole[b:c], whole[a:b], whole[d:]]
+
+
+def pieces_first(lines: Sequence[Written], said: dict[int, set[bool]] | None = None) -> bool:
+    """Does this page write the pieces before the cartons? Its own carton numbers and line totals have to say so on two lines at least, and hardly one may say the opposite. A line
+    that can be read both ways, "2x2", says nothing. `said`: what the lines have said to the same reader in its earlier looks (31 Dec: of 600 looks at usual pages none is taken for one)."""
+    said = {} if said is None else said
+    for i, line in enumerate(lines):
+        if line.kind == "carton" and (at := _other_way(line.text)):
+            one, two = bool(_ways(line.text, "40")[0]), bool(_ways("".join(_swapped(line.text, *at)), "40")[0])
+            if one != two:
+                said.setdefault(i, set()).add(two)
+    turned, usual = (sum(way in ways for ways in said.values()) for way in (True, False))
+    return turned >= 2 and turned > 4 * usual
+
+
+def _turned(lines: Sequence[Written], tables: Sequence[np.ndarray], memory: dict) -> tuple[list[Written], list[np.ndarray]]:
+    """On such a page every carton line with its two numbers changed round, in the text and in what the reader saw, so that every rule holds for it as for any other page. A line where that is
+    not possible stays as it is: its carton numbers do not fit then, and it is asked."""
+    lines, tables = list(lines), list(tables)
+    if not pieces_first(lines, memory.setdefault("which number comes first", {})):
+        return lines, tables
+    memory[TURNED] = True
+    for i, line in enumerate(lines):
+        if line.kind not in ("carton", "correction") or not (at := _other_way(line.text)):
+            continue
+        made = _once(memory, ("turned", id(tables[i]), at), tables[i], lambda: _table_turned(tables[i], len(line.text), at))
+        if made is None:
+            continue
+        sure = tuple(line.confidence)
+        tables[i], lines[i] = made[0], replace(line, text="".join(_swapped(line.text, *at)), confidence=sum(_swapped(sure, *at), ()) if len(sure) == len(line.text) else ())
+    return lines, tables
+
+
+def _table_turned(table: np.ndarray, signs: int, at: tuple[int, int, int, int]) -> tuple[np.ndarray] | None:
+    best = table.argmax(1)
+    starts = [t for t, c in enumerate(best) if c and (t == 0 or c != best[t - 1])]
+    if len(starts) != signs:
+        return None
+    def cut(k: int) -> int:                                             # in the middle of the gap before sign k
+        if k in (0, signs):
+            return 0 if k == 0 else len(best)
+        end = next(t for t in range(starts[k - 1], len(best)) if best[t] != best[starts[k - 1]])
+        return (end + starts[k]) // 2
+    return (np.concatenate(_swapped(table, *map(cut, at))),)
+
+
 NUMBERLESS = re.compile(r'[ .,\-]*("|\d{0,3})[ .,\-]*(?=\d{1,2} ?[X×*] ?\d)')
 
 
@@ -1027,12 +1086,17 @@ def _begun(table: np.ndarray, text: str, cut: int, begin: str) -> tuple[np.ndarr
 def decode_page(lines: Sequence[Written], tables: Sequence[np.ndarray], limits: Limits = LIMITS, known: dict | None = None) -> Parsed:
     """`lines` as parse() takes them, `tables` the same recogniser's probabilities for each line. The result goes to join() like parse()'s.
     `known`: an empty dict, given again with every look at the same page, saves working out what has not changed."""
-    lines, tables, unsure, small = _small(settle(lines), tables, known if known is not None else {})
+    memory = known if known is not None else {}
+    lines, tables = _turned(settle(lines), tables, memory)
+    lines, tables, unsure, small = _small(lines, tables, memory)
     if small:
         out = _decoded(lines, tables, limits, known, unsure)
         return _as_written(out)
-    lines, tables, assumed = _counted_on(lines, tables, known if known is not None else {})
-    return _decoded(lines, tables, limits, known, assumed)
+    lines, tables, assumed = _counted_on(lines, tables, memory)
+    out = _decoded(lines, tables, limits, known, assumed)
+    if memory.get(TURNED):                                              # its own safety test was missed by one page (1 of 839 without a question, 31 December 2026): a person compares it once
+        _doubt(out.sheet.doubts, TURNED)
+    return out
 
 
 def _decoded(lines: list[Written], tables: Sequence[np.ndarray], limits: Limits, known: dict | None, assumed: dict[int, list[str]]) -> Parsed:

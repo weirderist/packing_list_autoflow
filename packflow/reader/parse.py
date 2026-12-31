@@ -493,6 +493,10 @@ LABELS = {"style": ("STYLENO", "STYLE", "STYLENAME", "STYLENUMBER"), "order": ("
           "box": ("BOXSIZE", "CARTONSIZE", "CTNSIZE", "BOX", "BOXES", "BOXNO")}
 # Lines at the top that say nothing about the packing. "PAGE 2" is not one of them: a list on two pages must stop.
 HARMLESS = re.compile(r"\W*(?:DATE|DT|BUYER|SUPPLIER|PACKING ?LIST)\b")
+# "A/N - 100200", "S/N - T10S10-ABC-DEMO-100" in a notebook: the readers take the slash for an I, an L or a T. "O/N" needs no rule, nothing else has 9 digits.
+SHORT_LABEL = re.compile(r"\W*(?:(A[ILT1/]?N)(?=[ .:\-=]+\d{3} ?\d{3}\W*$)|(S[ILT1/]?N)(?=[ .:\-=]+[A-Z\d]))[ .:\-=]+")
+# "Qty - 1001" and "Season - 155" below it: the quantity of the order, which the ERP knows, and nothing that is entered.
+QUANTITY_OR_SEASON = re.compile(r"\W*([A-Z0-9]{3,7}?)[ .:\-=]+\d{2,5}\W*")
 STYLE_LIKE = re.compile(r"(?:[A-Z\d]{1,3}[ .\-=]*)?[A-Z]\d\d[A-Z]\d\d[ .\-]+(?:[A-Z]\d?[\dO][ .\-]*)?[A-Z][A-Z .\-]*[ .\-]*\d{2,4}[A-Z]?")         # no colour looks like this
 BOX_COUNT = re.compile(r"(\d\d ?[X×*] ?\d\d ?[X×*] ?\d\d) ?[=\-:.] ?(\d{1,3})(?!\d| ?[X×*])")       # 40x30x40 = 12: so many cartons of that size
 BOX_NAMED = re.compile(r"(\d\d ?[X×*] ?\d\d ?[X×*] ?\d\d ?[=\-:.] ?\d{1,3}) ?B ?0? ?[X×*]?(?:ES)?(?=[^A-Z\d]|$)")       # = 18 BOX
@@ -666,11 +670,19 @@ def _by_box(values: Iterable[str]) -> dict[str, int]:
     return {size: n.pop() for size, n in found.items() if size and len(n) == 1}
 
 
+def _quantity_or_season(text: str) -> bool:
+    m = QUANTITY_OR_SEASON.fullmatch(text.upper())
+    word = m[1].replace("0", "O").replace("5", "S") if m else ""
+    return bool(m) and min(distance(word, "QTY"), distance(word, "OTY"), distance(word, "SEASON") - 1) <= 1
+
+
 def _header(lines: list[tuple[int, Written]], sheet: Sheet, head: dict[str, float]) -> None:
     seen: dict[str, list[tuple[str, float]]] = {}
     loose, top = [], []
     for line in (entry for _, whole in lines for entry in entries(whole)):
         name, at = _label(line.text)
+        if not name and (m := SHORT_LABEL.match(line.text.upper())):
+            name, at = "article" if m[1] else "style", m.end()
         value = line.text[at:].upper().strip(" :.-=,/")
         sure = _sure(line, (at, len(line.text)))
         if is_columns(line.text):
@@ -693,7 +705,7 @@ def _header(lines: list[tuple[int, Written]], sheet: Sheet, head: dict[str, floa
             seen.setdefault("order", []).append((m[1], _sure(line, m.span(1))))
         elif (m := re.fullmatch(r"[A-Z]{0,2}[ .:\-]*(\d{6})", value)) and not BOX_LIKE.fullmatch(m[1]):       # only "No" before it
             seen.setdefault("article", []).append((m[1], sure))
-        elif len(re.sub(r"[^A-Z0-9]", "", line.text.upper())) > 1 and not HARMLESS.match(line.text.upper()) and not DATE.fullmatch(line.text):
+        elif len(re.sub(r"[^A-Z0-9]", "", line.text.upper())) > 1 and not HARMLESS.match(line.text.upper()) and not DATE.fullmatch(line.text) and not _quantity_or_season(line.text):
             loose.append((value, sure))
             if not seen:
                 top.append(loose[-1])

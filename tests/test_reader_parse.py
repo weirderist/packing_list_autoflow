@@ -422,3 +422,11 @@ def test_the_letters_of_the_word_total_may_be_unclear_but_no_digit(weak, doubt):
     lines = [Written("header", t, (0.95,) * len(t)) for t in (*FREE.values(), "COLOUR : BLUE")] + [Written("carton", t := "1-4 - 36/38 - 4x30 = 120 = 9.400 - 8.400", (0.95,) * len(t))]
     got = parse([*lines, Written("total", text, sure)])
     assert got.sheet.total == 120 and (got.head["total"] < 0.8) == doubt
+
+
+def test_the_short_labels_of_a_notebook():
+    """31 December 2026: "O/N", "A/N", "S/N", "Col", "Qty", "Season", and the slash is read as another letter."""
+    for order, article, style in (("OLN-990000001", "AN-100 200", "SIN-T10S10-ABC-DEMO-100"), ("O10-990000001", "ATN - 100200", "S/N - T10S10-ABC-DEMO-100")):
+        got = page(["1-4-36/38-4X30-120-9.400-8.400"], "120", [order, article, style, "COL-BLUE-WHITE", "ATY-1001", "SE0SON-155", "SHIP: SEA"])
+        assert (got.order, got.article, got.style, got.colour, got.ship) == ("990000001", "100200", "T10S10-ABC-DEMO-100", "BLUE-WHITE", "SEA") and "heading" not in got.doubts
+    assert "heading" in page(["1-4-36/38-4X30-120-9.400-8.400"], "120", [*HEADER, "PAGE - 12"]).doubts        # a list on two pages must still stop
