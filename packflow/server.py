@@ -64,7 +64,7 @@ class App:
         self._keys: dict[str, float] = {}
         self._key_lock = threading.Lock()
         self.phones = Phones(self.in_use)
-        self.updater = updater(busy=self.engine.is_busy)
+        self.updater = updater(busy=self.engine.holds_update)
         self.reports = reports.Reports(self.store, self._doing, lambda: bool(self.store.in_state("saving")))
         for record in self.store.in_state("unsure"):          # a power cut during a save shows only now
             reports.sheet_ended(record)
@@ -121,7 +121,7 @@ class App:
             chosen = settings.load()
             return {"version": __version__, "practice": chosen.practice, "mode": engine.mode, "stopped_by": engine.stopped_by, "tries_again": bool(engine.again_at),
                     "missing": chosen.missing(), "phone": self.phones.status(),
-                    "update": {**self.updater.state(), "installed": update.installed() is not None, "busy": engine.is_busy()},
+                    "update": {**self.updater.state(), "installed": update.installed() is not None, "busy": engine.holds_update()},
                     "inbox": {"photos": len(ready) + copying, "other": other[:20]},
                     "queue": [b for b in reversed(batches) if b["state"] in ("arriving", "queued", "running", "held")],
                     "batch": self.batch(shown) if shown else None,

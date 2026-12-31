@@ -708,6 +708,39 @@ def test_reader_that_cannot_work_is_told_once(run):
     assert r.world.saved == [A, B] and not r.engine.is_busy()
 
 
+def test_a_batch_that_the_program_has_stopped_does_not_hold_up_the_update(run):
+    """31 December 2026: "Press Update" was the way out, and Update could not be pressed because the batch was open. After the restart the batch is still there."""
+    r = run()
+    gate = r.world.hold("read", A)
+    r.photos(A, B)
+    r.engine.start()
+    r.at("read", A)
+    assert r.engine.holds_update()
+    r.world.no_reader = "The list looks different"
+    gate.set()
+    r.wait("paused")
+    until(lambda: not r.engine.holds_update())
+    assert r.engine.stopped_by and r.engine.is_busy()
+    r.engine.close()
+    after, store = World(), Store(paths.database())
+    second = engine.Engine(store, inbox.Inbox(settle=0), after.parts)
+    assert [s["state"] for s in store.sheets(store.batches()[0]["id"])] == ["waiting", "waiting"]
+    second.close()
+    store.close()
+
+
+def test_a_batch_that_a_person_has_paused_still_holds_up_the_update(run):
+    r = run()
+    gate = r.world.hold("read", A)
+    r.photos(A, B)
+    r.engine.start()
+    r.at("read", A)
+    r.engine.pause()
+    gate.set()
+    r.wait("paused")
+    assert r.engine.holds_update()
+
+
 def test_a_photo_still_being_read_after_stop_counts_as_busy(run):
     r = run()
     gate = r.world.hold("read", A)

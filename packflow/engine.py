@@ -346,6 +346,13 @@ class Engine:
         """A batch is open, paused or not, or a photo is still being read."""
         return self.mode != "idle" or self.reading
 
+    def holds_update(self) -> bool:
+        """A batch is open, so no new version now. Only when the program itself has stopped the batch it does not hold it up: the message about the ERP's list says "Press Update", and the button could not be
+        pressed, because of that very stop (an office, 31 December 2026). Nothing is being typed then, and the batch is still there after the restart."""
+        with self.changed:
+            stopped = self.mode == "paused" and self.stopped_by and not self.store.in_state("entering", "saving")
+            return self.reading or self.mode != "idle" and not stopped
+
     def end(self) -> None:
         """From now on nothing can start. Refused while a sheet is being saved."""
         with self.changed:
