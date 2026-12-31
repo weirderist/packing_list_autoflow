@@ -452,7 +452,7 @@ def test_sheets_that_do_not_fit_the_order_are_skipped_and_the_next_one_goes_in(e
     short = copy.deepcopy(sheet()); short.rows = short.rows[:3]; short.total = 228
     got = run(settings, unknown, other_style, no_ship, colours, replace(two_styles, style="T40S15-ABC-NERO3-51"), short, sheet())
     assert [g.state for g in got] == ["no_order"] + ["skipped"] * 5 + ["entered"], got
-    for outcome, words in zip(got, ["is not in the ERP", "style on the sheet", "ship mode could not be read clearly", "colours RED, GREEN in the ERP. The sheet says BLUE", "none has exactly the style of the sheet: 123457000-DEMO-T40S15-ABC-NERO1-51, 123457000-DEMO-T40S15-ABC-NERO2-51. Compare", "Size 40: 0 packed, 190 ordered"]):
+    for outcome, words in zip(got, ["is not in the ERP", "style on the sheet", "ship mode could not be read clearly", "colours \"RED\" or \"GREEN\" in the ERP. The sheet says BLUE", "none has exactly the style of the sheet: 123457000-DEMO-T40S15-ABC-NERO1-51, 123457000-DEMO-T40S15-ABC-NERO2-51. Compare", "Size 40: 0 packed, 190 ordered"]):
         assert words in outcome.reason
     assert erp.save_requests == 1
 
