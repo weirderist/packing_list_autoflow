@@ -208,8 +208,30 @@ def straight(photo: np.ndarray, page: Page) -> Page:
     return again if len(uprights(again)) > max(COLUMNS, len(uprights(page)) - 1) else page
 
 
-def boxes(page: Page, edges: list[np.ndarray], ink: np.ndarray) -> dict[tuple[int, int], tuple[tuple[int, int, int, int], np.ndarray]]:
-    """(row, column) -> place and crop of what is written in a box. Row k lies above the k-th ruled line. A stroke belongs where its middle is."""
+def _without_bracket(ids: list[int], stats: np.ndarray) -> list[int]:
+    """"1 x 14 => 14 }": the bracket at the end holds two lines together and belongs to one of them only because its middle is there. It made that box twice as high, the writing in it half as big,
+    and was read as one more digit: every line under a bracket was asked (an office, 31 December 2026). It is much higher than a digit, and stands behind all other strokes."""
+    if len(ids) < 4:
+        return ids
+    end = max(stats[i, 0] + stats[i, 2] for i in ids)
+    last = max((i for i in ids if stats[i, 0] >= end - 0.6 * PITCH), key=lambda i: stats[i, 3], default=None)
+    if last is None:
+        return ids
+    x = int(stats[last, 0])
+    piece = [i for i in ids if stats[i, 0] >= x - 0.08 * PITCH]         # it may be broken in two, above all where it runs along the wall of the column
+    rest = [i for i in ids if i not in piece]
+    x, y = (min(int(stats[i, k]) for i in piece) for k in (0, 1))
+    w, h = end - x, max(int(stats[i, 1] + stats[i, 3]) for i in piece) - y
+    digit = float(np.median([stats[i, 3] for i in rest if stats[i, 3] > 0.2 * PITCH] or [PITCH]))
+    if (len(rest) < 3 or h < max(TALL * PITCH, 1.4 * digit) or w > 0.8 * h
+            or x < max(stats[i, 0] + stats[i, 2] for i in rest) - 0.08 * PITCH):
+        return ids
+    return rest
+
+
+def boxes(page: Page, edges: list[np.ndarray], ink: np.ndarray, braces: Collection[tuple[int, int]] = ()) -> dict[tuple[int, int], tuple[tuple[int, int, int, int], np.ndarray]]:
+    """(row, column) -> place and crop of what is written in a box. Row k lies above the k-th ruled line. A stroke belongs where its middle is. `braces`: the boxes with "1 x 14 => 14 }", where a
+    bracket at the end is left out. Only there: anywhere else a high last stroke is a digit."""
     from .blank import _without_rings
     from .lines import _crop, _loose_ends, _strokes
     h, w = ink.shape
@@ -239,6 +261,8 @@ def boxes(page: Page, edges: list[np.ndarray], ink: np.ndarray) -> dict[tuple[in
     out = {}
     for at, ids in found.items():
         ids = [i for i in ids if i not in _loose_ends(np.array(ids), stats)]
+        if at in braces:
+            ids = _without_bracket(ids, stats)
         if not any(stats[i, 3] > 0.25 * PITCH for i in ids) and sum(stats[i, 3] > 0.13 * PITCH for i in ids) < 2:      # small print has two signs at least
             continue
         y0, y1 = int(min(stats[i, 1] for i in ids)), int(max(stats[i, 1] + stats[i, 3] for i in ids))
@@ -848,6 +872,7 @@ def _name_in(text: str) -> str:
 
 
 OURS = ("CARTOONNO", "SIZE", "CARTOONXPCS", "TOTAL", "GROSSWT", "NETWT")       # the printed table that has its own safety test, column by column
+ALSO_OURS = {"CARTOONNO": ("CTNNO", "CARTONNO"), "CARTOONXPCS": ("CTNXPCS", "CARTONXPCS")}         # the same blank as another office prints it (31 December 2026)
 COLUMN_NAMES = ("CTNNO", "CTNNOS", "BOXNO", "COLOUR", "STYLE", "QTY", "PCS", "PIECES", "PCSPERCTN", "PCSCTN", "CARTONS", "NOOFCTN", "NOOFCARTONS", "TOTALQTY", "TOTALPCS", "TOTALPIECES", "TOTALCTN",
                 "GROSSWEIGHT", "NETWEIGHT", "NETNETWT", "TOTALGWT", "TOTALNWT", "TOTALGROSSWT", "TOTALNETWT", "TARE", "CBM", "BOXSIZE", "DIMENSION", "RATIO", "REMARKS")      # what other forms call their columns
 UNCLEAR = 2             # so many of the six names may be hard to read on a small photo, when each of them is nearer to its own name than to any other
@@ -866,7 +891,7 @@ def _is_ours(page: Page, table: Table, both: int, edges: list[np.ndarray], ink: 
 
     def judge(column: int, own: np.ndarray) -> None:
         texts = look(own)
-        if sum(_like(text, names[column]) for text in texts) >= 2:
+        if sum(any(_like(text, name) for name in (names[column], *ALSO_OURS.get(names[column], ()))) for text in texts) >= 2:
             found.add(column)
         elif sum(_nearest(text) == names[column] for text in texts) >= 2 and not any(_like(text, name) for text in texts for name in COLUMN_NAMES):
             unclear.add(column)
@@ -942,6 +967,7 @@ def upside_down(page: Page) -> Page:
 
 WHOLE_LINE = re.compile(r"\W*(\d{1,3})? ?[X×*] ?(\d{1,3})(?: ?[=\-.>]+ ?(\d{1,5})(?:\D.*)?)?\W*")
 RIM = 8                 # so many white columns has a crop on both sides (lines._crop)
+NO_X = re.compile(r"\W*\d[\d.]{2,5} ?[=\-.>]+ ?\d{1,5}\W*")                       # "127-7": 1x7 = 7
 WITH_TOTAL = re.compile(r"\W*\d{0,3} ?[X×*] ?\d{1,3} ?[=\-.>]+ ?\d{1,5}\W*")       # "30 x 27 = 810" in one box
 PRODUCT = re.compile(r"\W*(\d{1,3}) ?[X×*] ?(\d{1,3})\W*")
 
@@ -973,6 +999,36 @@ def product_column(texts: dict[tuple[int, int], list[str]]) -> int:
     """The column of a form in which cartons and pieces stand together, "4 x 16", as in the agreed format. -1: there is none."""
     found = Counter(c for (_, c), seen in texts.items() if any(PRODUCT.fullmatch(t.upper()) for t in seen))
     return found.most_common(1)[0][0] if found and found.most_common(1)[0][1] >= ROWS else -1
+
+
+def with_its_x(text: str, count: int, made: Collection[int]) -> str:
+    """"127" in the box of a line of one carton with 7 behind the =: the x was read as a 2 (an office, 31 December 2026). The number of cartons is known from the carton numbers, one sign stands
+    where the x must be, and count x pieces is one of the numbers behind the = (`made`). Else the text as it is."""
+    digits = re.sub(r"\D", "", text)
+    if re.search(r"[X×*]", text.upper()) or not digits.startswith(str(count)) or len(digits) < len(str(count)) + 2:
+        return text
+    pieces = digits[len(str(count)) + 1:]
+    return f"{count}x{pieces}" if pieces[0] != "0" and count * int(pieces) in made else text
+
+
+def _adds_up(text: str, count: int) -> bool:
+    """Does the box say itself that it was read right: "1x14=14", with as many cartons as the carton numbers say?"""
+    if (m := WHOLE_LINE.fullmatch(text.upper())) and m[1] and m[3]:
+        return int(m[1]) == count and count * int(m[2]) == int(m[3])
+    left, _, right = re.sub(r"[=.>\-]+", "=", text).strip("= ").rpartition("=")
+    return bool(NO_X.fullmatch(text)) and right.isdigit() and with_its_x(left, count, {int(right)}) != left
+
+
+def own_product(digits: str, products: Collection[int]) -> str:
+    """What stands behind the "=>" of a line, without the head of the arrow and the hook of a bracket, which are read as digits: 5190 and 1901 for 5 x 38 = 190 (an office, 31 December 2026). Only when
+    what is left is exactly cartons x pieces as they were read; a slip of the writer is another number, not the right one with a digit more."""
+    if not digits or int(digits) in products:
+        return digits
+    return next((less for less in (digits[:-1], digits[1:], digits[1:-1]) if less and less[0] != "0" and int(less) in products), digits)
+
+
+def _perhaps(numbers: Collection[int]) -> set[int]:
+    return {int(less) for n in map(str, numbers) for less in (n, n[:-1], n[1:], n[1:-1]) if less}
 
 
 def in_two(texts: dict[tuple[int, int], list[str]], both: int, pieces: int) -> dict[tuple[int, int], list[str]]:
@@ -1057,12 +1113,23 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
     proven = bool(own) and not cut_at and not by_name and not only_pieces and not _not_the_tested_one(page, table, above, printed)
     readers = [*own, *models[2:4]] if own else models                   # who reads the values; the printed names stay with the readers that know them
     tidy = bool(own) and not proven                                     # the table with its own safety test is read exactly as it was tested
-    if tidy and not cut_at and table.total == both + 1:                 # the columns were clear without it, but "1x14=4" in one box has to be looked at in two parts all the same
-        product = {(r, c): cell for (r, c), cell in cuts[LOOKS[0]].items() if c == both and r in table.rows and any(WITH_TOTAL.fullmatch(t.upper()) for t in texts.get((r, c), ()))}
+    cartons_of = {r: table.last[r] - (table.last[table.rows[k - 1]] if k else 0) for k, r in enumerate(table.rows)}
+    braces: set[tuple[int, int]] = set()
+    if tidy and both >= 0:                                              # the lines under a bracket once more, without it
+        for (r, c), cell in boxes(page, edges, clean_ink(page, LOOKS[0], shared), {(r, both) for r in table.rows if r not in cut_at}).items():
+            if c == both and r in cartons_of and r not in cut_at and cell[0] != cuts[LOOKS[0]].get((r, c), cell)[0]:
+                seen = looks(cell[1], models[:2])
+                if any(_adds_up(t, cartons_of[r]) for t in seen):       # the long stroke of a 4 is no bracket: 1x14 was 1x1 without it, and only this showed it
+                    braces.add((r, c))
+                    cuts[LOOKS[0]][r, c], crops[r, c], texts[r, c] = cell, [cell[1]], seen
+    if tidy and table.total == both + 1:                                # the columns were clear without it, but "1x14=4" in one box has to be looked at in two parts all the same
+        product = {(r, c): cell for (r, c), cell in cuts[LOOKS[0]].items() if c == both and r in table.rows and r not in cut_at
+                   and any(WITH_TOTAL.fullmatch(t.upper()) or NO_X.fullmatch(t) for t in texts.get((r, c), ()))}
         whole_box = {r: _taken_apart(texts[r, both]) for r, _ in product}
-        if cut_at := _between(product, both, lambda crop: looks(crop, models[:2]), whole_box.get):
-            cuts[LOOKS[0]] = _apart(cuts[LOOKS[0]], both, cut_at)
-            crops.update({at: [cuts[LOOKS[0]][at][1]] for r in cut_at for at in ((r, both), (r, both + 1)) if at in cuts[LOOKS[0]]})
+        if more := _between(product, both, lambda crop: looks(crop, models[:2] if not cut_at else readers[:4]), whole_box.get, cartons_of.get):
+            cut_at = {**cut_at, **more}
+            cuts[LOOKS[0]] = _apart(cuts[LOOKS[0]], both, more)
+            crops.update({at: [cuts[LOOKS[0]][at][1]] for r in more for at in ((r, both), (r, both + 1)) if at in cuts[LOOKS[0]]})
             crops = {at: seen for at, seen in crops.items() if at in cuts[LOOKS[0]]}
     if tidy:
         for (r, c), some in crops.items():
@@ -1073,6 +1140,11 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
     texts = seen_by(readers, [at for at in crops if table.rows[0] <= at[0] <= table.rows[-1] or at[1] == table.total])
     if only_pieces:
         texts = _with_counts(texts, names, both)
+    if tidy:
+        for r in {*cut_at} & {*table.rows}:
+            texts[r, both] = [with_its_x(t, cartons_of[r], _perhaps(_numbers(texts.get((r, table.total), ())))) for t in texts.get((r, both), ())]
+            products = {int(m[1]) * int(m[2]) for t in texts[r, both] if (m := PRODUCT.fullmatch(t.upper())) and int(m[1]) == cartons_of[r]}
+            texts[r, table.total] = [own if (own := own_product(d := _digits(t), products)) != d else t for t in texts.get((r, table.total), ())]
     apart = {r: _taken_apart(texts.get((r, both), ())) for r in table.rows} if both >= 0 else {}
     if both >= 0:
         texts = in_two(texts, both, own_pieces)
@@ -1179,7 +1251,7 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
             return under[r, c]
         cut = LOOKS[look].cut
         if cut not in cuts:
-            cuts[cut] = _apart(boxes(page, edges, clean_ink(page, cut, shared)), both, cut_at)
+            cuts[cut] = _apart(boxes(page, edges, clean_ink(page, cut, shared), braces), both, cut_at)
         return cuts[cut].get((r, c))
 
     def box(look: int, model, r: int, c: int) -> tuple[np.ndarray, Text] | None:
@@ -1276,7 +1348,9 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
         sheet.doubts += [d for d in ("page total",) if d not in sheet.doubts]
     if packed and not all(clear for _, clear in packed) and HEAD["box"] not in sheet.doubts:
         sheet.doubts.append(HEAD["box"])
-    if not own:                                                         # a table that is not ours: no reader has learned it and no safety test has seen it, so a person compares it once
+    # The owner, 31 December 2026: a sheet is not compared as a whole because it is printed. When the photo is too small for the printed names, the numbers still prove the six columns of our blank.
+    # Any other table has columns that no safety test has seen: a person compares it once.
+    if not own and not (len(edges) == len(OURS) + 1 and both == 2 and (table.cartons, table.size, table.count, table.total) == (0, 1, 2, 3) and {table.gross, table.net} == {4, 5}):
         sheet.doubts.append(PRINTED)
     places = []
     for row, i in zip(sheet.rows, sources):
@@ -1342,7 +1416,7 @@ def _equals_in(dark: np.ndarray, start: int, end: int) -> tuple[int, int, bool] 
     return start + min(x for x, *_ in flat), start + max(x + w for x, _, w, _ in flat), pair
 
 
-def _between(cells: dict, column: int, look: Callable, whole: Callable = lambda r: ()) -> dict[int, tuple[int, int]]:
+def _between(cells: dict, column: int, look: Callable, whole: Callable = lambda r: (), count: Callable = lambda r: 0) -> dict[int, tuple[int, int]]:
     """Row -> where the = or the arrow of "30 x 27 = 810" begins and ends on the page. A real =, two strokes one above the other, always parts the box: what stands behind it is what the writer made of
     the line, also when it is wrong. Anything else does so only where both sides say the same. `whole`: (cartons, pieces, product) as each look saw them in the whole box. In 1x12=112 the first 1
     behind the = was taken for the =, and then the rest was right."""
@@ -1360,8 +1434,12 @@ def _between(cells: dict, column: int, look: Callable, whole: Callable = lambda 
         if not places:                                                  # it is low as a rule, but a stroke of the line above may stand in it. A high and narrow one is a 1, never an =
             places = [(int(groups[k][0]), int(groups[k][-1]) + 1, False) for k in sorted(range(2, len(groups) - 1), key=lambda k: high[k]) if len(groups[k]) >= 0.6 * high[k]]
         for a, b, real in places:
-            products = {int(m[1]) * int(m[2]) for t in look(crop[:, :a]) if (m := PRODUCT.fullmatch(t.upper()))}
-            behind = _numbers(look(crop[:, b:])) if products else set()
+            front = look(crop[:, :a])
+            products = {int(m[1]) * int(m[2]) for t in front if (m := PRODUCT.fullmatch(t.upper()))}
+            behind = _numbers(look(crop[:, b:])) if products or count(r) else set()
+            if not products and count(r):                               # the x was read as a digit: only where both sides say the same
+                products, real = {int(m[1]) * int(m[2]) for t in front if (m := PRODUCT.fullmatch(with_its_x(t, count(r), _perhaps(behind)).upper()))}, False
+            behind = {int(own_product(str(n), products)) for n in behind}
             if real and behind:
                 out[r] = left + a - RIM, left + b - RIM
                 break

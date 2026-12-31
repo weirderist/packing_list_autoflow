@@ -484,6 +484,14 @@ def _usual(size: str) -> bool:
     return size == DITTO or len(n) in (1, 2) and n[0] % 2 == 0 and (len(n) == 1 or n[1] - n[0] in (1, 2))
 
 
+def one_by_one(sizes: Sequence[str]) -> bool:
+    """Children's and short sizes go up in ones: 18, 19, 20 to 25, on 4 of 249 real orders. An odd size is as good as any other there (31 December 2026: every line with one was asked). `sizes`: of the
+    lines of a page from top to bottom, "" where none is known."""
+    known = [int(s) for s in sizes if s.isdigit()]
+    return (len(known) >= 5 and 2 * len(known) > len(sizes) and all(17 <= n <= 29 for n in known) and all(b - a in (0, 1) for a, b in zip(known, known[1:]))
+            and len({n for n in known if n % 2}) >= 2 and len({n for n in known if n % 2 == 0}) >= 2)
+
+
 def numbers(prob: np.ndarray, what: str = "pieces") -> tuple[dict[int, float], float]:
     """The page total, or the number of cartons: number -> cost."""
     pieces, whole = _pieces(_merged(prob), SIGNS)
@@ -847,6 +855,10 @@ def _meanings(lines: Sequence[Written], tables: Sequence[np.ndarray], known: dic
     found = {i: _once(known, ("choices", id(raw[i]), line.kind) if known is not None else (), raw[i] if known is not None else prob, lambda: choices(prob, _kept(known, "fronts")))
              for i, (line, prob) in enumerate(together(lines, tables)) if line.kind in ("carton", "correction")}
     # "13 - 38 - 1x12" is carton 13 of size 38, or size 13 in carton 38. One hand writes one order, and the whole page shows which.
+    plain = lambda c: c.cost - (0.0 if _usual(c.values[2]) else NO_SIZE)
+    likely = [min(ways, key=plain).values[2] for ways, _ in found.values() if ways]
+    if one_by_one(["" if size == DITTO else size for size in likely]):
+        found = {i: ([replace(c, cost=plain(c)) if c.values[2].isdigit() and 17 <= int(c.values[2]) <= 29 else c for c in ways], full) for i, (ways, full) in found.items()}
     price = {way: sum(min((c.cost for c in ways if c.size_first == way), default=DEPTH) for ways, _ in found.values()) for way in (False, True)}
     if abs(price[False] - price[True]) > DEPTH:
         order = price[True] < price[False]
@@ -1211,8 +1223,9 @@ def _unticked(row: Row, ways: list[Choice], last: int) -> bool:
 
 def _same_size_same_doubt(rows: list[Row]) -> None:
     """A ditto mark is no better than the size it stands for. And a size that no maker uses is asked about."""
+    ones = one_by_one([row.size for row in rows])
     for row in rows:
-        if row.size and not _usual(row.size):
+        if row.size and not _usual(row.size) and not (ones and row.size.isdigit()):
             _doubt(row.doubts, NAMES["size"])
     for above, row in zip(rows, rows[1:]):
         if NAMES["size"] in above.doubts and row.size == above.size:

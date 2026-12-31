@@ -521,7 +521,7 @@ def test_cartons_and_pieces_in_one_box(read):
     assert [(r.first, r.last, r.size, r.cartons, r.pieces, r.total, r.gross, r.net) for r in sheet.rows] == [
         (1, 2, "36", 2, 37, 74, 9200, 8200), (3, 6, "38", 4, 35, 140, 9000, 8000), (7, 7, "38", 1, 23, 23, 6300, 5300), (8, 15, "40", 8, 35, 280, 9200, 8200),
         (16, 16, "40", 1, 11, 11, 3300, 2600), (17, 18, "42", 2, 30, 60, 8600, 7600)]
-    assert sheet.total == 588 and sheet.doubts == [PRINTED] and len(places) == 6 and not any(r.doubts for r in sheet.rows)
+    assert sheet.total == 588 and sheet.doubts == [] and len(places) == 6 and not any(r.doubts for r in sheet.rows)
 
 
 @pytest.mark.parametrize("line", range(6))
@@ -608,7 +608,8 @@ def test_a_name_is_looked_for_at_its_place_when_the_line_above_it_is_too_pale():
 
 def test_our_own_table_is_known_by_its_six_names():
     assert named() and named(("CARTOON NO", "SL2E", "CARTOONX P0S", "TOTAL", "GR0SS INT", "NET INT"))
-    for k, name in ((0, "CTN NO"), (1, "COLOUR"), (2, "QTY"), (3, "TOTAL QTY"), (4, "NET WT"), (5, "NET WEIGHT"), (5, "")):
+    assert named(("CTN NO", "SIZE", "CTN X PCS", "TOTAL", "GROSS WT", "NET WT"))               # as another office prints it (31 December 2026)
+    for k, name in ((0, "BOX NO"), (1, "COLOUR"), (2, "QTY"), (3, "TOTAL QTY"), (4, "NET WT"), (5, "NET WEIGHT"), (5, "")):
         assert not named((*forms.OURS[:k], name, *forms.OURS[k + 1:])), name
 
 
@@ -628,7 +629,7 @@ def test_two_names_of_our_table_may_be_hard_to_read_on_a_small_photo():
     small = ("CAR7OONNO", "SIZE", "CARTOONXPS", "TOTAL", "ORDSSIT", "METIT")
     assert named(small) and not named((*small[:3], "TOTL OTY", *small[4:]))                     # TOTAL QTY is another column
     assert not named(("ARIOONDNO", *small[1:]))                                                 # three are too many
-    for k, name in ((4, "NET WT"), (4, "GROSS WEIGHT"), (5, "GROSS WT"), (5, "NET NET WT"), (3, "TOTAL PCS"), (1, "STYLE"), (0, "CTN NO"), (2, "NO OF CARTONS")):
+    for k, name in ((4, "NET WT"), (4, "GROSS WEIGHT"), (5, "GROSS WT"), (5, "NET NET WT"), (3, "TOTAL PCS"), (1, "STYLE"), (0, "BOX NO"), (2, "NO OF CARTONS")):
         assert not named((*forms.OURS[:k], name, *forms.OURS[k + 1:])), name
 
 
@@ -912,3 +913,49 @@ def test_a_stroke_beside_a_box_size_is_no_digit():
     assert _box_size(seen) == (None, False) and _without_a_stroke(seen) == (40, 30, 40)
     assert _without_a_stroke(["401x30x40", "40x30x20"]) is None                                  # once each: nobody knows
     assert _without_a_stroke(["403x30x40"] * 3) is None and _without_a_stroke(["501x30x40"] * 3) is None
+
+
+def test_the_head_of_an_arrow_and_the_hook_of_a_bracket_are_no_digits():
+    """31 December 2026, an office: "2 x 17 => 34 }" was read as 534, 341 and 5341, and every line under a bracket was asked."""
+    from packflow.reader.forms import own_product
+    assert [own_product(t, {34}) for t in ("34", "534", "341", "5341")] == ["34"] * 4
+    assert [own_product(t, {34}) for t in ("43", "35", "3", "", "53417")] == ["43", "35", "3", "", "53417"]       # another number is a slip of the writer, or was misread
+    assert own_product("112", {12}) == "12" and own_product("104", {4}) == "104"
+
+
+def test_an_x_that_looks_like_a_digit():
+    """"129" for 1x9, with a 9 behind the =."""
+    from packflow.reader.forms import with_its_x
+    assert with_its_x("129", 1, {9}) == "1x9" and with_its_x("12.18-", 1, {18}) == "1x18" and with_its_x("11218", 11, {88, 198}) == "11x18"
+    assert with_its_x("129", 1, {19}) == "129" and with_its_x("129", 2, {9}) == "129" and with_its_x("1x9", 1, {8}) == "1x9" and with_its_x("19", 1, {9}) == "19"
+
+
+def test_a_bracket_behind_two_lines_is_taken_off_before_they_are_read():
+    from packflow.reader.forms import _without_bracket
+    digits = [(0, 0, 0, 0, 0)] + [(700 + 60 * k, 1000, 30, 40, 900) for k in range(5)]
+    strokes = np.array([*digits, (1040, 950, 28, 95, 500)])
+    assert _without_bracket([1, 2, 3, 4, 5, 6], strokes) == [1, 2, 3, 4, 5]
+    broken = np.array([*digits, (1040, 950, 28, 50, 500), (1044, 1006, 20, 40, 300)])
+    assert _without_bracket([1, 2, 3, 4, 5, 6, 7], broken) == [1, 2, 3, 4, 5]
+    for last in ((1040, 998, 28, 48, 500), (1040, 950, 90, 95, 500), (960, 950, 28, 95, 500)):                    # a digit; something wide; a high stroke among the digits
+        assert _without_bracket([1, 2, 3, 4, 5, 6], np.array([*digits, last]))[-1] == 6
+    assert _without_bracket([1, 2, 6], strokes) == [1, 2, 6]
+
+
+def test_a_box_without_its_bracket_has_to_add_up():
+    """The long stroke of a 4 was taken for a bracket, and 1x14 was 1x1: only a box that proves itself is read without it."""
+    from packflow.reader.forms import _adds_up
+    assert _adds_up("1x14=14", 1) and _adds_up("3x26-78", 3) and _adds_up("129-9", 1)
+    assert not _adds_up("1x1", 1) and not _adds_up("1x1=14", 1) and not _adds_up("1x14=14", 2) and not _adds_up("129-8", 1) and not _adds_up("", 1)
+
+
+def test_a_table_with_the_columns_of_our_blank_is_not_compared_when_its_names_cannot_be_read(read, monkeypatch):
+    """The owner, 31 December 2026. The numbers prove "4 x 35", 140, 9.000 and 8.000 in their columns; the photo was too small for the printed names, or they were others ("CTN NO")."""
+    monkeypatch.setattr(forms, "_is_ours", lambda *a: False)
+    ours = [(cartons, size, f"{count}x{pieces}", total, gross, net) for cartons, size, count, pieces, total, gross, net in (
+        ("1-2", "36", 2, 37, "74", "9.200", "8.200"), ("3-6", "38", 4, 35, "140", "9.000", "8.000"), ("7", "38", 1, 23, "23", "6.300", "5.300"),
+        ("8-15", "40", 8, 35, "280", "9.200", "8.200"), ("16", "40", 1, 11, "11", "3.300", "2.600"), ("17-18", "42", 2, 30, "60", "8.600", "7.600"))]
+    sheet, _ = read(ours, head=HEAD)
+    assert PRINTED not in sheet.doubts and len(sheet.rows) == 6
+    other, _ = read(A, head=HEAD)                                       # other columns than ours
+    assert PRINTED in other.doubts

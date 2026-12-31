@@ -569,3 +569,14 @@ def test_a_ship_mode_that_both_read_clearly_once(word):
 
     assert looks() == word
     assert looks(two=9.0) == "" and looks(sure=0.7) == "" and looks(again=-5.0) == ""
+
+
+def test_sizes_that_go_up_in_ones_may_be_odd():
+    """31 December 2026, a list with the sizes 18 to 25: every line with an odd one was asked, although all were read right."""
+    rows = [f"{k}-{size}-1x{30 - k}-{30 - k}-9.{k}00 8.{k}00" for k, size in enumerate(("18", "19", "19", "20", "21", "22"), 1)]
+    got = read(rows, total=str(sum(range(24, 30))))
+    assert [r.size for r in got.sheet.rows] == ["18", "19", "19", "20", "21", "22"] and not any("size" in r.doubts for r in got.sheet.rows)
+    lone = [r.replace("-19-", "-20-", 1) if k == 1 else r for k, r in enumerate(rows)]
+    lone = [r.replace(a, b) for r, (a, b) in zip(lone, (("-18-", "-36-"), ("-20-", "-38-"), ("-19-", "-39-"), ("-20-", "-40-"), ("-21-", "-42-"), ("-22-", "-44-")))]
+    assert "size" in read(lone, total=str(sum(range(24, 30)))).sheet.rows[2].doubts                              # 36, 38, 39, 40: the 39 is as strange as ever
+    assert D.one_by_one(["18", "19", "", "20", "21", "21"]) and not D.one_by_one(["18", "20", "22", "24", "26"]) and not D.one_by_one(["18", "19", "20", "22", "23"])
