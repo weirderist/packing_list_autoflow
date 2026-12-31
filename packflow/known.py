@@ -11,6 +11,7 @@ from .sheet import Sheet, same_style
 PIECES = ("pieces", "number of cartons", "carton numbers", "line total", "line")       # doubts about a line that make its pieces unsure
 
 
+HIDDEN = "The list of packing lists in the ERP does not go up to today, so this program cannot see which orders are entered already. Nothing was entered. Press Resume to try again"
 STRANGE_LIST = "The list of packing lists in the ERP looks different from what this program knows, so it cannot see which orders are entered already. Nothing was entered. Press Update; until there is a new version, enter by hand"
 
 

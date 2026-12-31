@@ -286,6 +286,24 @@ def test_the_suppliers_login_page_may_be_slow(erp, settings):
     assert erp.login_tries == 1 and erp.logouts == 1
 
 
+def test_what_was_searched_for_the_day_before_does_not_hide_the_list(erp, settings):
+    """30 and 31 December 2026: the ERP keeps the filters of its list in the browser. The next day the list showed only the order saved last, and nothing that came after it."""
+    other = {"job": "DEMO-JOB-00009", "style": "X", "order": "X", "supplier": "X", "quantity": 5}
+    erp.saved = [{**other, "no": f"DEMO-IPL-{i:05}", "ref": f"{200000000 + i}-DEMO-X"} for i in range(1, 6)]
+    erp.mode = "remembers"
+    assert run(settings, sheet()).state == "entered"
+    with Session(settings, headless=True, patience=6) as s:
+        assert len(s.known().entries) == 7
+    assert run(settings, sheet()).state == "already" and erp.save_requests == 1
+
+
+def test_a_list_that_ends_before_today_stops_the_batch(erp, settings):
+    erp.mode = "ends_early"
+    with pytest.raises(StopBatch, match="does not go up to today"):
+        run(settings, sheet())
+    assert erp.save_requests == 0
+
+
 @pytest.mark.parametrize("mode", ["moved_list", "second_table", "bit_by_bit"])
 def test_a_changed_list_still_says_what_is_entered(erp, settings, mode):
     """30 December 2026: the list could not be understood for some hours. The program took every order for a new one, and could not find what it had saved: four of four entries were "not in the ERP list"."""

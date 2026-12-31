@@ -22,7 +22,7 @@ from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import sync_playwright
 
 from ..checks import FROM_LIST, IN_ERP, NEW_LIST, NO_QUESTIONS, ORDER_DOUBT, cartons_of, check, impossible, only_order, only_sizes, same_colour, ship_of, too_heavy, unanswered
-from ..known import STRANGE_LIST, Entry, Known, by_style, compare, neighbour, not_found, style_of, twins
+from ..known import HIDDEN, STRANGE_LIST, Entry, Known, by_style, compare, neighbour, not_found, style_of, twins
 from ..older import no_login_try, no_old_windows_bar, own_browser, together
 from ..sheet import Sheet, colour_key
 from .plan import NOT_ORDERED, TYPED, colour_questions, colour_twice, lines_for, nearest_colour, order_proven, orders_of, other_colour, other_names, our_colour, quantity_problems, same_style, sizes_proven, size_key, totals_for, wrong_in_request
@@ -62,6 +62,9 @@ CAME_NOT = re.compile(r"nothing left to pack|does not offer")               # re
 TAKEN = "The ERP signed this program out, because somebody signed in with the same login on another PC. Nothing was saved"
 CLOSED = "The ERP window was closed. No sheet is lost. Press Resume to go on"
 # Says what this window is, so that nobody closes it. It cannot be clicked, and it is hidden from everything that looks for words on the page.
+# The ERP keeps the filters of its lists in the browser, the text in the Search box and the To Date too, and puts them back when the page opens again. In our own browser that hid every entry but those of
+# the order saved last, and all that came after that day: 249 orders with entries looked like one, and nothing that had just been saved was found (30 and 31 December 2026).
+FORGET = """try { for (const key of Object.keys(localStorage)) if (key.startsWith("AxonAF_")) localStorage.removeItem(key); } catch (e) {}"""
 LABEL = """if (window.top === window) addEventListener("DOMContentLoaded", () => {
     const e = document.createElement("packflow-label");
     e.style.cssText = "position:fixed;left:0;bottom:0;z-index:2147483647;pointer-events:none";
@@ -233,6 +236,7 @@ class Session:
             log.warning("the browser did not start in %.0f s: %s", time.monotonic() - began, str(e)[:600])
             raise StopBatch("The browser for the ERP could not be started. Press Resume to try again. If it does not help, close other ERP windows of this program" if own_browser()
                             else "Chrome could not be started. Choose Edge in Settings, or close other ERP windows of this program") from e
+        self._ctx.add_init_script(FORGET)
         self._ctx.add_init_script(NO_BOX)
         self._ctx.add_init_script(TOOLS)
         self._ctx.add_init_script(LABEL % json.dumps("Packing List Autoflow is working in this window. Please do not close it."
@@ -618,6 +622,8 @@ class Session:
             if time.monotonic() - since > (0.3 if done and only else 1.0 if done else 0.7 if seen else 1.5 if empty_is_fine else self.patience):
                 if not seen and not empty_is_fine and (self._broke() or self._refused):        # its lines did not come: an order that is entered already would be overlooked
                     raise StopBatch(BROKE, passing=True, broke=True)
+                if not only:
+                    self._shows_all()
                 rows = list_rows(table["head"], seen)
                 if not only and rows:
                     self._js("mark", LIST)
@@ -627,6 +633,14 @@ class Session:
                     raise StopBatch(STRANGE_LIST)
                 return rows
             self.page.wait_for_timeout(60)
+
+    def _shows_all(self) -> None:
+        """Stops when the list hides entries: a To Date before today. An order that is entered already would look like a new one."""
+        until = re.fullmatch(r"(\d{1,2})\W(\d{1,2})\W(\d{4})", self._value("To Date"))
+        if until and tuple(map(int, reversed(until.groups()))) < time.localtime()[:3]:
+            log.warning("the list of packing lists ends at %s", until[0])
+            self._photograph()
+            raise StopBatch(HIDDEN)
 
     def printout(self, no: str, order: str, pieces: int) -> str:
         """The page that the ERP prints for an entered packing list, as one file that needs nothing else. Only looks. By number, order and pieces together: the ERP gave one number to two

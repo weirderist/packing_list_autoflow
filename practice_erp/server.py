@@ -38,6 +38,9 @@ def demo_orders() -> dict[str, dict]:
 
 HEADS = "".join(f"<th>{h}</th>" for h in ("JobPackNo", "EntryDate", "JobNo", "Style", "OrderNo", "RefNo", "Supplier", "Quantity", "Action"))
 CHANGED = [         # how the list of the ERP may change overnight: mode, what stands in list.html, what stands there instead
+    ("remembers", 'let saved = [], orders = [], printing = "";', 'let saved = [], orders = [], printing = ""; const box = document.getElementById("q"); box.value = localStorage.getItem("AxonAF_Demo") || "";'
+     ' box.addEventListener("input", () => localStorage.setItem("AxonAF_Demo", box.value));'),            # the text in the Search box comes back the next time
+    ("ends_early", "<p>Search:", "<p><label>To Date</label><input value='29/12/2020'></p><p>Search:"),
     ("moved_list", "<th>RefNo</th><th>Supplier</th>", "<th>Supplier</th><th>RefNo</th>"),
     ("strange_list", "s.order, s.ref, s.supplier", "s.order, 'open', s.supplier"),
     ("second_table", '<div class="modal" id="modal">', f'<table id="last"><thead><tr>{HEADS}</tr></thead><tbody><tr>' + "<td>1</td>" * 9 + '</tr></tbody></table><div class="modal" id="modal">'),
@@ -48,7 +51,7 @@ class PracticeErp(ThreadingHTTPServer):
     """`mode` changes how it misbehaves: "", "silent_save" (no message), "refuse_save", "lost_save" (says saved, keeps nothing),
     "one_kind" (a supplier's login does not see the choice "Internal"), "late_list" (the list stays empty for a second), "late_company" (LIST finds nothing until the company has been loaded), "embed" (an entry opens in a frame
     that covers the list, as in the real one). Several can be combined: "embed lost_save".
-    "moved_list", "strange_list", "second_table", "bit_by_bit": the list has changed, see CHANGED. "bad_line": the list page fails five times before it opens. `in_use`: somebody is signed in with
+    "moved_list", "strange_list", "second_table", "bit_by_bit", "remembers", "ends_early": the list has changed, see CHANGED. "bad_line": the list page fails five times before it opens. `in_use`: somebody is signed in with
     this login, and so does a session that was never signed out. "spoil": the page sends other numbers than it shows; "wrong_size": another size than it shows.
     "slow_supplier": the supplier's login page takes 4 seconds to come.
     `cut`: the connection breaks for every address that fits this pattern, `cuts` times; `mute`: there it takes the request and never answers."""
