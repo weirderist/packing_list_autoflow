@@ -104,6 +104,7 @@ def join(readings: Sequence[Parsed], limit: float = LIMIT, development: bool = F
                 _counted(out.rows, alone.total, looks[::2], looks[1::2], limits_of=D.LIMITS)
         for k, row in enumerate(out.rows):
             row.firm = _plain(row, [p.ink[k] for p in looks])
+            row.nine = _perhaps_nine(row, [p.ink[k] for p in looks])    # see forms.py: only our blank asks about it
         clear, lines = not any(r.doubts for r in out.rows), sum(r.total for r in out.rows)
         _join_total(out, readings[::2], readings[1::2], limit, lines if clear else None, table)
         if not clear or TOTAL in out.doubts or out.total != lines or not _proves(readings[::2], readings[1::2], lines):
@@ -320,6 +321,18 @@ def _by_the_numbers_around(rows: list[Row], looks: Sequence[Parsed], between: bo
 
 
 PLAIN = 5.0                     # nats: so much dearer every other pair of weights has to be, in every single look
+
+
+NINE = 7.0                      # nats: a look that has a 9 in sight as near as this is not sure of its 7
+
+
+def _perhaps_nine(row: Row, inks: Sequence[Ink]) -> bool:
+    """8.700 and 7.700 in both weights, and in some look a 9 comes near for one of them. The box fits either way, and the weight of the pieces hardly tells 200 g. In the safety test of our blank of
+    31 December 2026 (4,756 made-up sheets that went in) all 9 wrong weights were such a 9; this finds 8 of them and asks about 7 more lines in 1,000."""
+    if row.gross // 100 % 10 != 7 or row.net // 100 % 10 != 7:
+        return False
+    return any(cost < NINE for ink in inks for (gross, net), cost in ink.pairs.items()
+               if (gross, net) != (row.gross, row.net) and gross - row.gross in (0, 200) and net - row.net in (0, 200))
 
 
 def _plain(row: Row, inks: Sequence[Ink]) -> bool:

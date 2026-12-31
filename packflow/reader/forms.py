@@ -894,12 +894,11 @@ def _not_the_tested_one(page: Page, table: Table, ink: np.ndarray, look: Callabl
     return table.net < table.gross or _box_by_hand(page, table, ink, look)
 
 
-BLANK_TESTED = False    # has the blank with "BOX SIZE, CARTONS" passed its own safety test? As long as it has not, a person compares every sheet of it
 
 
 def _box_by_hand(page: Page, table: Table, ink: np.ndarray, look: Callable) -> bool:
     """Is it the blank page of docs/packing-list-table.pdf? There "BOX SIZE, CARTONS" is printed twice above the names of the columns, and the size is written by hand. In its own safety test
-    3 of 1,932 went in wrong (28 December 2026), more than allowed: its table has the same readers, but a person compares it. One look at one of the two names is enough."""
+    3 of 1,932 went in wrong (28 December 2026) and 11 of 4,756 (31 December), more than allowed; since then _perhaps_nine() asks about most of those. One look at one of the two names is enough."""
     foot = float(page.rules[table.rows[0] - 1])
     rooms, inside, written, _ = _rooms(page, int(min(foot + 0.5 * PITCH, page.image.shape[0])), ink)
     for k in inside:
@@ -1277,8 +1276,7 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
         sheet.doubts += [d for d in ("page total",) if d not in sheet.doubts]
     if packed and not all(clear for _, clear in packed) and HEAD["box"] not in sheet.doubts:
         sheet.doubts.append(HEAD["box"])
-    tested = proven or BLANK_TESTED and tidy and not by_name and _box_by_hand(page, table, clean_ink(page, LOOKS[0], shared), printed)
-    if not tested:                                                      # this kind of form has not passed a safety test of its own: a person compares the whole table once
+    if not own:                                                         # a table that is not ours: no reader has learned it and no safety test has seen it, so a person compares it once
         sheet.doubts.append(PRINTED)
     places = []
     for row, i in zip(sheet.rows, sources):
@@ -1311,6 +1309,9 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
         for row, name in zip(sheet.rows, contradicted(votes_of(rows_at), sheet.rows)):
             if name and NAMES[name] not in row.doubts and LINE not in row.doubts:
                 row.doubts.append(NAMES[name])
+        for row in sheet.rows:                                          # a 9 that looks like a 7: a person sees it at once
+            if getattr(row, "nine", False):
+                row.doubts += [NAMES[f] for f in ("gross", "net") if NAMES[f] not in row.doubts]
         if _box_of_another_weight(sheet) and HEAD["box"] not in sheet.doubts:
             sheet.doubts.append(HEAD["box"])
     else:

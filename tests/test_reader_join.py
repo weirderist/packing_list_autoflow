@@ -787,3 +787,13 @@ def test_words_of_a_colour_that_are_right_are_not_put_right():
     from packflow.reader.join import _colour_words
     assert _colour_words("OLD ROSE-GRAPE-PRINTED") == ("OLD ROSE-GRAPE-PRINTED", 4, 0)
     assert _colour_words("LOLUE")[0] == _colour_words("BLVEX")[0] == "BLUE"
+
+
+def test_a_nine_in_sight_of_two_sevens():
+    """31 December 2026, the safety test of our blank: 8.900 / 7.900 went in as 8.700 / 7.700, and nearly every time a look had the 9 in sight."""
+    from packflow.reader.join import _perhaps_nine
+    from packflow.reader.parse import Ink
+    row = lambda gross, net: Row(1, 1, "38", 1, 20, 20, gross, net)
+    clear, near, far = Ink({}, pairs={(8700, 7700): 0.0}), Ink({}, pairs={(8700, 7700): 0.0, (8900, 7700): 5.5}), Ink({}, pairs={(8700, 7700): 0.0, (8900, 7700): 8.5, (8800, 7700): 3.0})
+    assert _perhaps_nine(row(8700, 7700), [clear, clear, near]) and not _perhaps_nine(row(8700, 7700), [clear, far])
+    assert not _perhaps_nine(row(8900, 7900), [near]) and not _perhaps_nine(row(8700, 8000), [near])
