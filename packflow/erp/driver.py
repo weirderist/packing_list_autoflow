@@ -25,7 +25,7 @@ from ..checks import FROM_LIST, IN_ERP, NEW_LIST, NO_QUESTIONS, ORDER_DOUBT, car
 from ..known import HIDDEN, STRANGE_LIST, Entry, Known, by_style, compare, neighbour, not_found, style_of, twins
 from ..older import no_login_try, no_old_windows_bar, own_browser, together
 from ..sheet import Sheet, colour_key
-from .plan import NOT_ORDERED, TYPED, colour_questions, colour_twice, lines_for, nearest_colour, only_colour, order_proven, orders_of, other_colour, other_names, our_colour, quantity_problems, same_style, sizes_proven, size_key, totals_for, wrong_in_request
+from .plan import NOT_ORDERED, TYPED, colour_proven, colour_questions, colour_twice, lines_for, nearest_colour, only_colour, order_proven, orders_of, other_colour, other_names, our_colour, quantity_problems, same_style, sizes_proven, size_key, totals_for, wrong_in_request
 
 TOOLS = (Path(__file__).with_name("page_tools.js")).read_text(encoding="utf-8")
 LIST_PATH = "/JobPackingListMain/JobPackingListMainIndex"
@@ -991,10 +991,10 @@ class Session:
                 mine = twice
                 asks = [question] if question and question not in self._confirmed else []
             elif wrong and (near := nearest_colour(sheet, colours, pieces, self.s.difference_percent)):              # always a question, also when it was answered: the answer changes the sheet itself
-                asks, mine = [same_colour(sheet, near)], near
+                asks, mine = [] if colour_proven(sheet, near, pieces, self.s.difference_percent) else [same_colour(sheet, near)], near
                 sheet = replace(sheet, colour=near)                             # what else there is to ask when the answer is yes
             elif "colour" in sheet.doubts and mine:                             # not read clearly, but one of the ERP's colours: one click
-                asks = [same_colour(sheet, mine)]
+                asks = [] if colour_proven(sheet, mine, pieces, self.s.difference_percent) else [same_colour(sheet, mine)]
             elif "colour" in sheet.doubts:
                 raise SkipSheet(f"This order has the colours {', '.join(colours)} in the ERP. The colour on the sheet could not be read clearly. Write it as the ERP has it")
             elif wrong:

@@ -10,7 +10,7 @@ from difflib import SequenceMatcher
 from itertools import product
 
 from ..checks import box_for, same_colour
-from ..sheet import Row, Sheet, colour_key, same_style
+from ..sheet import ALSO, Row, Sheet, colour_key, colour_words, same_style
 
 def size_key(text: str) -> tuple[int, ...]:
     return tuple(int(n) for n in re.findall(r"\d+", text))
@@ -105,14 +105,24 @@ def our_colour(sheet: Sheet, colours: list[str]) -> tuple[str, str]:
 
 
 def only_colour(sheet: Sheet, colours: list[str], ordered: Mapping[str, dict[tuple[int, ...], int]]) -> Sheet:
-    """The ERP has one colour for the order, but under two names that differ only in a dot: as with any order of one colour, what the sheet says about it is not needed. (31 December 2026: the
+    """The sheet with the colour as the ERP writes it, when only one of its colours has the same words, in any order, or twice. And when the ERP has one colour for the order, but under two names
+    that differ only in a dot, what the sheet says about it is not needed, as with any order of one colour. (31 December 2026: the
     sheet said "lt grey / ecru", the ERP LIGHT GREY/ECRU with and without a dot, and five attempts of an office ended with "Write the colour as the ERP has it".) Which of the two: colour_twice(); here the one with the nearest
     number of pieces, for its question."""
-    if len({colour_key(c) for c in colours}) > 1 or colour_key(sheet.colour) == colour_key(colours[0]):
+    names: dict[str, list[str]] = {}
+    for c in colours:
+        names.setdefault(colour_key(c), []).append(c)
+    if colour_key(sheet.colour) in names:
+        return sheet
+    said = colour_words(sheet.colour)
+    if len(said) % 2 == 0 and said[:len(said) // 2] == said[len(said) // 2:]:                    # both names of it, one after the other
+        said = said[:len(said) // 2]
+    same = [some for some in names.values() if said and sorted(colour_words(some[0])) == sorted(said)] if len(names) > 1 else [*names.values()]
+    if len(same) != 1:
         return sheet
     packed = sum(r.total for r in sheet.rows)
-    near = min(colours, key=lambda c: abs(sum(ordered.get(c, {}).values()) - packed))
-    return replace(sheet, colour=near, doubts=[d for d in sheet.doubts if d != "colour"])
+    near = min(same[0], key=lambda c: abs(sum(ordered.get(c, {}).values()) - packed))
+    return replace(sheet, colour=near, doubts=[d for d in sheet.doubts if d != "colour" or len(names) > 1])
 
 
 def colour_twice(sheet: Sheet, colours: list[str], ordered: dict[str, dict[tuple[int, ...], int]], percent: int) -> tuple[str, str]:
@@ -132,17 +142,21 @@ def colour_twice(sheet: Sheet, colours: list[str], ordered: dict[str, dict[tuple
     return mine, f"Order {sheet.order} has this colour {'twice' if len(alike) == 2 else f'{len(alike)} times'} in the ERP: {names}. To choose the other one, write it exactly like that. Is it {sheet.colour}?"
 
 
-SHORT = {"LT": "LIGHT", "LGT": "LIGHT", "DK": "DARK", "DRK": "DARK"}       # as the offices write them
+def colour_proven(sheet: Sheet, name: str, ordered: Mapping[str, dict[tuple[int, ...], int]], percent: int) -> bool:
+    """Every size is packed as it was ordered in this colour and in no other one of the order: then a name that is nearly the same needs no question."""
+    if any(d in ("size", "pieces", "line") for r in sheet.rows for d in r.doubts):
+        return False
+    return {colour_key(c) for c, of in ordered.items() if order_proven(sheet, of, percent)} == {colour_key(name)}
 
 
 def nearest_colour(sheet: Sheet, colours: list[str], ordered: Mapping[str, dict[tuple[int, ...], int]] | None = None, percent: int = 0) -> str:
     """The one colour of the order that the sheet most likely means, to ask a person about; "" when none is close or two are. Words that all colours of the order have say nothing: in
     HORTENSIA-SAND-PRINTED and OCHRE-SAND-PRINTED only the first one counts. When the name does not tell, the pieces do, if every size is packed as it was ordered in one colour only (`ordered`:
     colour -> size -> pieces)."""
-    words = {c: re.findall(r"[A-Z0-9]+", c.upper()) for c in colours}
+    words = {c: [ALSO.get(word, word) for word in re.findall(r"[A-Z0-9]+", c.upper())] for c in colours}
     shared = set.intersection(*map(set, words.values())) if len(words) > 1 else set()
     alike = lambda a, b: SequenceMatcher(None, a, b, autojunk=False).ratio()
-    mine = [SHORT.get(word, word) for word in re.findall(r"[A-Z0-9]+", sheet.colour.upper())]
+    mine = [ALSO.get(word, word) for word in re.findall(r"[A-Z0-9]+", sheet.colour.upper())]
     for word in sorted(shared):
         near = max(mine, key=lambda m: alike(m, word), default="")
         if near and alike(near, word) >= 0.6:

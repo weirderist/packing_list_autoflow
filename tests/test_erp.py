@@ -12,7 +12,7 @@ import pytest
 from packflow.checks import NEW_LIST, answer_to, check, same_colour, too_heavy
 from packflow.erp import ErpSettings, Session, StopBatch
 from packflow.erp.driver import TOOLS, SkipSheet, list_rows, shape, understood
-from packflow.erp.plan import colour_questions, colour_twice, lines_for, nearest_colour, only_colour, orders_of, other_names, our_colour, quantity_problems, same_style, totals_for
+from packflow.erp.plan import colour_proven, colour_questions, colour_twice, lines_for, nearest_colour, only_colour, orders_of, other_names, our_colour, quantity_problems, same_style, totals_for
 from packflow.sheet import Row, Sheet
 from practice_erp.server import PracticeErp
 
@@ -375,6 +375,24 @@ def test_what_the_sheet_says_does_not_matter_when_the_erp_has_one_colour_under_t
     erp.orders["DEMO-JOB-00010"] = twice({"GREY/SAND": {"36": 90, "38": 90, "40": 90}, "GREY/SAND.": {"36": 20, "38": 21, "40": 20}})
     got = run(settings, mossy(says, doubts=doubts), confirmed=["Entered anyway: the values as they stand in the table"] if doubts else ())
     assert got.state == "entered" and {r["colour"] for r in erp.saved[-1]["rows"]} == {"GREY/SAND."}, got
+
+
+@pytest.mark.parametrize("says, colours, found", [
+    ("lt. grey ecru", ["LIGHT GREY/ECRU", "DARK GREY/ECRU"], "LIGHT GREY/ECRU"), ("Ecru, Light Grey", ["LT.GREY-ECRU.", "DK.GREY-ECRU"], "LT.GREY-ECRU."), ("dark green", ["BEIGE", "DK.GREEN"], "DK.GREEN"),
+    ("LTGREY", ["LIGHT GREY", "GREY"], "LIGHT GREY"), ("white", ["2XWHITE", "WHITE.."], "WHITE.."), ("navy ecru stripe", ["NAVY/ECRU-STRIPED", "RED/ECRU-STRIPED"], "NAVY/ECRU-STRIPED"),
+    ("Light Grey/Ecru,Light Grey/Ecru.", ["LIGHT GREY/ECRU", "NAVY"], "LIGHT GREY/ECRU"), ("BLACK-WHITE", ["WHITE-BLACK", "BLACK/WHITE"], "BLACK/WHITE"),
+    ("GREY", ["LIGHT GREY", "DARK GREY"], ""), ("", ["RED", "BLUE"], "")])
+def test_a_colour_in_any_form_is_the_one_of_the_erp(says, colours, found):
+    """31 December 2026, the owner: "no matter how they are formatted with a dot or a comma ... even if they give lt. grey ecru it should take it"."""
+    assert our_colour(only_colour(mossy(says), colours, {}), colours)[0] == found
+
+
+def test_a_colour_that_is_nearly_the_same_needs_no_question_when_the_pieces_prove_it(erp, settings):
+    erp.orders["DEMO-JOB-00010"] = twice({"MOSS GREEN": {"36": 90, "38": 90, "40": 90}, "OCHRE": {"36": 20, "38": 21, "40": 20}})
+    got = run(settings, mossy("OCHPF"))
+    assert got.state == "entered" and {r["colour"] for r in erp.saved[-1]["rows"]} == {"OCHRE"}, got
+    ordered = {"MOSS GREEN": {(36,): 20, (38,): 20, (40,): 20}, "OCHRE": {(36,): 20, (38,): 21, (40,): 20}}
+    assert not colour_proven(mossy(), "OCHRE", ordered, 10) and colour_proven(mossy(), "OCHRE", {**ordered, "MOSS GREEN": {(36,): 90, (38,): 20, (40,): 20}}, 10)
 
 
 def test_the_colours_to_choose_from_stand_in_quotes():

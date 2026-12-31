@@ -79,9 +79,27 @@ def right_colour(text: str) -> str:
     return re.sub(r"[A-Z0-9]+", right, text.upper()) if text else text
 
 
+# Short and other ways to write one word, as the offices and the ERP itself use them side by side: "lt. grey" and LIGHT GREY, DK.RED and DARK RED, PRINT and PRINTED (31 December 2026).
+ALSO = {"LT": "LIGHT", "LGT": "LIGHT", "LITE": "LIGHT", "DK": "DARK", "DRK": "DARK", "GRAY": "GREY", "GRY": "GREY", "BLK": "BLACK", "WHT": "WHITE", "NVY": "NAVY", "YLW": "YELLOW", "GRN": "GREEN",
+        "BRN": "BROWN", "PNK": "PINK", "MEL": "MELANGE", "PRINT": "PRINTED", "PRINTS": "PRINTED", "PRT": "PRINTED", "PRTD": "PRINTED", "STRIPE": "STRIPED", "STRIPES": "STRIPED", "STR": "STRIPED",
+        "DOT": "DOTS", "DOTTED": "DOTS", "TURQ": "TURQUOISE", "TURQUIOSE": "TURQUOISE", "MOTTED": "MOTTLED"}
+_TOGETHER = re.compile(r"(LT|LIGHT|DK|DARK)([A-Z]{3,})")
+
+
+def colour_words(text: str) -> list[str]:
+    """The words of a colour, each in one spelling, whatever stands between them: "Lt.Grey/Ecru." is LIGHT, GREY, ECRU."""
+    out = []
+    for word in re.findall(r"[A-Z]+|\d+", text.upper()):
+        if (m := _TOGETHER.fullmatch(word)) and (ALSO.get(m[2], m[2]) in WORDS or m[2] in MORE_WORDS):        # LTGREY
+            out.append(ALSO.get(m[1], m[1]))
+            word = m[2]
+        out.append(ALSO.get(word, word))
+    return out
+
+
 def colour_key(text: str) -> str:
-    """Two spellings of one colour are the same: "Red - Navy" is "RED NAVY"."""
-    return "".join(c for c in text.upper() if c.isalnum())
+    """Two spellings of one colour are the same: "Red - Navy" is "RED NAVY", and "LT.GREY" is "Light Grey"."""
+    return "".join(colour_words(text))
 
 
 _LOOKALIKE = str.maketrans("SOIZBG", "501286")
