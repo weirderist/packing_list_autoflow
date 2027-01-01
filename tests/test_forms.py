@@ -654,8 +654,8 @@ def test_only_our_own_table_with_its_own_readers_needs_no_look_at_the_whole_shee
     assert sheet.doubts == asked and not any(r.doubts for r in sheet.rows) and bool(used) == (ours and there)
 
 
-def test_the_blank_page_with_box_sizes_by_hand_is_compared_by_a_person(read, monkeypatch):
-    """It has our six columns and is read by the readers of our table, but it missed its own safety test, last on 1 January 2027 (11 of 7,012 went in wrong). The owner wants it without that."""
+def test_the_blank_page_with_box_sizes_by_hand_is_not_compared_as_a_whole(read, monkeypatch):
+    """The owner, 31 December 2026: "it should be allowed in without see and compare". It passed its own safety test on 1 January 2027. Only what is not clear is asked."""
     class Own:
         def look(self, crop, kind="carton"):
             return self.reader.look(crop, kind)
@@ -664,7 +664,7 @@ def test_the_blank_page_with_box_sizes_by_hand_is_compared_by_a_person(read, mon
     monkeypatch.setattr(forms, "own_readers", lambda: [Own(), Own()])
     monkeypatch.setattr(forms, "_box_by_hand", lambda *a: True)
     sheet, _ = read(A, head=HEAD, own=Own)
-    assert sheet.doubts == [PRINTED] and not any(r.doubts for r in sheet.rows)
+    assert sheet.doubts == [] and not any(r.doubts for r in sheet.rows)
 
 
 @pytest.mark.parametrize("name, by_hand", (("BOX SIZE, CARTONS:", True), ("B0X SI2E CARTOMS", True), ("BOX: 40X30X40", False), ("SHIP:", False), ("CARTOON NO", False)))

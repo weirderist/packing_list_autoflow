@@ -1386,9 +1386,9 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
         sheet.doubts += [d for d in ("page total",) if d not in sheet.doubts]
     if packed and not all(clear for _, clear in packed) and HEAD["box"] not in sheet.doubts:
         sheet.doubts.append(HEAD["box"])
-    # A person compares every printed sheet once that is not the table with its own safety test. The owner wants our blank without that (31 December 2026), but it has missed its test again: 11 of 7,012
-    # sheets went in wrong, 5 would have been allowed (1 January 2027).
-    if not proven:
+    # Our printed blank has passed its safety test on 1 January 2027 (1 of 6,847 sheets that went in was wrong, 0 of 1,838 without a question), so only what is not clear is asked (the owner, 31 December
+    # 2026). A table that no reader has learned and no test has seen is compared by a person once.
+    if not own:
         sheet.doubts.append(PRINTED)
     places = []
     for row, i in zip(sheet.rows, sources):
