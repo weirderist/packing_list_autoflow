@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from itertools import permutations, product as every_way
 
@@ -208,6 +208,18 @@ def straight(photo: np.ndarray, page: Page) -> Page:
     return again if len(uprights(again)) > max(COLUMNS, len(uprights(page)) - 1) else page
 
 
+def from_above(photo: np.ndarray) -> Page | None:
+    """A form on a photo that was taken at an angle, see square.py. None when no form is seen then either."""
+    from .square import square
+    if (flat := square(photo)) is None:
+        return None
+    try:
+        page = straight(flat, straighten(flat))
+    except PhotoError:
+        return None
+    return page if is_form(page) else None
+
+
 def _without_bracket(ids: list[int], stats: np.ndarray) -> list[int]:
     """"1 x 14 => 14 }": the bracket at the end holds two lines together and belongs to one of them only because its middle is there. It made that box twice as high, the writing in it half as big,
     and was read as one more digit: every line under a bracket was asked (an office, 31 December 2026). It is much higher than a digit, and stands behind all other strokes."""
@@ -230,9 +242,10 @@ def _without_bracket(ids: list[int], stats: np.ndarray) -> list[int]:
 
 
 def boxes(page: Page, edges: list[np.ndarray], ink: np.ndarray, braces: Collection[tuple[int, int]] = (),
-          weights: Collection[int] = ()) -> dict[tuple[int, int], tuple[tuple[int, int, int, int], np.ndarray]]:
+          weights: Collection[int] = (), below: tuple[int, int] | None = None) -> dict[tuple[int, int], tuple[tuple[int, int, int, int], np.ndarray]]:
     """(row, column) -> place and crop of what is written in a box. Row k lies above the k-th ruled line. A stroke belongs where its middle is. `braces`: the boxes with "1 x 14 => 14 }", where a
-    bracket at the end is left out. Only there: anywhere else a high last stroke is a digit. `weights`: the columns in which no stroke belongs to two lines: see _cut_apart()."""
+    bracket at the end is left out. Only there: anywhere else a high last stroke is a digit. `weights`: the columns in which no stroke belongs to two lines: see _cut_apart(). `below`: the column of the totals
+    and the last line of the table: what stands under it is not written between the ruled lines, see _in_one_row()."""
     from .blank import _without_rings
     from .lines import _crop, _loose_ends, _strokes
     h, w = ink.shape
@@ -261,11 +274,15 @@ def boxes(page: Page, edges: list[np.ndarray], ink: np.ndarray, braces: Collecti
             continue
         if 0 <= column < len(edges) - 1 and row < len(lower):
             found.setdefault((row, column), []).append(int(i))
+    if below:
+        _in_one_row(found, below, stats, middle)
     out = {}
     for at, ids in found.items():
         ids = [i for i in ids if i not in _loose_ends(np.array(ids), stats)]
         if at in braces:
             ids = _without_bracket(ids, stats)
+        if weights and at[1] == len(edges) - 2:
+            ids = _without_the_tip(ids, stats, float(edges[-1][min(int(middle[ids[0]]), h - 1)]) if ids else 0.0)
         if not any(stats[i, 3] > 0.25 * PITCH for i in ids) and sum(stats[i, 3] > 0.13 * PITCH for i in ids) < 2:      # small print has two signs at least
             continue
         y0, y1 = int(min(stats[i, 1] for i in ids)), int(max(stats[i, 1] + stats[i, 3] for i in ids))
@@ -273,6 +290,39 @@ def boxes(page: Page, edges: list[np.ndarray], ink: np.ndarray, braces: Collecti
         if got:
             out[at] = got
     return out
+
+
+def _without_the_tip(ids: list[int], stats: np.ndarray, wall: float) -> list[int]:
+    """The tip of a check mark beside the table, which reaches over its last line: 3.800 was read as "3-800 R" (2 January 2027). It is small, stands right at the line and far behind the number."""
+    if len(ids) < 3:
+        return ids
+    last = max(ids, key=lambda i: stats[i, 0])
+    rest = [i for i in ids if i != last]
+    x, _, w, h = (int(v) for v in stats[last, :4])
+    return rest if wall - x - w < 0.15 * PITCH and max(w, h) < 0.4 * PITCH and x - max(stats[i, 0] + stats[i, 2] for i in rest) > 0.5 * PITCH else ids
+
+
+def _in_one_row(found: dict[tuple[int, int], list[int]], below: tuple[int, int], stats: np.ndarray, middle: np.ndarray) -> None:
+    """The page total stands anywhere under the table, also across a printed line: of 313 the 33 was in one row and the 1 in the next, the sheet had no total, and a carton 12 that was read as 12 to 22
+    went into the ERP (2 January 2027). Digits whose middles are at the same height are one number, in the row of most of them."""
+    column, last = below
+    at = {i: r for (r, c), ids in found.items() if c == column and r > last for i in ids if 0.25 * PITCH < stats[i, 3] < 1.4 * PITCH and 3 < stats[i, 2] < 1.6 * PITCH}
+    groups: list[list[int]] = []
+    for i in sorted(at, key=lambda i: float(middle[i])):
+        if groups and middle[i] - middle[groups[-1][0]] < 0.4 * PITCH:
+            groups[-1].append(i)
+        else:
+            groups.append([i])
+    for ids in groups:
+        rows = Counter(at[i] for i in ids)
+        if len(rows) == 2:
+            home = max(rows, key=lambda r: (rows[r], -r))
+            for i in ids:
+                if at[i] != home:
+                    found[at[i], column].remove(i)
+                    found[home, column].append(i)
+    for key in [key for key, ids in found.items() if not ids]:
+        del found[key]
 
 
 def _cut_apart(ink: np.ndarray, parts: np.ndarray, stats: np.ndarray, good: np.ndarray, rules: Sequence[float], edges: list[np.ndarray], columns: Collection[int]) -> int:
@@ -305,10 +355,13 @@ def _number_alone(crop: np.ndarray) -> np.ndarray:
     tall = [i for i in range(1, n) if stats[i, 3] > 0.2 * PITCH]
     if len(tall) < 3:
         return crop
-    high, end, many = float(np.median([stats[i, 3] for i in tall])), 0, 0
+    high, end, many, widest = float(np.median([stats[i, 3] for i in tall])), 0, 0, 0
     for i in sorted(tall, key=lambda i: stats[i, 0]):
-        if many >= 2 and stats[i, 0] - end > 0.45 * high:
+        gap = int(stats[i, 0]) - end
+        # Who writes wide has such a gap between all digits: 1056 was 10, and a sheet without its total proves nothing (made-up pages, 2 January 2027)
+        if many >= 2 and gap > 0.45 * high and (gap > 2.2 * max(widest, 1) or gap > 0.9 * high):
             return cv2.copyMakeBorder(crop[:, :end + 4], 0, 0, 0, 8, cv2.BORDER_CONSTANT, value=255)
+        widest = max(widest, gap) if many else 0
         end, many = max(end, int(stats[i, 0] + stats[i, 2])), many + 1
     return crop
 
@@ -453,6 +506,9 @@ def _by_its_names(texts: dict[tuple[int, int], list[str]], names: int, net: int,
             # "40x30x40 = 13" and "TOTAL 497" below an empty row, without a weight, where every line has two: a sum, and no carton (30 December 2026)
             if len(rows) >= 3 and r > rows[-1] + 1 and not filled(r, 4, 5) and all(filled(k, 4, 5) == 2 for k in rows):
                 continue
+            # "1572 | PACKS" below an empty row, with a word in the next column that looks like a weight (2 January 2027): no carton number, no pieces, and exactly what the lines make
+            if len(rows) >= 3 and r > rows[-1] + 1 and not filled(r, 0, 2) and _is_the_sum(number.get((r, 3), ()), [number.get((k, 3), set()) for k in rows]):
+                continue
             rows.append(r)
     if not rows:
         return None
@@ -463,6 +519,36 @@ def _by_its_names(texts: dict[tuple[int, int], list[str]], names: int, net: int,
         last[r] = run
         guessed |= set() if sure else {r}
     return Table(rows, 0, 2, 3, net, 9 - net, own, size=1, last=last, guessed=guessed)
+
+
+def _is_the_sum(totals: Collection[int], lines: Sequence[Collection[int]]) -> bool:
+    """Can the totals of the lines, each as one of the readers saw it, make this number?"""
+    sums = {0}
+    for some in lines:
+        sums = {a + b for a in sums for b in some}
+        if not sums or len(sums) > 5000:
+            return False
+    return bool(sums & {*totals})
+
+
+def _raised(texts: dict[tuple[int, int], list[str]], names: int) -> dict[int, int]:
+    """Our blank: total, net and gross written one row too high or too low, where the total had been written over. The row has both weights and neither carton number nor pieces, the one beside it has
+    these and no weight: they are one line (2 January 2027: it counted as two, and every carton number behind it was wrong). {its row: the row of the line}."""
+    digits = lambda r, c: any(re.search(r"\d", t) for t in texts.get((r, c), ()))
+    half = lambda r: r > names and not any(digits(r, c) for c in (0, 1, 2)) and all(_weights(texts.get((r, c), ())) for c in (4, 5))
+    waits = lambda r: r > names and digits(r, 0) and digits(r, 2) and not digits(r, 4) and not digits(r, 5)
+    out = {}
+    for r in sorted({r for r, _ in texts}):
+        if half(r) and len(line := [k for k in (r - 1, r + 1) if waits(k)]) == 1:
+            out[r] = line[0]
+    return out if len({*out.values()}) == len(out) else {}
+
+
+def _with_raised(cells: dict, raised: Mapping[int, int]) -> dict:
+    """The total and the weights of these rows in the row of their line. What stood there as the total was struck out."""
+    out = {at: cell for at, cell in cells.items() if at[0] not in raised}
+    out.update({(raised[r], c): cell for (r, c), cell in cells.items() if r in raised and c in (3, 4, 5)})
+    return out
 
 
 def _table_rows(texts: dict, number: dict, weight: dict, weighed: list[int], columns: tuple[int, ...], pieces: list[int], anywhere: list[int]) -> list[int]:
@@ -492,9 +578,12 @@ def _how_many(named: Sequence[str], counts: set[int], pieces: list[set[int]], to
     if good:
         return min(good, key=lambda a: (not says(a), a)), True
     shared = [t // b for held in pieces for b in held if b for t in totals if t % b == 0 and 0 < t // b <= 100]
-    for some in (shared, [a for a in counts if a]):
-        if told := [a for a in some if says(a)] or some:
+    counted = [a for a in counts if a]
+    for some in (shared, counted):                                      # what the carton number says too comes first: carton 12 with "1x1" and 11 behind it was 12 to 22 (2 January 2027)
+        if told := [a for a in some if says(a)]:
             return min(told), False
+    if some := shared or counted:
+        return min(some), False
     ends = [int(d[-k:]) - before for t in named if (d := _digits(t)) for k in range(1, len(d) + 1)]
     return min((a for a in ends if 0 < a <= 60), default=1), False
 
@@ -687,13 +776,15 @@ def _by_its_place(rooms: np.ndarray, inside: dict[int, list[int]], written: Call
     return more + head
 
 
-def _boxes_in_rows(cells: dict, end: int, column: int, look: Callable, head: list[tuple[str, np.ndarray]]) -> list[tuple[str, np.ndarray]]:
+def _boxes_in_rows(cells: dict, end: int, column: int, look: Callable, head: list[tuple[str, np.ndarray]], closer: Callable = lambda crop: ()) -> list[tuple[str, np.ndarray]]:
     """The two lines BOX SIZE, CARTONS of our own blank stand in the rows of its table. On a page that leans a little _heading() lost one of them (29 December 2026), and then every small carton was
-    asked. `head`: what _heading() found; its boxes give way only when the rows show more."""
+    asked. `head`: what _heading() found; its boxes give way only when the rows show more. `closer`: every look of all readers, for the two rows right above the names, where nothing but a size
+    can stand: an x like a Greek alpha was a 2 or a 0 for most looks, and the small cartons had no size (two sheets of 2 January 2027)."""
     from .parse import TWO_X
     packed: list[tuple[str, np.ndarray]] = []
+    size = lambda texts: sum(bool(TWO_X.search(t.upper().replace("O", "0"))) for t in texts) >= 2
     for r in range(end):
-        if (r, column) in cells and sum(bool(TWO_X.search(t.upper().replace("O", "0"))) for t in look(cells[r, column][1])) >= 2:
+        if (r, column) in cells and (size(look(cells[r, column][1])) or r >= end - 2 and size(closer(cells[r, column][1]))):
             packed.append(("BOX", cells[r, column][1]))
             if (r, column + 1) in cells:
                 packed.append(("CARTONS", cells[r, column + 1][1]))
@@ -701,6 +792,17 @@ def _boxes_in_rows(cells: dict, end: int, column: int, look: Callable, head: lis
     if many(packed) <= many(head):
         return head
     return [(name, crop) for name, crop in head if name not in ("BOX", "CARTONS")] + packed
+
+
+def _for_children(sizes: Collection[str]) -> dict[str, str]:
+    """Children's sizes, 128/134 and 140/146, on 14 of 279 real lists: a line with them could not be read at all, because a size has two digits everywhere else in the decoder (2 January 2027). Each
+    gets a size of two digits in the same order, 32/34 for 128/134. {} when the page has others."""
+    real = {size for size in sizes if size != '"'}
+    numbers = {size: [int(n) for n in size.split("/")] for size in real if re.fullmatch(r"\d{2,3}/\d{3}", size)}
+    if not real or {*numbers} != real or any(b - a != 6 or a % 6 != 2 or not 92 <= a <= 182 for a, b in numbers.values()):
+        return {}
+    small = lambda n: 20 + (n - 92) // 3
+    return {size: f"{small(a)}/{small(b)}" for size, (a, b) in numbers.items()}
 
 
 def _total_below(page: Page, table: Table, edges: Sequence[np.ndarray]) -> np.ndarray | None:
@@ -1086,7 +1188,14 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
     if len(edges) < COLUMNS + 1:
         return None
     shared: dict = {}
-    cuts = {LOOKS[0]: boxes(page, edges, clean_ink(page, LOOKS[0], shared))}
+    raised: dict[int, int] = {}                                         # a row whose values belong to the line beside it, see _raised()
+    below: tuple[int, int] | None = None
+
+    def cells(cut, braces: Collection[tuple[int, int]] = (), weights: Collection[int] = ()) -> dict:
+        found = boxes(page, edges, clean_ink(page, cut, shared), braces, weights, below)
+        return _with_raised(found, raised) if raised else found
+
+    cuts = {LOOKS[0]: cells(LOOKS[0])}
     crops = {at: [crop for crop in (cell[1], before_bracket(cell[1])) if crop is not None] for at, cell in cuts[LOOKS[0]].items()}
     memory: dict = {}
 
@@ -1119,6 +1228,9 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
     own_pieces, both = len(edges) - 1, -1                               # the number of a column that is not on the paper, for forms with "4 x 16" in one box
     for some in (models[:2], models)[:1 + (len(models) > 2)]:
         texts = seen_by(some, crops)
+        if not raised and (here := _row_of_names(texts, len(edges))) >= 0 and (found := _raised(texts, here)):
+            raised.update(found)
+            cuts[LOOKS[0]], crops, texts = (_with_raised(d, raised) for d in (cuts[LOOKS[0]], crops, texts))
         both = product_column(texts)
         if table := understand(texts if both < 0 else in_two(texts, both, own_pieces), len(edges) - (both < 0), own_pieces if both >= 0 else -1):
             break
@@ -1143,18 +1255,24 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
         if not table:
             return None
     own = own_readers() if by_name or _is_ours(page, table, both, edges, above, printed) else []
-    proven = bool(own) and not cut_at and not by_name and not only_pieces and not _not_the_tested_one(page, table, above, printed)
+    proven = bool(own) and not raised and not cut_at and not by_name and not only_pieces and not _not_the_tested_one(page, table, above, printed)
     readers = [*own, *models[2:4]] if own else models                   # who reads the values; the printed names stay with the readers that know them
     tidy = bool(own) and not proven                                     # the table with its own safety test is read exactly as it was tested
     cartons_of = {r: table.last[r] - (table.last[table.rows[k - 1]] if k else 0) for k, r in enumerate(table.rows)}
+    below = (table.total, table.rows[-1]) if tidy else None
     weights = () if proven else tuple(c for c in (table.gross, table.net) if c >= 0)
     if weights:                                                         # a 7 that touches the 6 of the line below, see _cut_apart()
-        for at, cell in boxes(page, edges, clean_ink(page, LOOKS[0], shared), weights=weights).items():
-            if at[1] in weights and at[0] in table.rows and cell[0] != cuts[LOOKS[0]].get(at, (None,))[0]:
+        again = cells(LOOKS[0], weights=weights)
+        under_it = lambda at: below and at[1] == table.total and at[0] > table.rows[-1]
+        for at in [at for at in cuts[LOOKS[0]] if under_it(at) and at not in again]:       # a piece of the page total that went to the rest of it
+            for some in (cuts[LOOKS[0]], crops, texts):
+                some.pop(at, None)
+        for at, cell in again.items():
+            if under_it(at) or at[1] in weights and at[0] in table.rows and cell[0] != cuts[LOOKS[0]].get(at, (None,))[0]:       # the 1 in the middle of 313 changes no place
                 cuts[LOOKS[0]][at], crops[at], texts[at] = cell, [cell[1]], looks(cell[1], models[:2])
     braces: set[tuple[int, int]] = set()
     if tidy and both >= 0:                                              # the lines under a bracket once more, without it
-        for (r, c), cell in boxes(page, edges, clean_ink(page, LOOKS[0], shared), {(r, both) for r in table.rows if r not in cut_at}).items():
+        for (r, c), cell in cells(LOOKS[0], {(r, both) for r in table.rows if r not in cut_at}).items():
             if c == both and r in cartons_of and r not in cut_at and cell[0] != cuts[LOOKS[0]].get((r, c), cell)[0]:
                 seen = looks(cell[1], models[:2])
                 if any(_adds_up(t, cartons_of[r]) for t in seen):       # the long stroke of a 4 is no bracket: 1x14 was 1x1 without it, and only this showed it
@@ -1223,7 +1341,7 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
     top = page.rules[table.rows[0] - 2] if table.rows[0] > 1 else max(0.0, page.rules[0] + (table.rows[0] - 2) * (page.rules[1] - page.rules[0]))
     head = _heading(page, top, clean_ink(page, LOOKS[0], shared), lambda crop: looks(crop, models), edges if proven else (), edges if tidy else ())
     if tidy and both > 0:
-        head = _boxes_in_rows(cuts[LOOKS[0]], table.rows[0] - 1, both, lambda crop: looks(crop, small, ("header",)), head)
+        head = _boxes_in_rows(cuts[LOOKS[0]], table.rows[0] - 1, both, lambda crop: looks(crop, small, ("header",)), head, lambda crop: looks(crop, models))
     packed, by_box, lost = [], {}, {}
     for name, crop in head:
         if name in ("BOX", "CARTONS"):
@@ -1284,12 +1402,17 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
                     marks.add(r)
                 above = "" if here == '"' else here
 
+    stands_for = _for_children(plain_size.values())
+    for r in table.rows if stands_for else ():                          # beside such sizes no reader of lines can make anything of one that is not plain: the line is read without it, and the size is asked
+        if r not in plain_size:
+            unsure[r].append("size")
+
     def cell_of(look: int, r: int, c: int) -> tuple | None:
         if (r, c) in under:
             return under[r, c]
         cut = LOOKS[look].cut
         if cut not in cuts:
-            cuts[cut] = _apart(boxes(page, edges, clean_ink(page, cut, shared), braces, weights), both, cut_at)
+            cuts[cut] = _apart(cells(cut, braces, weights), both, cut_at)
         return cuts[cut].get((r, c))
 
     def box(look: int, model, r: int, c: int) -> tuple[np.ndarray, Text] | None:
@@ -1307,7 +1430,7 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
         a, b = first[r], table.last[r]
         dash, by, is_ = _printed("-"), _printed("x"), _printed("=")
         own = _printed(f"{a}" if a == b else f"{a}-{b}")
-        what = _printed(size[r] or '"') if beside else _printed(table.sizes[held[r]] or '"') if table.sizes else _printed(plain_size[r]) if r in plain_size else box(look, model, r, table.size) or _printed('"') if table.size >= 0 else None
+        what = _printed(size[r] or '"') if beside else _printed(table.sizes[held[r]] or '"') if table.sizes else _printed(stands_for.get(plain_size[r], plain_size[r])) if r in plain_size else _printed('"') if stands_for else box(look, model, r, table.size) or _printed('"') if table.size >= 0 else None
         in_one = both >= 0 and (table.count, held[r]) == (both, own_pieces)
         done = solved.get(r)
         printed_box = {both: f"{done.way.cartons}x{done.way.pieces}", table.count: str(done.way.cartons), held[r]: str(done.way.pieces), table.total: str(done.way.total)} if done else {}
@@ -1361,6 +1484,9 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
         return size.get(r) or (table.sizes.get(held[r], "") if table.sizes else _size_in(texts.get((r, table.size), ())) if table.size >= 0 else "")
 
     sheet, sources = in_stages(kinds, see, max(1, len(readers) // 2), development, orders, FIRST, LONGEST, table=bool(own))
+    back = {stand_in: size for size, stand_in in stands_for.items()}
+    for row in sheet.rows:
+        row.size = back.get(row.size, row.size)
     if own and HEAD["order"] not in sheet.doubts:                       # only the readers of the table have seen this number. Both took an 8 for a 2 once, and that was a real order too
         seen = [_digits(text) for name, crop in head if _name_in(name) == "order" for text in looks(crop, models[:2], ("header",))]
         if sheet.order not in seen:
@@ -1428,6 +1554,9 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
             sheet.doubts.append(HEAD["box"])
     else:
         settle(sheet, votes_of(rows_at), whole_page, lambda k, s: _same_cartons(texts.get((rows_at[k], table.cartons), ()), s.first, s.last))
+    for r, row in zip(rows_at, sheet.rows):
+        if r in raised.values() and LINE not in row.doubts:             # two rows of the paper made this line: a person looks at it
+            row.doubts.append(LINE)
     for i in _of_another_box(sheet.rows, sheet.box) if own else ():
         if NAMES["gross"] not in sheet.rows[i].doubts:
             sheet.rows[i].doubts.append(NAMES["gross"])
@@ -1595,6 +1724,9 @@ def _with_a_comma(text: str, first: int, last: int) -> bool:
 
 
 def _pair_in(text: str, first: int, last: int) -> tuple[int, int] | None:
+    whole = re.fullmatch(r"\W*(0\d)(0\d|\d\d)\W*", text.upper().replace("O", "0"))             # "0307" is 03-07 without its dash: no carton number of four digits begins with a 0 (2 January 2027)
+    if whole and 0 < int(whole[1]) <= int(whole[2]):
+        return int(whole[1]), int(whole[2])
     return (first, last) if _with_a_comma(text, first, last) else numbers_in(text)
 
 

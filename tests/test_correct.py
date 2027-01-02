@@ -452,6 +452,8 @@ def test_enter_anyway_is_not_stopped_by_a_box_size_that_was_misread():
     sheet.box, sheet.doubts = "40x30x40", []                                                 # one of the two printed sizes was not seen at all, and the other was clear
     rec, form = record(sheet), correct.as_form(record(sheet))
     assert anyway(rec, form)[0].box == "40x30x40, 40x30x20"
+    for typed in ("40x30x20, 40x30x20", "40x30x20", "40x30x40"):                             # a person typed one of the two usual sizes, and was refused three times (2 January 2027)
+        assert anyway(rec, {**form, "box": typed})[0].box == "40x30x40, 40x30x20"
     sheet.box, sheet.doubts = "40x30x40, 40x30x90", ["box size"]                             # the larger number would have made 40x30x40 the small carton
     rec, form = record(sheet), correct.as_form(record(sheet))
     assert anyway(rec, form)[0].box == "40x30x40, 40x30x20"

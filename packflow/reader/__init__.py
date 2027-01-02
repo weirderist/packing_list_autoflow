@@ -12,7 +12,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import paths
-from ..sheet import BLANK, MISSED, Sheet
+from ..checks import FROM_LIST, ONE_ORDER
+from ..sheet import BLANK, MISSED, PRINTED, Sheet
 
 
 class ReaderError(Exception):
@@ -27,6 +28,7 @@ class Reading:
     row_boxes: list[tuple[int, int, int, int]] = field(default_factory=list)    # x, y, width, height on it, one per row
 
 
+HEAD = {"order": "order number"}        # as parse.HEAD, which is loaded with the first photo
 SAMPLE = 8              # carton lines that are read to see which side of a page is up
 SEARCH = 8.0            # seconds for trying the other sides
 MISSING = "The files for reading handwriting are missing. Install the program again."
@@ -79,7 +81,7 @@ def read_photo(path: str | Path, development: bool = False, orders: dict[str, li
     """Reads one photo. `development` lets a single recogniser through; the program itself never sets it. `orders`: the ERP's orders and their styles."""
     models = load_models()
     from .blank import straighten_blank
-    from .forms import cut_off, is_form, level, read_form, straight, upside_down
+    from .forms import cut_off, from_above, is_form, level, read_form, straight, upside_down
     from .prepare import PhotoError, judge, load, straighten    # OpenCV is loaded with the first photo, not with the program
 
     try:
@@ -92,7 +94,7 @@ def read_photo(path: str | Path, development: bool = False, orders: dict[str, li
     except PhotoError as e:
         page, lost = None, str(e)
     if page is None or not is_form(page):
-        page = level(photo) or page                             # a form on a photo that was held askew
+        page = level(photo) or from_above(photo) or page        # a form on a photo that was held askew, or taken at an angle
     if page is None:
         if (reason := judge(photo)) != lost:
             return Reading(retake=reason)
@@ -105,6 +107,13 @@ def read_photo(path: str | Path, development: bool = False, orders: dict[str, li
         for turn in (False, True):
             side = upside_down(page) if turn else page
             if read := read_form(side, models, development, orders):
+                if _heading_failed(read[0]) and (again := vars(side).get("photo")) is not None and (flat := from_above(again)) is not None:
+                    for way in (flat, upside_down(flat)):
+                        if other := read_form(way, models, development, orders):
+                            if _better(read[0], other[0]):
+                                return Reading(other[0], None, _keep(way.image, path), other[1])
+                            _order_from(read[0], other[0])
+                            break
                 return Reading(read[0], None, _keep(side.image, path), read[1])
         if side := cut_off(page):
             return Reading(retake=f"The page is cut off at the {side}. Take the photo again with the whole page in it.", page=_keep(page.image, path))
@@ -116,6 +125,26 @@ def read_photo(path: str | Path, development: bool = False, orders: dict[str, li
     if read is None:
         return Reading(retake="No carton lines were found. Take the photo again with the whole page in it.", page=kept)
     return Reading(read[0], None, kept, read[1])
+
+
+def _heading_failed(sheet: Sheet) -> bool:
+    """Was our blank not known by its printed names, or is its order number open? On a photo that was taken at an angle the small rows of the heading suffer first, and turned flat they can often be
+    read (three of 50 office photos, 2 January 2027). To read every form like that was no better: 179 instead of 169 of 710 lines asked."""
+    return PRINTED in sheet.doubts or HEAD["order"] in sheet.doubts
+
+
+def _better(one: Sheet, other: Sheet) -> bool:
+    """The second reading counts as a whole only when it knows the printed form, and the first did not. Never because it asks less: who chooses like that chooses mistakes."""
+    return PRINTED in one.doubts and PRINTED not in other.doubts
+
+
+def _order_from(sheet: Sheet, other: Sheet) -> None:
+    """The order number of the second reading, when it is clear there, the same form, and the first reading has seen the same number without being sure."""
+    if PRINTED not in sheet.doubts and HEAD["order"] in sheet.doubts and HEAD["order"] not in other.doubts and sheet.order and sheet.order == other.order:
+        sheet.doubts = [d for d in sheet.doubts if d not in (HEAD["order"], ONE_ORDER)]
+        if "style" in other.doubts or not other.style:
+            return
+        sheet.style, sheet.doubts = other.style, [d for d in sheet.doubts if d not in ("style", FROM_LIST)]
 
 
 def _right_way_up(photo, straighten: Callable, models: list):

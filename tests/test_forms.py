@@ -978,3 +978,132 @@ def test_a_slip_with_one_digit_more_is_no_arrow_head():
     assert forms.own_products(["1.3", "13", "13", "193"], {3}) == ["1.3", "13", "13", "193"] and forms.own_products(["108", "181", "111", "181"], {8}) == ["108", "181", "111", "181"]
     assert forms.own_products(["534", "34", "341", "5341"], {34}) == ["34"] * 4                          # one look saw 34 by itself: the others have the head or the hook in it
     assert forms.own_products([], {3}) == [] and forms.own_products(["", "7"], {3}) == ["", "7"]
+
+
+def from_below(img: np.ndarray, top: float) -> np.ndarray:
+    """A photo with the phone held low: the far side of the page is narrower."""
+    img = cv2.copyMakeBorder(img, 60, 60, 60, 60, cv2.BORDER_CONSTANT, value=(90, 120, 110))
+    h, w = img.shape[:2]
+    to = np.float32([[w * top, 0], [w * (1 - top), 0], [w, h], [0, h]])
+    return cv2.warpPerspective(img, cv2.getPerspectiveTransform(np.float32([[0, 0], [w, 0], [w, h], [0, h]]), to), (w, h), borderValue=(90, 120, 110))
+
+
+@pytest.mark.parametrize("top", [0.10, 0.17])
+def test_a_form_photographed_from_below_gets_all_its_columns_back(top):
+    """2 January 2027: three of seven upright lines were lost, the page was read like a notebook page, and every line of a clearly written sheet was asked."""
+    page = forms.from_above(from_below(drawn(), top))
+    assert page is not None and len(forms.uprights(page)) == len(WIDE) and abs(forms.lean(page)) < 0.01
+    steps = np.diff(page.rules)
+    assert steps.max() - steps.min() <= 6                                # the rows are evenly far apart again
+
+
+def test_a_notebook_page_is_not_turned_into_a_form():
+    from tests.test_reader_prepare import page
+    assert forms.from_above(page()) is None
+
+
+def test_a_page_total_across_a_printed_line_is_one_number():
+    """2 January 2027: the 33 of 313 was in one row and the 1 in the next. The sheet had no total, and nothing contradicted carton 12 when it was read as 12 to 22."""
+    img = drawn()
+    cv2.putText(img, "3 3", (WIDE[3] + 30, 240 + 60 * 11 + 14), cv2.FONT_HERSHEY_SIMPLEX, 1.1, PEN, 3, cv2.LINE_AA)
+    cv2.putText(img, "1", (WIDE[3] + 52, 240 + 60 * 11 + 26), cv2.FONT_HERSHEY_SIMPLEX, 1.0, PEN, 3, cv2.LINE_AA)
+    page = straighten(img)
+    edges, ink = forms.uprights(page), lines.clean_ink(page)
+    apart = forms.boxes(page, edges, ink)
+    last = max(r for r, c in apart if c == 4)                            # the last line of the table: only lines have weights
+    below = lambda found: sorted(r for r, c in found if c == 3 and r > last)
+    assert len(below(apart)) == 2
+    whole = forms.boxes(page, edges, ink, below=(3, last))
+    assert len(below(whole)) == 1 and {at for at in whole if at[0] <= last} == {at for at in apart if at[0] <= last}
+
+
+def test_two_sums_below_each_other_stay_two():
+    img = drawn()
+    for k, text in enumerate(("313", "297")):
+        cv2.putText(img, text, (WIDE[3] + 30, 240 + 60 * (11 + k) - 14), cv2.FONT_HERSHEY_SIMPLEX, 0.95, PEN, 3, cv2.LINE_AA)
+    page = straighten(img)
+    edges, ink = forms.uprights(page), lines.clean_ink(page)
+    last = max(r for r, c in forms.boxes(page, edges, ink) if c == 4)
+    assert len([1 for r, c in forms.boxes(page, edges, ink, below=(3, last)) if c == 3 and r > last]) == 2
+
+
+def test_a_carton_number_comes_before_a_count_that_nothing_proves():
+    """2 January 2027: "1x11" was read as 1x1, 11 stood beside it, and carton 12 became 12 to 22: 11 cartons. It went into the ERP with Enter anyway."""
+    assert forms._how_many(["12", "12"], {1}, [{1}], {11}, 11) == (1, False)
+    assert forms._how_many(["12-22", "1222"], {1}, [{1}], {11}, 11) == (11, False)
+    assert forms._how_many(["?"], {1}, [{1}], {11}, 11) == (11, False)   # nothing says which: as before, and it is asked
+
+
+NAMES = [["CARTOONNO"], ["SIZE"], ["CARTOONXPCS"], ["TOTAL"], ["NETWT"], ["GROSSWT"]]
+
+
+def test_weights_written_one_row_too_high_belong_to_the_line_beside_them():
+    """2 January 2027: the total had been written over, so the right one and both weights stood in the empty row above. It counted as a carton, and every number behind it was wrong."""
+    texts = {(9, c): some for c, some in enumerate(NAMES)}
+    lines_ = {10: ("1-7", "36", "7X50", "350", "8.000", "9.000"), 12: ("", "", "", "432", "8.600", "9.600"), 13: ("8-16", "38", "9X48", "878", "", ""), 14: ("17", '"', "1X6", "6", "1.000", "1.700")}
+    texts.update({(r, c): [t, t] for r, line in lines_.items() for c, t in enumerate(line) if t})
+    assert forms._raised(texts, 9) == {12: 13}
+    moved = forms._with_raised(texts, {12: 13})
+    assert moved[13, 3] == ["432"] * 2 and moved[13, 5] == ["9.600"] * 2 and moved[13, 0] == ["8-16"] * 2 and not any(r == 12 for r, _ in moved)
+    assert forms._raised({at: some for at, some in texts.items() if at[0] != 13}, 9) == {}                       # nobody waits for them
+    assert forms._raised({**texts, (13, 4): ["8.600"] * 2}, 9) == {}                                             # the line has a weight of its own
+
+
+def test_the_page_total_with_a_word_beside_it_is_no_carton():
+    """2 January 2027: "1572 | packs", and the word was read as 10CR and 005."""
+    rows = [("1", "36", "1X28", "28", "8.400", "9.400"), ("2", "36", "1X21", "21", "6.300", "7.300"), ("3", "38", "1X26", "26", "8.600", "9.600")]
+    texts = {(10 + r, c): [t, t] for r, line in enumerate(rows) for c, t in enumerate(line)}
+    at = lambda total: forms._by_its_names(forms.in_two({**texts, (15, 3): [total] * 2, (15, 4): ["10CR", "005"]}, 2, 6), 9, 4, 6).rows
+    assert at("75") == [10, 11, 12]
+    assert at("74") == [10, 11, 12, 15]                                  # another number: a person sees it
+
+
+def test_children_sizes_get_a_stand_in_of_two_digits():
+    """2 January 2027: 128/134 stands on 14 of 279 real lists, and no line with it could be read."""
+    some = forms._for_children(["128/134", '"', "140/146", "176/182"])
+    assert list(some) == sorted(some) or len(some) == 3
+    assert some == {"128/134": "32/34", "140/146": "36/38", "176/182": "48/50"}
+    for other in (["36/38", "40/42"], ["128/134", "36/38"], ['"'], [], ["128/132"], ["129/135"]):
+        assert forms._for_children(other) == {}
+
+
+def test_a_number_written_in_one_stroke_is_no_ring():
+    """2 January 2027: the 28 of 128/134 and a wide 8 were wiped out, because they are closed and round like a ring around a carton number."""
+    from packflow.reader.blank import _without_rings
+    on = np.zeros((400, 2000), np.uint8)
+    for k in range(6):
+        cv2.putText(on, "1", (60 + 40 * k, 60), cv2.FONT_HERSHEY_SIMPLEX, 1.0, 1, 3)
+    plain = on.copy()
+    cv2.ellipse(on, (200, 150), (34, 15), 0, 0, 360, 1, 5)
+    cv2.ellipse(on, (200, 180), (34, 15), 0, 0, 360, 1, 5)               # a wide 8
+    assert (_without_rings(on, PITCH, 1.35) == on).all()
+    ring = plain.copy()
+    cv2.ellipse(ring, (200, 200), (44, 34), 0, 0, 360, 1, 4)
+    cv2.putText(ring, "7", (190, 216), cv2.FONT_HERSHEY_SIMPLEX, 1.4, 1, 3)
+    left = _without_rings(ring, PITCH, 1.35)
+    assert not left[160:172, 190:210].any() and left[184:218, 186:214].any()
+
+
+def test_a_check_mark_beside_the_table_is_no_part_of_the_weight():
+    stats = np.array([[0, 0, 0, 0, 0], [800, 20, 30, 46, 300], [840, 22, 28, 44, 300], [875, 22, 28, 44, 300], [1010, 24, 14, 20, 60]])
+    assert forms._without_the_tip([1, 2, 3, 4], stats, 1030.0) == [1, 2, 3]
+    stats[4, 0] = 910                                                    # right behind the number: its last digit
+    assert forms._without_the_tip([1, 2, 3, 4], stats, 930.0) == [1, 2, 3, 4]
+
+
+@pytest.mark.parametrize("text, pair", [("0307", (3, 7)), ("0101", (1, 1)), ("03-07", (3, 7)), ("0911", (9, 11)), ("307", (307, 307)), ("0703", None)])
+def test_carton_numbers_with_a_zero_in_front_and_without_their_dash(text, pair):
+    assert forms._pair_in(text, 50, 50) == (pair or forms.numbers_in(text))
+
+
+def test_a_total_written_wide_is_not_cut_short():
+    """2 January 2027, made-up pages: 1056 with wide gaps was read as 10, as if 56 were a word behind it."""
+    def written(*at):
+        crop = np.full((60, 420), 255, np.uint8)
+        for x, sign in at:
+            cv2.putText(crop, sign, (x, 50), cv2.FONT_HERSHEY_SIMPLEX, 1.3, 0, 3)
+        return crop
+    wide = written((8, "4"), (48, "0"), (90, "5"), (133, "6"))
+    assert forms._number_alone(wide) is wide
+    word = written((8, "4"), (34, "0"), (60, "5"), (86, "6"), (180, "P"), (210, "S"))
+    assert forms._number_alone(word).shape[1] < 150

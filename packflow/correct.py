@@ -84,7 +84,9 @@ def judge(record: dict, form: dict, orders: Mapping[str, list[str]] = MappingPro
     for r in sheet.rows:                                                                    # a weight that a person typed is asked when it is unusual: it may be a slip of the keys
         r.firm = before.get((r.first, r.last, r.gross, r.net), False)
     by_weight = ""
-    if not problems and anyway and record["sheet"] and sheet.box == old.box and ("box size" in old.doubts or {*(checks.box_sizes(sheet.box) or [])} <= {*checks.BOXES.values()}) and (by_weight := checks.box_by_weight(sheet)):
+    # Also when the person typed one of the usual boxes: with 40x30x40 for cartons of 1.000 and 0.700 kg "Enter anyway" was refused three times, although only one size fits the other weight (2 January 2027)
+    usual = {*(checks.box_sizes(sheet.box) or [])} <= {*checks.BOXES.values()}
+    if not problems and anyway and record["sheet"] and (usual or sheet.box == old.box and "box size" in old.doubts) and (by_weight := checks.box_by_weight(sheet)):
         sheet.box = by_weight
     if not problems:
         problems = same + checks.check(sheet)

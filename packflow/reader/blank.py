@@ -182,8 +182,17 @@ def _without_rings(on: np.ndarray, pitch: float, least: float = 2.0) -> np.ndarr
             continue
         depth = cv2.distanceTransform(full, cv2.DIST_L2, 5)[2:-2, 2:-2]
         spot = out[y:y + h, x:x + w]
-        spot[(parts[y:y + h, x:x + w] == i) & (depth < 0.13 * h)] = 0
+        rim = (parts[y:y + h, x:x + w] == i) & (depth < 0.13 * h)
+        if least < 2 and not _something_in(np.where(rim, 0, spot) * (full[2:-2, 2:-2] > 0), h):
+            continue
+        spot[rim] = 0
     return out
+
+
+def _something_in(rest: np.ndarray, high: int) -> bool:
+    """Is a number left in this ring? Of a 28 written in one stroke, an 18 and a wide 8 only specks were left: they were the writing itself, and 128/134 was read as 11/34 (2 January 2027)."""
+    n, _, stats, _ = cv2.connectedComponentsWithStats(rest.astype(np.uint8))
+    return any(stats[i, 3] > 0.25 * high for i in range(1, n))
 
 
 def _kinds(parts: np.ndarray, stats: np.ndarray, pitch: float) -> tuple[list[int], list[int], list[int]]:
