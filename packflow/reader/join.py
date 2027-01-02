@@ -106,7 +106,7 @@ def join(readings: Sequence[Parsed], limit: float = LIMIT, development: bool = F
                 _counted(out.rows, alone.total, looks[::2], looks[1::2], limits_of=D.LIMITS)
         for k, row in enumerate(out.rows):
             row.firm = _plain(row, [p.ink[k] for p in looks])
-            row.nine = _perhaps_nine(row, [p.ink[k] for p in looks])    # see forms.py: only our blank asks about it
+            row.nine = _perhaps_nine(row, [p.ink[k] for p in looks])    # see forms.py: only printed tables ask about it
         clear, lines = not any(r.doubts for r in out.rows), sum(r.total for r in out.rows)
         _join_total(out, readings[::2], readings[1::2], limit, lines if clear else None, table)
         if not clear or TOTAL in out.doubts or out.total != lines or not _proves(readings[::2], readings[1::2], lines):

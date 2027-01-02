@@ -1558,13 +1558,13 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
         for row, name in zip(sheet.rows, contradicted(votes_of(rows_at), sheet.rows)):
             if name and NAMES[name] not in row.doubts and LINE not in row.doubts:
                 row.doubts.append(NAMES[name])
-        for row in sheet.rows:                                          # a 9 that looks like a 7: a person sees it at once
-            if getattr(row, "nine", False):
-                row.doubts += [NAMES[f] for f in ("gross", "net") if NAMES[f] not in row.doubts]
         if _box_of_another_weight(sheet) and HEAD["box"] not in sheet.doubts:
             sheet.doubts.append(HEAD["box"])
     else:
         settle(sheet, votes_of(rows_at), whole_page, lambda k, s: _same_cartons(texts.get((rows_at[k], table.cartons), ()), s.first, s.last))
+    for row in sheet.rows:                                              # a 9 that looks like a 7: a person sees it at once. On 14,593 made-up pages of the older table 6 of its 7 wrong weights were one (2 January 2027)
+        if getattr(row, "nine", False):
+            row.doubts += [NAMES[f] for f in ("gross", "net") if NAMES[f] not in row.doubts]
     if own and HEAD["box"] in sheet.doubts and (box := _box_by_its_weights(sheet, box_looks)):
         old, sheet.box = sheet.box.split(", "), box
         sheet.by_box = {size if size in box else min((new for new in box.split(", ") if new not in old), default=""): n for size, n in sheet.by_box.items()}
