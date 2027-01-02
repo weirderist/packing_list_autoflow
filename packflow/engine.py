@@ -695,8 +695,9 @@ class Engine:
             return False
 
     def _unclear(self) -> set[int]:
-        """Sheets of this batch of which nobody knows whether they were saved."""
-        return {s["id"] for s in self.store.in_state("unsure", batch=self.batch)}
+        """Sheets of which nobody knows whether they were saved. Of every batch: after the ERP window was closed during a save, an office went on with the next photo, and nobody ever looked for the
+        first one in the ERP's list (2 January 2027)."""
+        return {s["id"] for s in self.store.in_state("unsure")}
 
     def _orders_due(self) -> bool:
         """The lists are copied before the first photo is read, and again when they are old or from another address."""

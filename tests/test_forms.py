@@ -1109,3 +1109,31 @@ def test_a_total_written_wide_is_not_cut_short():
     assert forms._number_alone(wide) is wide
     word = written((8, "4"), (34, "0"), (60, "5"), (86, "6"), (180, "P"), (210, "S"))
     assert forms._number_alone(word).shape[1] < 150
+
+
+def test_the_weights_settle_a_box_size_that_was_not_clear():
+    def box(written, bare, looks=(), doubts=()):
+        rows = [Row(i + 1, i + 1, "40", 1, 20, 20, 5000 + b, 5000, [*doubts] if i == 0 else []) for i, b in enumerate(bare)]
+        return forms._box_by_its_weights(Sheet("T10-ABC-DEMO-100", "100000777", "100200", "BLUE", "SEA", None, rows, ["box size"], box=written), looks)
+    both, pair = [1000, 1000, 700, 1000], "40x30x40, 40x30x20"
+    assert box("40x30x70, 40x30x40", both) == pair and box("40x30x52, 40x30x40", both) == pair and box(pair, both) == pair
+    assert box("60x30x40, 60x30x20", [1200, 900, 1200, 1200]) == "60x30x40, 60x30x20"
+    assert box("60x30x40, 60x30x20", [1200, 900, 1200, 1200, 1000]) == "60x30x40, 60x30x20"          # one line with another weight is asked by itself
+    assert box("40x40x40, 40x30x20", both) == "" and box("40x40x20, 40x30x40", both) == ""            # there are such boxes
+    assert box("40x30x30, 40x30x40", both) == "" and box("60x30x44, 60x30x20", [1200, 900, 1200, 1200]) == ""
+    assert box("40x30x70, 40x30x40", [1000, 1000, 1000]) == ""                                        # no small carton: which one is it?
+    assert box("40x30x70, 40x30x40", [1000, 1000, 700, 1200]) == ""                                   # a weight of another pair
+    assert box("40x30x70, 40x30x40", both, doubts=["gross weight"]) == pair and box("40x30x70, 40x30x40", [1000, 700]) == ""
+    assert box("40x30x40", both, [["40x30x40"] * 4, ["0x30x20", "OX30X20", "0x30x20", ""]]) == pair and box("40x30x40", both, [["40x30x40"] * 4]) == ""
+    assert box("10x30x11", [1000, 1000, 1000], [["/10x30x111", "40x30x40", "10x30x11"]]) == "40x30x40" and box("10x30x11", [1000, 1000, 1000], [["10x30x11"]]) == ""
+
+
+def test_a_written_one_is_no_rest_of_a_printed_line():
+    """"16" cartons were read as 6: the 1 was thrown away like what is left of the lines around a box (2 January 2027)."""
+    dark = np.zeros((400, 600), np.uint8)
+    dark[150:205, 300:305] = 255                                        # the 1
+    dark[40:380, 500:505] = 255                                         # a printed line through several rows
+    stats = np.array([[0, 0, 600, 400, 1], [300, 150, 5, 55, 250], [320, 152, 30, 50, 500], [500, 150, 5, 55, 250], [460, 152, 30, 50, 500], [100, 150, 5, 55, 250]])
+    good, middle = np.array([False, True, True, True, True, True]), np.array([0, 177, 177, 177, 177, 177])
+    assert forms._a_one(stats, good, middle, 1, dark) and not forms._a_one(stats, good, middle, 3, dark)
+    assert not forms._a_one(stats, good, middle, 5, dark)               # nothing stands beside it

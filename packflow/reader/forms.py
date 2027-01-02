@@ -640,6 +640,16 @@ def _joined(parts: Sequence[tuple[np.ndarray, Text]]) -> tuple[np.ndarray, Text]
     return np.concatenate([table for table, _ in parts]), Text(text, Later(len(text), lambda: [c for _, t in parts for c in t.confidence]))
 
 
+def _a_one(stats: np.ndarray, good: np.ndarray, middle: np.ndarray, i: int, dark: np.ndarray) -> bool:
+    """A thin, high stroke is mostly what is left of a printed upright line. But a 1 looks the same: "16" cartons were 6, and order numbers lost their first digit (2 January 2027). It is a 1 when it
+    does not go on in the row above or below and a sign of about its height stands right beside it."""
+    x, y, a, b = (int(v) for v in stats[i, :4])
+    if b > 0.95 * PITCH or _printed_upright(dark, x, x + a, y, y + b):
+        return False
+    gap = np.maximum(stats[:, 0] - x - a, x - stats[:, 0] - stats[:, 2])
+    return bool((good & (np.arange(len(stats)) != i) & (np.abs(middle - middle[i]) < 0.3 * PITCH) & (stats[:, 3] > 0.45 * b) & (stats[:, 3] < 1.1 * PITCH) & (stats[:, 2] >= 9) & (gap > 0) & (gap < 0.75 * PITCH)).any())
+
+
 def _rooms(page: Page, h: int, ink: np.ndarray) -> tuple:
     """The printed boxes in the first `h` rows of the page: what printed lines close in on all sides. Their places, which strokes of the pen or of the print stand in each,
     a function that cuts some of these strokes out, and all strokes: (places, which are good, middles)."""
@@ -654,7 +664,7 @@ def _rooms(page: Page, h: int, ink: np.ndarray) -> tuple:
     inside: dict[int, list[int]] = {}
     for i in np.flatnonzero(good):
         x, y = int(stats[i, 0] + stats[i, 2] / 2), int(middle[i])
-        if y < h and stats[i, 3] < 1.1 * PITCH and not (stats[i, 2] < 9 and stats[i, 3] > 0.62 * PITCH):
+        if y < h and stats[i, 3] < 1.1 * PITCH and (not (stats[i, 2] < 9 and stats[i, 3] > 0.62 * PITCH) or _a_one(stats, good, middle, int(i), dark)):
             around = room[max(0, y - 6):y + 7, max(0, x - 6):x + 7]
             if k := int(np.bincount(around.ravel(), minlength=1).argmax()):
                 inside.setdefault(k, []).append(int(i))
@@ -1342,11 +1352,12 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
     head = _heading(page, top, clean_ink(page, LOOKS[0], shared), lambda crop: looks(crop, models), edges if proven else (), edges if tidy else ())
     if tidy and both > 0:
         head = _boxes_in_rows(cuts[LOOKS[0]], table.rows[0] - 1, both, lambda crop: looks(crop, small, ("header",)), head, lambda crop: looks(crop, models))
-    packed, by_box, lost = [], {}, {}
+    packed, by_box, lost, box_looks = [], {}, {}, []
     for name, crop in head:
         if name in ("BOX", "CARTONS"):
             seen = looks(crop, models)
             if name == "BOX":
+                box_looks.append(seen)
                 packed.append(_box_size(seen))
                 if not packed[-1][0]:
                     lost[len(packed) - 1] = seen
@@ -1554,6 +1565,11 @@ def read_form(page: Page, models: list, development: bool = False, orders: dict[
             sheet.doubts.append(HEAD["box"])
     else:
         settle(sheet, votes_of(rows_at), whole_page, lambda k, s: _same_cartons(texts.get((rows_at[k], table.cartons), ()), s.first, s.last))
+    if own and HEAD["box"] in sheet.doubts and (box := _box_by_its_weights(sheet, box_looks)):
+        old, sheet.box = sheet.box.split(", "), box
+        sheet.by_box = {size if size in box else min((new for new in box.split(", ") if new not in old), default=""): n for size, n in sheet.by_box.items()}
+        sheet.by_box.pop("", None)
+        sheet.doubts = [d for d in sheet.doubts if d != HEAD["box"]]
     for r, row in zip(rows_at, sheet.rows):
         if r in raised.values() and LINE not in row.doubts:             # two rows of the paper made this line: a person looks at it
             row.doubts.append(LINE)
@@ -1654,6 +1670,33 @@ def _of_another_step(sizes: Sequence[str]) -> list[int]:
     steps = {k: int(m[2]) - int(m[1]) for k, size in enumerate(sizes) if (m := re.fullmatch(r"(\d+)/(\d+)", size))}
     usual, times = Counter(steps.values()).most_common(1)[0] if steps else (0, 0)
     return [k for k, step in steps.items() if step != usual] if 2 * times > len(steps) else []
+
+
+def _box_by_its_weights(sheet, looks: Sequence[Sequence[str]]) -> str:
+    """The boxes of a page whose size was not clear, when the weights of its cartons leave only one way; "" when they do not. Gross minus net of every line that is clear has to be a weight of the same pair:
+    1.000 and 0.700 are 40x30x40 and 40x30x20, 1.200 and 0.900 are 60x30x40 and 60x30x20. What was read must be exactly that, or 40x30 with a last side that no carton has: 40x30x70 and 40x30x52 were a
+    40x30x20 written up to the line of the next column (1 and 2 January 2027). On 276 lists of the ERP no carton of 1.000 or 0.700 was 40x30 with any other side. 40x40x40 is one, so it stays a question."""
+    from .join import LINE, NAMES
+    bare = [row.gross - row.net for row in sheet.rows if not {NAMES["gross"], NAMES["net"], LINE} & {*row.doubts}]
+    written, usual = box_sizes(sheet.box) or [], {**BOXES, **{weight: size for weight, size in SEEN}}
+    pair = max(PAIRS, key=lambda pair: sum(weight in pair for weight in bare))
+    strange_lines = sum(weight not in pair for weight in bare)
+    if not written or len(bare) < 3 or 2 * len(bare) < len(sheet.rows) or bare.count(pair[0]) < 2 or 5 * strange_lines > len(bare):
+        return ""
+    right = [usual[weight] for weight in pair if weight in bare]
+    if {*written} == {*right}:
+        return box_text(right)                                          # a line with another weight is asked by itself
+    plain = lambda t: re.sub(r"[ .]", "", t.upper().replace("O", "0").replace("×", "X"))
+    others = [new for new in right if new not in written]
+    wrong = [size for size in written if size not in right]
+    if strange_lines or len(others) != 1 or others[0] not in BOXES.values():
+        return ""
+    name = box_text(others).upper()
+    if not wrong:                                                       # its first digit was cut off: 0x30x20 in most looks
+        return box_text(right) if any(2 * sum(plain(t).endswith(name[1:]) for t in seen) >= len(seen) > 0 for seen in looks) else ""
+    impossible = wrong[0][:2] == (40, 30) and wrong[0][2] not in (20, 30, 40)
+    seen_right = min(wrong[0]) < 20 and any(plain(t) == name for seen in looks for t in seen)
+    return box_text(right) if len(wrong) == 1 and len(written) == len(right) and (impossible or seen_right) else ""
 
 
 def _box_of_another_weight(sheet) -> bool:

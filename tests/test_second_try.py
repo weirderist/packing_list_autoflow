@@ -30,3 +30,17 @@ def test_another_number_settles_nothing():
         first = sheet(ORDER_DOUBT)
         reader._order_from(first, other)
         assert first.order == "990000001" and first.doubts == [ORDER_DOUBT]
+
+
+def test_a_scrap_of_the_order_number_gives_way_to_the_whole_one():
+    """"141" was all that the first reading had of a number that stood there plainly (2 January 2027)."""
+    first = sheet(ORDER_DOUBT, "colour", order="990")
+    reader._order_from(first, sheet())
+    assert (first.order, first.doubts) == ("990000001", ["colour"])
+    first = sheet(ORDER_DOUBT, "colour", order="990")
+    reader._order_from(first, sheet(ORDER_DOUBT, ONE_ORDER))
+    assert (first.order, first.doubts) == ("990000001", ["colour", ORDER_DOUBT, ONE_ORDER])            # as sure as the second reading, never more
+    for other in (sheet(PRINTED), sheet(order="99001"), sheet(order="")):
+        first = sheet(ORDER_DOUBT, order="990")
+        reader._order_from(first, other)
+        assert first.order == "990" and first.doubts == [ORDER_DOUBT]

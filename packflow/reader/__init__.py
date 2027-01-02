@@ -140,6 +140,10 @@ def _better(one: Sheet, other: Sheet) -> bool:
 
 def _order_from(sheet: Sheet, other: Sheet) -> None:
     """The order number of the second reading, when it is clear there, the same form, and the first reading has seen the same number without being sure."""
+    if {PRINTED, HEAD["order"]} & {*sheet.doubts} == {HEAD["order"]} and PRINTED not in other.doubts and len(sheet.order) < 6 <= len(other.order):
+        # "141" of 141000102 was all that the first reading had, and a person had to type a number that stood there plainly (2 January 2027). With the doubt of the second reading, if it has one.
+        sheet.order, sheet.doubts = other.order, [d for d in sheet.doubts if d not in (HEAD["order"], ONE_ORDER)] + [d for d in (HEAD["order"], ONE_ORDER) if d in other.doubts]
+        return
     if PRINTED not in sheet.doubts and HEAD["order"] in sheet.doubts and HEAD["order"] not in other.doubts and sheet.order and sheet.order == other.order:
         sheet.doubts = [d for d in sheet.doubts if d not in (HEAD["order"], ONE_ORDER)]
         if "style" in other.doubts or not other.style:

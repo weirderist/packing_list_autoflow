@@ -464,6 +464,22 @@ def test_an_unclear_save_is_settled_by_the_list(run):
     assert (done["state"], done["erp_no"], done["problems"]) == ("entered", "PK-77", []) and r.world.saved == [A]
 
 
+def test_an_unclear_save_of_an_earlier_batch_is_looked_for_after_the_next_sheet(run):
+    """2 January 2027: the ERP window was closed while the program waited after SAVE. The office went on with another photo, and the lists were still fresh, so the first sheet stayed unclear for good."""
+    r = run()
+    r.world.known = lists("100000777 100000888 " + A)
+    r.go("100000888")                                                   # the window is closed during this save
+    r.wait("paused")
+    assert r.states(1) == ["unsure"]
+    r.world.known, copied = lists("100000888 " + A, x100000888=90), r.world.copied
+    r.engine.stop()
+    r.wait()
+    assert r.states(1) == ["unsure"]
+    r.go(A)
+    r.wait()
+    assert r.states(1) == ["entered"] and r.world.saved == [A] and r.world.copied == copied + 1
+
+
 def test_another_quantity_in_the_list_does_not_settle_an_unclear_save(run):
     r = run()
     r.world.known = lists("100000777 " + A)
