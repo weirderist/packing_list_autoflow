@@ -1807,6 +1807,8 @@ def _so_many(texts: Sequence[str], alone: bool) -> int:
     texts = [t.upper().replace("×", "X").strip() for t in texts]
     found = Counter(int(m[m.lastindex]) for t in texts if (m := re.fullmatch(form, t)))
     n, times = found.most_common(1)[0] if found else (0, 0)
+    if alone and n == 1 and 2 * times <= len(texts) and sum(not t for t in texts) == len(texts) - times:
+        return 0                                                        # nothing was written there: one reader took a speck or the line of the table for a 1, the other saw nothing (1 January 2027)
     if 2 * times >= len(texts):
         return n
     said = Counter(int(m[1]) for t in texts if (m := re.fullmatch(word, t))) if not alone else None        # "03 BOX" was 3330X for five looks of eight: with the word behind it nearly all have to agree
