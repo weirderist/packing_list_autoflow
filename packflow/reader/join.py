@@ -12,7 +12,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import replace
 
-from ..checks import BOXES, FROM_LIST, ONE_ORDER, _pair, box_text
+from ..checks import BOXES, FROM_LIST, ONE_ORDER, _pair, box_text, size_numbers
 from ..known import style_of
 from ..sheet import MORE_WORDS, TURNED, WORDS, Row, Sheet, same_style
 from . import decode as D
@@ -781,6 +781,44 @@ def _of_the_table(rows: list[Row], first: Sequence[Parsed], second: Sequence[Par
         if sizes[k] and sizes[k + 1] and sizes[k + 1] - sizes[k] not in (0, step) or one.size and one.size == two.size and (two.cartons > 1 or one.pieces == two.pieces):
             _doubt(one.doubts, NAMES["size"])
             _doubt(two.doubts, NAMES["size"])
+    for k in _in_its_step(rows, first, second):
+        rows[k].doubts = [d for d in rows[k].doubts if d != NAMES["size"]]
+
+
+def _in_its_step(rows: list[Row], first: Sequence[Parsed], second: Sequence[Parsed]) -> list[int]:
+    """The lines whose size is asked, and need not be. Both readers of the table saw it, the clear sizes above and below are the same or one step of the page away, and whatever another look saw cannot stand
+    there: an 88 between 38 and 40, a 41 after a 44, an odd one. Not for a size that is written twice where it should not be: a 42 read as 40 looks like that. On 20,000 made-up pages of form3-30 to 45 this
+    was so for 3,648 of 8,016 questions about a size, and none of them was wrong; without the steps 10 of 1,448 were (2 January 2027)."""
+    numbers = lambda size: size_numbers(size) if re.fullmatch(r"\d{1,3}(/\d{1,3})?", size) else []
+    sizes, open_ = [numbers(r.size) for r in rows], [bool({NAMES["size"], LINE} & {*r.doubts}) for r in rows]
+    pairs = 2 * sum(len(n) == 2 for n in sizes) > len(rows)
+    jumps = Counter(b[0] - a[0] for k, (a, b) in enumerate(zip(sizes, sizes[1:])) if a and b and b[0] > a[0] and not open_[k] and not open_[k + 1])
+    step = max(jumps, key=lambda j: (jumps[j], -j), default=2)
+    out = []
+    for k, row in enumerate(rows):
+        own = sizes[k]
+        if NAMES["size"] not in row.doubts or LINE in row.doubts or not own:
+            continue
+        low, high = (next((sizes[j] for j in some if not open_[j]), None) for some in (range(k - 1, -1, -1), range(k + 1, len(rows))))
+        if k and low is None or k + 1 < len(rows) and high is None:
+            continue
+
+        def possible(size: str) -> bool:
+            n = numbers(size)
+            usual = bool(n) and (len(n) == 2) == pairs and n[0] % 2 == 0 and (len(n) == 1 or n[1] - n[0] == 2)
+            return usual and not (low and n < low or high and n > high)
+
+        if not possible(row.size) or low and own[0] - low[0] not in (0, step) or high and high[0] - own[0] not in (0, step):
+            continue
+        beside = [(rows[j], rows[max(j, k)]) for j in (k - 1, k + 1) if 0 <= j < len(rows) and sizes[j] == own]
+        if any(later.cartons > 1 or other.pieces == row.pieces for other, later in beside):
+            continue
+        seen = {p.sheet.rows[k].size for p in (*first, *second)} | {v for p in (*first, *second) for f, v in p.ink[k].said if f == "size"}
+        if any(size != row.size and possible(size) for size in seen if size):
+            continue
+        if all(any(p.pair == 0 and p.sheet.rows[k].size == row.size for p in family) for family in (first, second)):
+            out.append(k)
+    return out
 
 
 OTHERWISE = 2                   # looks that saw another weight in the ink than the one that fits. On 25,699 made-up pages this finds 4 of 6 wrong weights, and asks about 2 of 100 right lines

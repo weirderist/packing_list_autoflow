@@ -11,6 +11,7 @@ SIZE = 1000             # the long side of the picture in which the printed line
 LEAST = 8               # pieces of printed lines in each direction
 NEAR = 0.01             # so far off (about half a degree) a piece still runs to the same point as the others
 AGREE = 0.5             # share of the pieces that have to
+COLUMNS, TALL = 6, 0.2  # so many upright lines has a table, and so much of the height of the photo is seen of each in all its pieces
 WIDER = 2.2             # a picture that grows more than that was not understood
 
 
@@ -21,6 +22,25 @@ def _pieces(photo: np.ndarray) -> np.ndarray:
     dark = cv2.adaptiveThreshold(small, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 21, 8)
     found = cv2.HoughLinesP(dark, 1, np.pi / 720, 60, minLineLength=70, maxLineGap=5)
     return np.zeros((0, 4)) if found is None else found.reshape(-1, 4).astype(float) / k
+
+
+def _columns(upright: np.ndarray, turn: np.ndarray, high: float) -> int:
+    """How many upright lines do these pieces make once the photo is flat? A notebook page has its margin lines and straight strokes of the pen, and nobody has to wait for it to be turned."""
+    ends = np.concatenate([np.c_[upright[:, k:k + 2], np.ones(len(upright))] @ turn.T for k in (0, 2)], 1)
+    x0, y0, x1, y1 = ends[:, 0] / ends[:, 2], ends[:, 1] / ends[:, 2], ends[:, 3] / ends[:, 5], ends[:, 4] / ends[:, 5]
+    good = np.abs(x1 - x0) < 2 * NEAR * np.abs(y1 - y0)
+    lines: list[list[float]] = []                                       # where it stands, and the parts of its height that are seen
+    for x, a, b in sorted(zip(((x0 + x1) / 2)[good], np.minimum(y0, y1)[good], np.maximum(y0, y1)[good])):
+        if lines and x - lines[-1][0] < 0.02 * high:
+            lines[-1][1:] = [*lines[-1][1:], (a, b)]
+        else:
+            lines.append([x, (a, b)])
+    def seen(parts: list) -> float:
+        total, end = 0.0, -1e9
+        for a, b in sorted(parts):
+            total, end = total + max(0.0, b - max(a, end)), max(end, b)
+        return total
+    return sum(seen(line[1:]) > TALL * high for line in lines)
 
 
 def _meet(pieces: np.ndarray, w: int, h: int) -> tuple[np.ndarray, float]:
@@ -56,7 +76,7 @@ def square(photo: np.ndarray) -> np.ndarray | None:
     unit = np.array([[1 / f, 0, -w / 2 / f], [0, 1 / f, -h / 2 / f], [0, 0, 1]])
     turn = np.linalg.inv(unit) @ np.linalg.inv(np.c_[right, down, [0.0, 0.0, 1.0]]) @ unit
     corners = np.array([[0, 0, 1], [w, 0, 1], [w, h, 1], [0, h, 1]], float) @ turn.T
-    if corners[:, 2].min() < 0.2:
+    if corners[:, 2].min() < 0.2 or _columns(upright, turn, max(h, w)) < COLUMNS:
         return None
     corners = corners[:, :2] / corners[:, 2:]
     low, size = corners.min(0), np.ptp(corners, axis=0)

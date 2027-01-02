@@ -8,7 +8,7 @@ import pytest
 
 from packflow import reader
 from packflow.checks import check, ship_of
-from packflow.reader.join import STEADY, _all_four, _by_the_numbers_around, _of_the_table, join
+from packflow.reader.join import STEADY, _all_four, _by_the_numbers_around, _in_its_step, _of_the_table, join
 from packflow.reader.parse import FIELDS, Ink, Written, parse, perhaps_air
 from packflow.reader.recognise import decode
 from packflow.sheet import Row
@@ -214,8 +214,28 @@ def test_a_weight_that_all_four_see_but_that_does_not_go_with_its_pieces_is_aske
 
 
 def test_a_size_that_a_reader_of_the_table_saw_otherwise_is_asked():
-    said = dict(said={("size", "48")}, cost=0.3)
+    said = dict(said={("size", "40")}, cost=0.3)
     assert printed(ink={0: said})[1] == printed(ink={1: said})[1] == ["size"] and printed(ink={2: said}) == [[]] * 4      # the big readers have not learned this table
+
+
+@pytest.mark.parametrize("other, asked", [("48", False), ("88", False), ("37", False), ("28", False), ("36", True), ("40", True)])
+def test_a_size_that_cannot_stand_between_the_lines_above_and_below_is_no_doubt(other, asked):
+    """An 88 that one look saw between 36 and 40: the line was asked, and the 38 had been read right (five sheets of 2 January 2027). Sizes never go down a page."""
+    assert printed(ink={0: dict(said={("size", other)}, cost=0.3)}) == [[], ["size"] if asked else [], [], []]
+
+
+def test_a_size_beside_one_that_is_open_or_out_of_step_stays_a_question():
+    line = lambda k, size, n=1, pieces=10, doubts=(): Row(k, k + n - 1, size, n, pieces + k, n * (pieces + k), 6400, 5400, [*doubts])
+    def asked(rows, seen=()):
+        page = lambda pair: type("P", (), dict(pair=pair, sheet=type("S", (), dict(rows=rows)), ink=[type("I", (), dict(said=set()))] * len(rows)))
+        return _in_its_step(rows, [page(0)], [page(0)])
+    ask = ["size"]
+    assert asked([line(1, "36"), line(2, "38", doubts=ask), line(3, "40")]) == [1]
+    assert asked([line(1, "36", doubts=ask), line(2, "38", doubts=ask), line(3, "40")]) == []        # two open ones beside each other: 36 to 40 is no step
+    assert asked([line(1, "36"), line(2, "38"), line(3, "80", doubts=ask)]) == []                     # a 50 that every look took for an 80
+    assert asked([line(1, "36"), line(2, "39", doubts=ask), line(3, "42")]) == []                     # an odd one
+    assert asked([line(1, "36"), line(2, "38"), line(3, "38", n=3, doubts=ask), line(6, "40")]) == [] # written twice for many cartons: a 40 read as 38 looks like that
+    assert asked([line(1, "36"), line(2, "38", doubts=[*ask, "line"]), line(3, "40")]) == []
 
 
 def test_sizes_of_the_printed_table_that_leave_the_steps_are_asked():
